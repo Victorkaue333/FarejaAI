@@ -1,0 +1,229 @@
+# CI do Fareja.AI (plano-fundacao §6, DEPLOY.md "Pipeline").
+# Jobs por caminho alterado. Nenhuma etapa chama Places API, Ollama ou gateway de mensagens real,
+# e nenhum segredo de produção é usado.
+# AINDA NÃO EXECUTADO. Etapas marcadas "[script planejado]" dependem de scripts que ainda não existem
+# (package.json do frontend/backend, scripts do database); conferir os nomes quando forem criados.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "26"
+  PNPM_VERSION: "11.3.0"
+  UV_VERSION: "0.11.21"
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      backend: ${{ steps.filter.outputs.backend }}
+      database: ${{ steps.filter.outputs.database }}
+      ai_engine: ${{ steps.filter.outputs.ai_engine }}
+      contracts: ${{ steps.filter.outputs.contracts }}
+      docker: ${{ steps.filter.outputs.docker }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            frontend:
+              - 'frontend/**'
+              - 'docs/contracts/**'
+            backend:
+              - 'backend/**'
+              - 'database/**'
+              - 'docs/contracts/**'
+            database:
+              - 'database/**'
+            ai_engine:
+              - 'ai_engine/**'
+              - 'docs/contracts/**'
+            contracts:
+              - 'docs/contracts/**'
+            docker:
+              - 'docker/**'
+              - '.dockerignore'
+              - '.env.example'
+              - 'frontend/**'
+              - 'backend/**'
+              - 'database/**'
+              - 'ai_engine/**'
+
+  frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint # [script planejado]
+      - run: pnpm typecheck # [script planejado]
+      - run: pnpm test # [script planejado]
+      - run: pnpm build # [script planejado]
+
+  database:
+    needs: changes
+    if: needs.changes.outputs.database == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: database
+    env:
+      # Só para o prisma.config.ts; validate não conecta.
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: database/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm validate # [script planejado] prisma validate
+      - run: pnpm test # [script planejado]
+
+  backend:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.12-alpine
+        env:
+          POSTGRES_USER: fareja
+          POSTGRES_PASSWORD: fareja-ci
+          POSTGRES_DB: fareja_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U fareja -d fareja_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:8.8-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      # Banco descartável do job; Places, AI Engine e mensageria mockados/desligados.
+      DATABASE_URL: postgresql://fareja:fareja-ci@localhost:5432/fareja_test
+      REDIS_URL: redis://localhost:6379/0
+      AI_ENGINE_URL: http://localhost:8000
+      AI_INTERNAL_TOKEN: ci-not-a-secret
+      SESSION_SECRET: ci-not-a-secret
+      GOOGLE_PLACES_API_KEY: ""
+      MESSAGING_PROVIDER: simulated
+      WEB_ORIGIN: http://localhost:3000
+      LOG_LEVEL: warn
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: pnpm --dir database install --frozen-lockfile
+      - run: pnpm --dir database run --if-present build # [script planejado]
+      - run: pnpm --dir backend install --frozen-lockfile
+      - run: pnpm --dir backend db:generate # [script planejado]
+      - run: pnpm --dir backend lint # [script planejado]
+      - run: pnpm --dir backend typecheck # [script planejado]
+      - run: pnpm --dir backend test # [script planejado]
+      - run: pnpm --dir backend db:migrate # [script planejado] migrations no banco descartável do job
+      - run: pnpm --dir backend test:int # [script planejado]
+
+  ai_engine:
+    needs: changes
+    if: needs.changes.outputs.ai_engine == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai_engine
+    env:
+      # Ollama nunca é chamado na CI: testes marcados "ollama" ficam fora pelo addopts do pyproject.
+      OLLAMA_BASE_URL: http://127.0.0.1:9
+      AI_INTERNAL_TOKEN: ci-not-a-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy src
+      - run: uv run pytest
+
+  contracts:
+    needs: changes
+    if: needs.changes.outputs.contracts == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: JSON Schemas válidos (metaschema 2020-12)
+        run: uvx --from check-jsonschema==0.33.0 check-jsonschema --check-metaschema docs/contracts/schemas/*.schema.json
+      - name: OpenAPI 3.1 válidos
+        run: |
+          uvx --from openapi-spec-validator==0.7.1 openapi-spec-validator docs/contracts/openapi.backend.v1.yaml
+          uvx --from openapi-spec-validator==0.7.1 openapi-spec-validator docs/contracts/openapi.ai-engine.v1.yaml
+      # PENDENTE: diff entre o OpenAPI gerado pelo Nest e o contrato, quando o backend gerar o documento.
+
+  docker:
+    needs: changes
+    if: needs.changes.outputs.docker == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: compose config (todos os perfis, com e sem override de dev)
+        run: |
+          docker compose --env-file .env.example -f docker/compose.yml \
+            --profile core --profile ai --profile ollama config -q
+          docker compose --env-file .env.example -f docker/compose.yml -f docker/compose.dev.yml \
+            --profile core --profile ai --profile ollama config -q
+      - name: Nenhuma porta publicada fora de 127.0.0.1
+        run: |
+          docker compose --env-file .env.example -f docker/compose.yml -f docker/compose.dev.yml \
+            --profile core --profile ai --profile ollama config --format json \
+            | jq -e '[.services[].ports[]? | select(.host_ip != "127.0.0.1")] | length == 0'
+      - name: Build das imagens
+        # Só quando os lockfiles dos apps existirem; antes disso o build falharia por falta de código.
+        if: hashFiles('backend/pnpm-lock.yaml') != '' && hashFiles('frontend/pnpm-lock.yaml') != ''
+        run: docker compose --env-file .env.example -f docker/compose.yml --profile core --profile ai build
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks (histórico completo)
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.28.0 git /repo --redact --no-banner
