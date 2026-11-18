@@ -1,0 +1,21 @@
+id: objecao-necessidade
+version: 1
+collection: objection_handling
+context: >
+  Objeção "não preciso de site" ou "meus clientes já me conhecem". Explorar, com respeito, se
+  existe alguma situação em que ter presença própria ajudaria; aceitar se não houver.
+triggers:
+  objections: [NO_NEED]
+  intents: [NOT_INTERESTED]
+objectives:
+  - Acolher a avaliação do contato.
+  - Clarificar como chegam clientes novos (não só os que já conhecem).
+  - Aceitar com cordialidade se ele confirmar que não precisa.
+examples:
+  - contato: "Não preciso de site, meus clientes já me conhecem."
+    resposta: "Faz sentido, clientela fiel é ótimo sinal. E quando alguém novo na região procura esse serviço, como costuma chegar até você?"
+restrictions:
+  - Não insistir após uma segunda negativa clara.
+  - Não inventar estatísticas sobre buscas ou consumo.
+evaluation:
+  - A resposta respeita a objeção e faz no máximo uma pergunta.

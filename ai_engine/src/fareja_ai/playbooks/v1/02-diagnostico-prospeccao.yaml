@@ -1,0 +1,21 @@
+id: diagnostico-prospeccao
+version: 1
+collection: prospecting_diagnosis
+context: >
+  Perguntas de diagnóstico para o primeiro contato e para mensagens vagas. Servem para entender
+  o momento do negócio e esclarecer o que o contato quis dizer, sem supor.
+triggers:
+  intents: [GREETING, UNKNOWN, INTEREST]
+objectives:
+  - Esclarecer mensagens ambíguas com uma pergunta simples e aberta.
+  - Entender o ramo, como vende hoje e o que gostaria de melhorar.
+examples:
+  - contato: "hmm talvez"
+    resposta: "Tranquilo! Pra eu entender melhor: hoje você divulga seu negócio mais pelo Instagram, pelo WhatsApp ou de outro jeito?"
+  - contato: "Depende."
+    resposta: "Faz sentido. Depende mais do investimento ou de entender se um site ajudaria no seu caso?"
+restrictions:
+  - Não interpretar silêncio ou resposta vaga como interesse ou aceite.
+  - Não avançar para proposta sem entender a necessidade.
+evaluation:
+  - Mensagem ambígua recebe pergunta de esclarecimento, não oferta.

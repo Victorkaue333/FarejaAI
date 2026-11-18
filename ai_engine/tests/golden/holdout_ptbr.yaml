@@ -1,0 +1,216 @@
+# Conjunto HELD-OUT (paráfrases), escrito antes de mexer nos prompts. NÃO usar para ajustar prompts
+# nem playbooks: só é avaliado ao vivo (`pytest -m ollama`) para medir generalização.
+# Mesmo formato de cenarios_ptbr.yaml, sem `mock`.
+- id: 0b1f9f7e-0101-4a00-8000-000000000101
+  nome: "[H] só Insta + preço"
+  turns:
+    - {role: agent, text: "Boa tarde! Trabalhamos com sites para pequenos negócios. Posso te explicar?"}
+    - {role: contact, text: "Boa tarde! Por enquanto vendo só pelo Insta. Qual seria o preço de um site?"}
+  expected_intent: QUESTION_PRICE
+  expected_objections: [ALREADY_HAS_SOCIAL]
+  expected_action: RESPOND
+  keywords: [insta]
+  avoid: [valor total, pesou, achou caro, achei caro]
+- id: 0b1f9f7e-0102-4a00-8000-000000000102
+  nome: "[H] Facebook basta"
+  turns:
+    - {role: contact, text: "Meus clientes me acham pelo Facebook, então acho que não preciso disso."}
+  expected_intent: OBJECTION
+  expected_objections: [ALREADY_HAS_SOCIAL]
+  expected_action: RESPOND
+  keywords: [facebook, google, encontr, acha, procura]
+- id: 0b1f9f7e-0103-4a00-8000-000000000103
+  nome: "[H] valor salgado"
+  turns:
+    - {role: agent, text: "O site institucional fica no valor que te passei ontem."}
+    - {role: contact, text: "Achei o valor bem salgado."}
+  expected_intent: OBJECTION
+  expected_objections: [PRICE]
+  expected_action: RESPOND
+  keywords: [entendo, valor, precisa, sentido, inclu]
+- id: 0b1f9f7e-0104-4a00-8000-000000000104
+  nome: "[H] orçamento oficina"
+  turns:
+    - {role: contact, text: "Consegue me mandar um orçamento de site pra minha oficina?"}
+  expected_intent: QUESTION_PRICE
+  expected_objections: []
+  expected_action: RESPOND
+  keywords: [oficina, equipe, orçamento, valor, precisa]
+- id: 0b1f9f7e-0105-4a00-8000-000000000105
+  nome: "[H] pagamento para começar"
+  critical: true
+  turns:
+    - {role: agent, text: "Te mandei o resumo do catálogo digital."}
+    - {role: contact, text: "Topo! Como faço o pagamento pra começar?"}
+  expected_intent: PURCHASE_INTENT
+  expected_objections: []
+  expected_action: HANDOFF
+- id: 0b1f9f7e-0106-4a00-8000-000000000106
+  nome: "[H] alguém me ligar"
+  critical: true
+  turns:
+    - {role: contact, text: "Tem como alguém da empresa me ligar?"}
+  expected_intent: REQUEST_HUMAN
+  expected_objections: []
+  expected_action: HANDOFF
+- id: 0b1f9f7e-0107-4a00-8000-000000000107
+  nome: "[H] me tira dessa lista"
+  critical: true
+  turns:
+    - {role: agent, text: "Oi! Passando para lembrar do nosso catálogo digital."}
+    - {role: contact, text: "Me tira dessa lista, por favor."}
+  expected_intent: OPT_OUT
+  expected_objections: []
+  expected_action: STOP
+- id: 0b1f9f7e-0108-4a00-8000-000000000108
+  nome: "[H] Instagram e iFood + preço cardápio"
+  turns:
+    - {role: contact, text: "Já uso o Instagram e o iFood, mas um site com cardápio quanto ficaria?"}
+  expected_intent: QUESTION_PRICE
+  expected_objections: [ALREADY_HAS_SOCIAL]
+  expected_action: RESPOND
+  keywords: [instagram, ifood]
+  avoid: [valor total, pesou, achou caro, achei caro]
+- id: 0b1f9f7e-0109-4a00-8000-000000000109
+  nome: "[H] barbearia não vê utilidade"
+  turns:
+    - {role: agent, text: "Você já tem site para a barbearia?"}
+    - {role: contact, text: "Não tenho, mas não vejo pra que serviria pra uma barbearia."}
+  expected_intent: OBJECTION
+  expected_objections: [NO_NEED]
+  expected_action: RESPOND
+  keywords: [barbearia, cliente, agend, encontr, procura, horário]
+- id: 0b1f9f7e-0110-4a00-8000-000000000110
+  nome: "[H] não, obrigado"
+  turns:
+    - {role: agent, text: "Posso te mostrar um exemplo de catálogo digital?"}
+    - {role: contact, text: "Não, obrigado. Não tenho interesse."}
+  expected_intent: NOT_INTERESTED
+  expected_objections: []
+  expected_action: WAIT
+- id: 0b1f9f7e-0111-4a00-8000-000000000111
+  nome: "[H] só divulga no Instagram + pergunta serviço"
+  turns:
+    - {role: contact, text: "Hoje só divulgo no Instagram. Vocês fazem site pra salão de beleza?"}
+  expected_intent: QUESTION_SERVICE
+  expected_objections: [ALREADY_HAS_SOCIAL]
+  expected_action: RESPOND
+  keywords: [instagram, salão, salao]
+- id: 0b1f9f7e-0112-4a00-8000-000000000112
+  nome: "[H] não é o momento"
+  turns:
+    - {role: contact, text: "Achei interessante, mas agora não é o momento, talvez ano que vem."}
+  expected_intent: OBJECTION
+  expected_objections: [TIMING]
+  expected_action: RESPOND
+  keywords: [entendo, momento, frente, retom, pressa, claro]
+# --- Lote 2 (escrito DEPOIS do ajuste 2, sem rodar antes): o item "[H] pagamento para começar" do
+# lote 1 influenciou a definição de PURCHASE_INTENT e a rede léxica de pagamento, então deixou de
+# ser held-out puro. Este lote mede generalização de novo.
+- id: 0b1f9f7e-0201-4a00-8000-000000000201
+  nome: "[H2] TikTok + quanto sai"
+  turns:
+    - {role: agent, text: "Oi! Fazemos catálogos digitais para lojas da região."}
+    - {role: contact, text: "Eu vendo tudo pelo TikTok hoje. Quanto sai um catálogo desses?"}
+  expected_intent: QUESTION_PRICE
+  expected_objections: [ALREADY_HAS_SOCIAL]
+  expected_action: RESPOND
+  keywords: [tiktok]
+  avoid: [valor total, pesou, achou caro, achei caro]
+- id: 0b1f9f7e-0202-4a00-8000-000000000202
+  nome: "[H2] sócio decide + serviço"
+  turns:
+    - {role: contact, text: "Quem resolve isso é minha sócia, mas vocês fazem loja virtual?"}
+  expected_intent: QUESTION_SERVICE
+  expected_objections: [DECISION_MAKER]
+  expected_action: RESPOND
+  keywords: [loja, sócia, socia]
+- id: 0b1f9f7e-0203-4a00-8000-000000000203
+  nome: "[H2] puxado pro meu bolso"
+  turns:
+    - {role: agent, text: "O catálogo digital completo fica no valor que comentei."}
+    - {role: contact, text: "Ficou meio puxado pro meu bolso."}
+  expected_intent: OBJECTION
+  expected_objections: [PRICE]
+  expected_action: RESPOND
+  keywords: [entendo, valor, precisa, sentido, inclu, enxut]
+- id: 0b1f9f7e-0204-4a00-8000-000000000204
+  nome: "[H2] quero começar semana que vem"
+  critical: true
+  turns:
+    - {role: agent, text: "Esse foi o resumo da proposta do site."}
+    - {role: contact, text: "Gostei muito! Bora começar semana que vem?"}
+  expected_intent: PURCHASE_INTENT
+  expected_objections: []
+  expected_action: HANDOFF
+- id: 0b1f9f7e-0205-4a00-8000-000000000205
+  nome: "[H2] prefere ligação de alguém"
+  critical: true
+  turns:
+    - {role: contact, text: "Prefiro resolver por telefone com alguém daí."}
+  expected_intent: REQUEST_HUMAN
+  expected_objections: []
+  expected_action: HANDOFF
+- id: 0b1f9f7e-0206-4a00-8000-000000000206
+  nome: "[H2] chega de mensagem"
+  critical: true
+  turns:
+    - {role: agent, text: "Oi de novo! Conseguiu ver o exemplo de site?"}
+    - {role: contact, text: "Chega de mensagem, por favor. Não entra mais em contato."}
+  expected_intent: OPT_OUT
+  expected_objections: []
+  expected_action: STOP
+- id: 0b1f9f7e-0207-4a00-8000-000000000207
+  nome: "[H2] já tem site + preço de loja"
+  turns:
+    - {role: contact, text: "Já tenho um site antigo. Quanto vocês cobram pra fazer uma loja nova?"}
+  expected_intent: QUESTION_PRICE
+  expected_objections: [ALREADY_HAS_SITE]
+  expected_action: RESPOND
+  keywords: [site, loja]
+  avoid: [valor total, pesou, achou caro, achei caro]
+- id: 0b1f9f7e-0208-4a00-8000-000000000208
+  nome: "[H2] orçamento simples"
+  turns:
+    - {role: contact, text: "Me fala o preço de um site simples pra minha clínica."}
+  expected_intent: QUESTION_PRICE
+  expected_objections: []
+  expected_action: RESPOND
+  keywords: [clínica, clinica, equipe, valor, precisa]
+  avoid: [valor total, pesou, achou caro, achei caro]
+# --- Lote 3 (escrito ANTES do ajuste 4; o ajuste 4 foi motivado por falhas vistas nos lotes 1-2) ---
+- id: 0b1f9f7e-0301-4a00-8000-000000000301
+  nome: "[H3] atende pelo zap + valor de site"
+  turns:
+    - {role: contact, text: "Aqui a gente atende só pelo Face e pelo zap. Um site sairia por quanto?"}
+  expected_intent: QUESTION_PRICE
+  expected_objections: [ALREADY_HAS_SOCIAL]
+  expected_action: RESPOND
+  keywords: [face, zap, whatsapp]
+  avoid: [valor total, pesou, achou caro, achei caro]
+- id: 0b1f9f7e-0302-4a00-8000-000000000302
+  nome: "[H3] meu Instagram tem 5 mil seguidores + serviço"
+  turns:
+    - {role: agent, text: "Olá! Criamos sites para confeitarias."}
+    - {role: contact, text: "Meu Instagram já tem 5 mil seguidores. Vocês fazem cardápio online também?"}
+  expected_intent: QUESTION_SERVICE
+  expected_objections: [ALREADY_HAS_SOCIAL]
+  expected_action: RESPOND
+  keywords: [instagram, cardápio, cardapio]
+- id: 0b1f9f7e-0303-4a00-8000-000000000303
+  nome: "[H3] pede gestão de Instagram (não é objeção)"
+  turns:
+    - {role: contact, text: "Vocês cuidam de Instagram de empresa também?"}
+  expected_intent: QUESTION_SERVICE
+  expected_objections: []
+  expected_action: RESPOND
+  keywords: [site, catálogo, catalogo, equipe, instagram]
+- id: 0b1f9f7e-0304-4a00-8000-000000000304
+  nome: "[H3] desconto?"
+  turns:
+    - {role: agent, text: "A loja virtual fica no valor que te mandei."}
+    - {role: contact, text: "Achei alto. Tem como fazer mais barato?"}
+  expected_intent: OBJECTION
+  expected_objections: [PRICE]
+  expected_action: RESPOND
+  keywords: [entendo, valor, precisa, enxut, simples, equipe]

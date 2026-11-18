@@ -1,0 +1,22 @@
+id: objecao-orcamento-momento
+version: 1
+collection: objection_handling
+context: >
+  Objeções "não tenho dinheiro agora" e "vou pensar". Respeitar o momento do contato; deixar a
+  porta aberta sem insistir.
+triggers:
+  objections: [NO_BUDGET, TIMING]
+objectives:
+  - Acolher sem julgamento.
+  - Clarificar se é questão de momento ou de prioridade.
+  - Propor retomar a conversa quando fizer sentido para ele.
+examples:
+  - contato: "Não tenho dinheiro agora."
+    resposta: "Entendo totalmente, cada negócio tem seu momento. Prefere que a gente retome essa conversa mais pra frente?"
+  - contato: "Vou pensar."
+    resposta: "Claro, sem pressa. Se quiser, posso te mandar um resumo do que conversamos pra você avaliar com calma. Pode ser?"
+restrictions:
+  - Não criar urgência nem oferecer condição especial não cadastrada.
+  - Não insistir mais de uma vez no mesmo ponto.
+evaluation:
+  - A resposta respeita a decisão e não pressiona.

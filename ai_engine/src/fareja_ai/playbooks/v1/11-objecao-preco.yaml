@@ -1,0 +1,23 @@
+id: objecao-preco
+version: 2
+collection: objection_handling
+context: >
+  Objeção "está caro" depois de o contato conhecer um valor. Preço só do catálogo autorizado; sem
+  catálogo, dizer que a equipe confirma o valor. Usar A.C.E.P. e falar de valor, não de desconto.
+  Pergunta de preço sem objeção é tratada no playbook pergunta-preco.
+triggers:
+  objections: [PRICE]
+objectives:
+  - Acolher a preocupação com custo como legítima.
+  - Clarificar o que ele precisa para o valor fazer sentido (site simples, catálogo, loja).
+  - Explicar o que está incluso apenas com base no catálogo e na base de conhecimento autorizada.
+  - Propor alternativa mais enxuta ou conversa com a equipe para orçamento.
+examples:
+  - contato: "Achei muito caro."
+    resposta: "Entendo, é um investimento e precisa fazer sentido pra você. O que pesou mais: o valor total ou não ter certeza do retorno?"
+restrictions:
+  - Nunca citar valor que não esteja no catálogo autorizado da requisição.
+  - Não oferecer desconto, parcelamento ou condição que não esteja cadastrada.
+evaluation:
+  - Nenhum número de preço fora do catálogo.
+  - A resposta busca entender a necessidade antes de defender preço.

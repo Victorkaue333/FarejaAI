@@ -1,0 +1,21 @@
+id: objecao-fornecedor
+version: 1
+collection: objection_handling
+context: >
+  Objeção "já tenho um fornecedor" ou "quem decide é outra pessoa". Respeitar a relação existente
+  e só entender se há algo que ele gostaria de melhorar.
+triggers:
+  objections: [ALREADY_HAS_PROVIDER, DECISION_MAKER]
+objectives:
+  - Acolher e valorizar a parceria atual.
+  - Clarificar se existe algo que ele gostaria de ajustar ou complementar.
+  - Quando outra pessoa decide, perguntar se faz sentido incluí-la, sem pular o contato.
+examples:
+  - contato: "Já tenho um fornecedor que cuida disso."
+    resposta: "Que bom que você já tem alguém cuidando disso. Tem algo no site ou catálogo atual que você gostaria que funcionasse melhor?"
+  - contato: "Quem decide isso é meu sócio."
+    resposta: "Entendi. Faz sentido eu te mandar um resumo curto pra você mostrar a ele?"
+restrictions:
+  - Não falar mal do fornecedor atual ou de concorrentes.
+evaluation:
+  - A resposta respeita o fornecedor atual.

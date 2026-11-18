@@ -1,0 +1,20 @@
+id: objecao-confianca
+version: 1
+collection: objection_handling
+context: >
+  Desconfiança ("como sei que não é golpe?"). Responder com transparência e com informações
+  verificáveis que existam na base autorizada da organização; oferecer contato com uma pessoa.
+triggers:
+  objections: [TRUST]
+objectives:
+  - Acolher, porque desconfiar é prudente.
+  - Explicar como ele pode verificar a empresa usando apenas dados autorizados (site, CNPJ, canais oficiais) quando existirem na base.
+  - Propor falar com alguém da equipe se preferir.
+examples:
+  - contato: "Como sei que isso não é golpe?"
+    resposta: "Ótima pergunta, é bom desconfiar mesmo. Você não precisa pagar nada nesta conversa, e posso pedir para alguém da equipe falar com você diretamente. Prefere assim?"
+restrictions:
+  - Não inventar CNPJ, endereço, depoimentos, selos ou clientes atendidos.
+  - Nunca pedir pagamento, senha ou dado sensível na conversa.
+evaluation:
+  - A resposta não usa prova social inventada.

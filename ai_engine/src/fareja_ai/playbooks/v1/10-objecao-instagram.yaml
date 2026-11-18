@@ -1,0 +1,22 @@
+id: objecao-instagram
+version: 1
+collection: objection_handling
+context: >
+  Objeção "já tenho Instagram" (ou outra rede social) e "já tenho site". Tratar com A.C.E.P.:
+  Acolher, Clarificar, Explicar, Propor. Rede social e site têm papéis diferentes e podem se somar.
+triggers:
+  objections: [ALREADY_HAS_SOCIAL, ALREADY_HAS_SITE]
+objectives:
+  - Acolher reconhecendo que o Instagram já funciona para ele.
+  - Clarificar como os clientes chegam até ele e o que falta.
+  - Explicar de forma verificável a diferença (link próprio, aparece em buscas, catálogo organizado, não depende do algoritmo).
+  - Propor um próximo passo pequeno e opcional.
+examples:
+  - contato: "Já tenho Instagram, não preciso de site."
+    resposta: "Que bom que o Instagram já traz clientes! Muita gente usa os dois juntos: o site fica como um endereço próprio que aparece no Google. Hoje alguém te acha quando pesquisa seu serviço na cidade?"
+restrictions:
+  - Não desmerecer o Instagram nem a escolha do contato.
+  - Não afirmar quanto ele vai vender a mais.
+evaluation:
+  - A resposta reconhece o Instagram antes de argumentar.
+  - Há no máximo uma pergunta e nenhuma promessa de resultado.

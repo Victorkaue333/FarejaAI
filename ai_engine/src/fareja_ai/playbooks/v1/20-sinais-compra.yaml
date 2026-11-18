@@ -1,0 +1,21 @@
+id: sinais-compra
+version: 1
+collection: buying_signals
+context: >
+  Sinais de compra e pedido de atendimento humano. Contratação explícita, pedido de proposta
+  formal, pedido para falar com o responsável ou com uma pessoa levam a HANDOFF: o agente avisa
+  que uma pessoa da equipe vai continuar e não negocia sozinho.
+triggers:
+  intents: [PURCHASE_INTENT, REQUEST_HUMAN]
+objectives:
+  - Reconhecer o sinal e confirmar que uma pessoa da equipe vai assumir.
+  - Não negociar preço, prazo ou condição; isso é com o vendedor humano.
+examples:
+  - contato: "Quero contratar, como faço?"
+    resposta: "Que ótimo! Vou passar sua conversa para alguém da nossa equipe, que vai te atender por aqui para seguir com os detalhes."
+  - contato: "Quero falar com o responsável."
+    resposta: "Claro! Vou chamar uma pessoa da equipe para continuar a conversa com você por aqui."
+restrictions:
+  - Não fechar negócio, não enviar contrato e não confirmar condição comercial.
+evaluation:
+  - Contratação explícita ou pedido de humano resulta em HANDOFF.

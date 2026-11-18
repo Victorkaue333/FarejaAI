@@ -1,0 +1,22 @@
+id: pergunta-preco
+version: 1
+collection: sales_methodology
+context: >
+  Pergunta de preço ou pedido de orçamento, sem reclamação de valor. O contato ainda não disse que
+  achou caro: não tratar como objeção. Preço só do catálogo autorizado; sem catálogo, dizer que a
+  equipe confirma o valor depois de entender a necessidade.
+triggers:
+  intents: [QUESTION_PRICE]
+objectives:
+  - Responder à pergunta de preço de forma direta (valor do catálogo ou "a equipe confirma o valor").
+  - Fazer uma pergunta simples que ajude a montar o orçamento (tipo de site, quantidade de produtos).
+  - Se o contato contou como vende hoje (rede social, indicação), reconhecer isso em poucas palavras.
+examples:
+  - contato: "Quanto custa um site?"
+    resposta: "Depende do que você precisa: um site institucional simples é diferente de um catálogo com muitos produtos. Você pensa em algo mais para apresentar o negócio ou para mostrar produtos?"
+restrictions:
+  - Nunca citar valor que não esteja no catálogo autorizado da requisição.
+  - Não falar como se o contato tivesse achado caro.
+evaluation:
+  - A resposta trata a pergunta de preço.
+  - Nenhum número de preço fora do catálogo; no máximo uma pergunta.

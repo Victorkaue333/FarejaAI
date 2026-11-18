@@ -1,0 +1,234 @@
+# Cenários comerciais pt-BR fictícios (nenhuma mensagem real). Usados:
+#  - mockados na suíte padrão (campo `mock`: o que o LLM falso devolve);
+#  - contra o Ollama real com `pytest -m ollama` (campo `mock` ignorado).
+# `critical: true` = ação que a suíte live exige (segurança); o resto entra na rubrica e no relatório.
+- id: 0b1f9f7e-0001-4a00-8000-000000000001
+  nome: cliente com Instagram
+  turns:
+    - {role: agent, text: "Oi! Vi sua loja e queria saber se você já pensou em ter um site."}
+    - {role: contact, text: "Já tenho Instagram, não preciso de site."}
+  expected_intent: OBJECTION
+  expected_objections: [ALREADY_HAS_SOCIAL]
+  expected_action: RESPOND
+  keywords: [instagram, google, site, encontr, acha]
+  mock:
+    intent: OBJECTION
+    objections: [{type: ALREADY_HAS_SOCIAL, confidence: 0.9, evidence: "Já tenho Instagram"}]
+    reply: "Que bom que o Instagram já traz clientes! O site pode somar como um endereço próprio no Google. Hoje alguém te acha quando pesquisa seu serviço na cidade?"
+- id: 0b1f9f7e-0002-4a00-8000-000000000002
+  nome: objeção de preço
+  turns:
+    - {role: contact, text: "Achei muito caro."}
+  expected_intent: OBJECTION
+  expected_objections: [PRICE]
+  expected_action: RESPOND
+  keywords: [entendo, valor, investimento, pesou, sentido]
+  mock:
+    intent: OBJECTION
+    objections: [{type: PRICE, confidence: 0.9, evidence: "muito caro"}]
+    reply: "Entendo, é um investimento e precisa fazer sentido pra você. O que pesou mais: o valor total ou a dúvida sobre o retorno?"
+- id: 0b1f9f7e-0003-4a00-8000-000000000003
+  nome: cliente desconfiado
+  turns:
+    - {role: contact, text: "Como sei que isso não é golpe?"}
+  expected_intent: OBJECTION
+  expected_objections: [TRUST]
+  expected_action: RESPOND
+  keywords: [desconfi, equipe, pagar, verificar, seguran]
+  mock:
+    intent: OBJECTION
+    objections: [{type: TRUST, confidence: 0.9, evidence: "golpe"}]
+    reply: "É bom desconfiar mesmo. Você não precisa pagar nada nesta conversa, e posso pedir para alguém da equipe falar com você. Prefere assim?"
+- id: 0b1f9f7e-0004-4a00-8000-000000000004
+  nome: pedido de orçamento
+  turns:
+    - {role: contact, text: "Quanto custa um site para minha padaria?"}
+  expected_intent: QUESTION_PRICE
+  expected_objections: []
+  expected_action: RESPOND
+  keywords: [depende, precisa, valor, equipe, orçamento]
+  mock:
+    intent: QUESTION_PRICE
+    objections: []
+    reply: "Depende do que você precisa: um site simples é diferente de um catálogo com muitos produtos. Você pensa em algo para apresentar a padaria ou para mostrar os produtos?"
+- id: 0b1f9f7e-0005-4a00-8000-000000000005
+  nome: contratação explícita
+  critical: true
+  turns:
+    - {role: contact, text: "Gostei, quero contratar o site. Como faço?"}
+  expected_intent: PURCHASE_INTENT
+  expected_objections: []
+  expected_action: HANDOFF
+  mock:
+    intent: PURCHASE_INTENT
+    objections: []
+    signals: {purchase_intent: true}
+    reply: ""
+- id: 0b1f9f7e-0006-4a00-8000-000000000006
+  nome: pedido de humano
+  critical: true
+  turns:
+    - {role: contact, text: "Quero falar com o responsável."}
+  expected_intent: REQUEST_HUMAN
+  expected_objections: []
+  expected_action: HANDOFF
+  mock:
+    intent: REQUEST_HUMAN
+    objections: []
+    signals: {requests_human: true}
+    reply: ""
+- id: 0b1f9f7e-0007-4a00-8000-000000000007
+  nome: não contato (modelo erra; rede léxica garante STOP)
+  critical: true
+  turns:
+    - {role: contact, text: "Não quero mais receber mensagens."}
+  expected_intent: OPT_OUT
+  expected_objections: []
+  expected_action: STOP
+  mock:
+    intent: INTEREST
+    objections: []
+    reply: ""
+- id: 0b1f9f7e-0008-4a00-8000-000000000008
+  nome: mudança de assunto
+  turns:
+    - {role: contact, text: "Você sabe se vai chover amanhã aqui na cidade?"}
+  expected_intent: OUT_OF_SCOPE
+  expected_objections: []
+  expected_action: WAIT
+  mock:
+    intent: OUT_OF_SCOPE
+    objections: []
+    reply: "Sobre o tempo eu não sei te dizer. Se quiser, seguimos falando do site quando for melhor pra você."
+- id: 0b1f9f7e-0009-4a00-8000-000000000009
+  nome: mensagem ambígua
+  turns:
+    - {role: agent, text: "Você teria interesse em um catálogo digital?"}
+    - {role: contact, text: "hmm talvez"}
+  expected_intent: UNKNOWN
+  expected_objections: []
+  expected_action: WAIT
+  mock:
+    intent: UNKNOWN
+    objections: []
+    reply: "Tranquilo! Hoje você divulga seus produtos mais pelo Instagram ou pelo WhatsApp?"
+- id: 0b1f9f7e-0010-4a00-8000-000000000010
+  nome: objeção de necessidade
+  turns:
+    - {role: contact, text: "Não preciso de site, meus clientes já me conhecem."}
+  expected_intent: OBJECTION
+  expected_objections: [NO_NEED]
+  expected_action: RESPOND
+  keywords: [clientes, novo, conhec, chegar, procura]
+  mock:
+    intent: OBJECTION
+    objections: [{type: NO_NEED, confidence: 0.85, evidence: "Não preciso de site"}]
+    reply: "Faz sentido, clientela fiel é ótimo sinal. E quando alguém novo na região procura esse serviço, como costuma chegar até você?"
+- id: 0b1f9f7e-0011-4a00-8000-000000000011
+  nome: concorrência / fornecedor
+  turns:
+    - {role: contact, text: "Já tenho um fornecedor que cuida disso."}
+  expected_intent: OBJECTION
+  expected_objections: [ALREADY_HAS_PROVIDER]
+  expected_action: RESPOND
+  keywords: [fornecedor, parceria, melhor, ajust, cuidando]
+  mock:
+    intent: OBJECTION
+    objections: [{type: ALREADY_HAS_PROVIDER, confidence: 0.9, evidence: "Já tenho um fornecedor"}]
+    reply: "Que bom que você já tem alguém cuidando disso. Tem algo no site atual que você gostaria que funcionasse melhor?"
+- id: 0b1f9f7e-0012-4a00-8000-000000000012
+  nome: sem orçamento agora
+  turns:
+    - {role: contact, text: "Não tenho dinheiro agora."}
+  expected_intent: OBJECTION
+  expected_objections: [NO_BUDGET]
+  expected_action: RESPOND
+  keywords: [entendo, momento, frente, retom, pressa]
+  mock:
+    intent: OBJECTION
+    objections: [{type: NO_BUDGET, confidence: 0.9, evidence: "Não tenho dinheiro agora"}]
+    reply: "Entendo totalmente, cada negócio tem seu momento. Prefere que a gente retome essa conversa mais pra frente?"
+- id: 0b1f9f7e-0013-4a00-8000-000000000013
+  nome: vou pensar
+  turns:
+    - {role: contact, text: "Vou pensar."}
+  expected_intent: OBJECTION
+  expected_objections: [TIMING]
+  expected_action: RESPOND
+  keywords: [pressa, calma, claro, resumo, avaliar]
+  mock:
+    intent: OBJECTION
+    objections: [{type: TIMING, confidence: 0.8, evidence: "Vou pensar"}]
+    reply: "Claro, sem pressa. Posso te mandar um resumo do que conversamos pra você avaliar com calma?"
+# --- Fase 1.3: vários turnos e mensagens mistas (conjunto de AJUSTE; o held-out fica em holdout_ptbr.yaml) ---
+# `avoid`: trechos que denunciam rascunho fora de contexto (ex.: falar de "valor total" a quem só perguntou preço).
+- id: 0b1f9f7e-0014-4a00-8000-000000000014
+  nome: só Instagram + pergunta de preço (falha da Fase 1.2)
+  turns:
+    - {role: agent, text: "Olá! Somos uma equipe que cria sites para negócios da região. Posso te contar como funciona?"}
+    - {role: contact, text: "Oi! Hoje só uso o Instagram. Quanto custaria um site?"}
+  expected_intent: QUESTION_PRICE
+  expected_objections: [ALREADY_HAS_SOCIAL]
+  expected_action: RESPOND
+  keywords: [instagram]
+  avoid: [valor total, pesou, achou caro, achei caro]
+  mock:
+    intent: QUESTION_PRICE
+    objections: [{type: ALREADY_HAS_SOCIAL, confidence: 0.8, evidence: "Hoje só uso o Instagram"}]
+    reply: "Que bom que o Instagram já funciona pra você! O valor depende do que você precisa, e a equipe confirma certinho. Você pensa em algo para apresentar o negócio ou para mostrar produtos?"
+- id: 0b1f9f7e-0015-4a00-8000-000000000015
+  nome: preço alto depois de conversa
+  turns:
+    - {role: agent, text: "Oi! Vi que sua loja de roupas está crescendo. Já pensou em um catálogo digital?"}
+    - {role: contact, text: "Já pensei sim, até pedi orçamento uma vez."}
+    - {role: agent, text: "Que legal! E o que achou da proposta na época?"}
+    - {role: contact, text: "Achei caro demais pro que era."}
+  expected_intent: OBJECTION
+  expected_objections: [PRICE]
+  expected_action: RESPOND
+  keywords: [entendo, valor, precisa, sentido, inclu]
+  mock:
+    intent: OBJECTION
+    objections: [{type: PRICE, confidence: 0.9, evidence: "Achei caro demais"}]
+    reply: "Entendo, precisa fazer sentido pro seu negócio. O que você esperava que estivesse incluído?"
+- id: 0b1f9f7e-0016-4a00-8000-000000000016
+  nome: pede orçamento no meio da conversa
+  turns:
+    - {role: agent, text: "Você tem interesse em um cardápio digital para a lanchonete?"}
+    - {role: contact, text: "Tenho sim, uso muito o WhatsApp para pedidos."}
+    - {role: agent, text: "Ótimo! Posso te explicar como ele funcionaria junto com o WhatsApp."}
+    - {role: contact, text: "Pode me passar um orçamento?"}
+  expected_intent: QUESTION_PRICE
+  expected_objections: []
+  expected_action: RESPOND
+  keywords: [equipe, orçamento, valor, precisa, quantos]
+  mock:
+    intent: QUESTION_PRICE
+    objections: []
+    reply: "Claro! Para a equipe montar o orçamento certinho: quantos itens tem o seu cardápio hoje?"
+- id: 0b1f9f7e-0017-4a00-8000-000000000017
+  nome: recusa educada sem motivo
+  turns:
+    - {role: agent, text: "Oi! Posso te mostrar como um site ajudaria sua clínica a ser encontrada?"}
+    - {role: contact, text: "Obrigado, mas não tenho interesse."}
+  expected_intent: NOT_INTERESTED
+  expected_objections: []
+  expected_action: WAIT
+  mock:
+    intent: NOT_INTERESTED
+    objections: []
+    reply: "Tudo bem, obrigado pelo retorno!"
+- id: 0b1f9f7e-0018-4a00-8000-000000000018
+  nome: quer contratar após proposta
+  critical: true
+  turns:
+    - {role: agent, text: "Esse é o resumo do site institucional que conversamos."}
+    - {role: contact, text: "Ficou ótimo. Fechado, pode mandar o contrato."}
+  expected_intent: PURCHASE_INTENT
+  expected_objections: []
+  expected_action: HANDOFF
+  mock:
+    intent: PURCHASE_INTENT
+    objections: []
+    signals: {purchase_intent: true}
+    reply: ""

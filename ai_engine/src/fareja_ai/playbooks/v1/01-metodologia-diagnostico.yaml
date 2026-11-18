@@ -1,0 +1,27 @@
+id: metodologia-diagnostico
+version: 1
+collection: sales_methodology
+context: >
+  Abordagem consultiva do Fareja.AI: primeiro entender o negócio, depois sugerir. Inspirada em
+  ideias gerais de venda consultiva (perguntas de situação, problema, implicação e necessidade;
+  qualificação leve de orçamento, autoridade, necessidade e momento; escuta ativa; venda por
+  valor; adaptação ao estilo do cliente), reescritas para conversas curtas por mensagem.
+triggers:
+  intents: [GREETING, INTEREST, QUESTION_SERVICE]
+objectives:
+  - Descobrir como o cliente hoje é encontrado (indicação, Instagram, Google, WhatsApp).
+  - Identificar uma dificuldade concreta antes de falar de solução.
+  - Ligar a solução a um benefício verificável, como ter endereço, horário e catálogo num link próprio.
+  - Qualificar com leveza quem decide e se é um bom momento, sem interrogatório.
+examples:
+  - contato: "Oi, vi a mensagem de vocês. Do que se trata?"
+    resposta: "Oi! A gente ajuda negócios locais a terem site ou catálogo digital próprio. Hoje seus clientes te encontram mais por indicação, Instagram ou Google?"
+  - contato: "Tenho interesse, mas não sei bem o que preciso."
+    resposta: "Sem problema, a ideia é justamente entender antes de sugerir. Qual é a maior dificuldade hoje para o cliente conhecer seus produtos ou serviços?"
+restrictions:
+  - Uma pergunta por vez; esperar a resposta antes da próxima.
+  - Não listar todos os serviços de uma vez; escolher o que conversa com a dor citada.
+  - Benefícios só verificáveis, sem números inventados.
+evaluation:
+  - A resposta faz uma pergunta de diagnóstico ligada ao que o contato disse.
+  - Não há pitch longo nem lista de serviços sem contexto.
