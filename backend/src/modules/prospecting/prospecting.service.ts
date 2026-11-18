@@ -1,0 +1,962 @@
+import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
+import type { Company, ExclusionReason, Lead, MatchConfidence, MatchMethod, Prisma, SearchRun } from '@fareja/database';
+import { z } from 'zod';
+
+import { AppError, conflict, notFound, unprocessable } from '../../common/errors';
+import { logger } from '../../common/logger';
+import { APP_CONFIG, type AppConfig } from '../../config/env';
+import { simulatedWebsiteReachable } from '../../infra/google-places/fake-places.client';
+import {
+  DETAILS_FIELD_MASK,
+  DETAILS_SKU,
+  PLACES_CLIENT,
+  PlacesApiError,
+  type PlacesClient,
+  type PlaceSummary,
+  SEARCH_FIELD_MASK,
+  SEARCH_SKU,
+} from '../../infra/google-places/places.client';
+import { PRISMA, type Db, type Tx } from '../../infra/infra.module';
+import { JobRegistry, JobsService } from '../../infra/queue/queue.module';
+import { AuditService } from '../audit/audit.module';
+import type { Actor } from '../auth/auth.decorators';
+import { LeadsService } from '../leads/leads.service';
+import { estimateCost, planCalls, type Reservation, runGridSearch } from './grid-search';
+import {
+  bucketOf,
+  exclusionFor,
+  isSocialOnly,
+  nameAddressKey,
+  normalizeDomain,
+  normalizePhone,
+  resolveIdentity,
+  scoreV1,
+  STATUS_FOR_EXCLUSION,
+  topExclusion,
+} from './prospecting.rules';
+import { checkWebsite } from './website-check';
+
+export const PROSPECTING_RUN_JOB = 'prospecting.run';
+interface RunJob {
+  organizationId: string;
+  runId: string;
+}
+
+const ESTIMATE_TTL_MS = 15 * 60_000;
+const DAY_START = `(date_trunc('day', now() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo')`;
+const RUN_INTERRUPTED = 'execução interrompida (worker reiniciado ou job perdido); resultados parciais mantidos';
+/** Estados BullMQ em que o job ainda vai rodar ou está rodando. */
+const JOB_ALIVE = new Set(['waiting', 'active', 'delayed', 'prioritized', 'waiting-children']);
+
+/**
+ * app_settings.places_price_table + places_price_table_version:
+ * `{ "currency": "USD", "per_1000": { "Text Search Pro": 32, "Place Details Enterprise": 20 }, "daily_budget": 5 }`.
+ * `daily_budget` (opcional, na moeda da tabela) = teto de gasto diário da organização; exige preço dos dois SKUs.
+ */
+const PriceTable = z.object({
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  per_1000: z.record(z.string(), z.number().nonnegative()),
+  daily_budget: z.number().nonnegative().optional(),
+});
+export type PriceTableData = z.infer<typeof PriceTable>;
+type Usage = { search: number; details: number };
+interface Limits {
+  daily: number;
+  table: PriceTableData | null;
+  settings: { maxCallsPerSearch: number | null; placesPriceTableVersion: string | null } | null;
+}
+
+/**
+ * Teto monetário diário: true = a próxima chamada do SKU estoura `daily_budget`. Sem preço de algum SKU o
+ * gasto não é calculável → bloqueia (fail closed). Sem `daily_budget` → nunca bloqueia por dinheiro.
+ */
+export function overBudget(table: PriceTableData | null, used: Usage, next: string): boolean {
+  if (table?.daily_budget === undefined) return false;
+  const pSearch = table.per_1000[SEARCH_SKU];
+  const pDetails = table.per_1000[DETAILS_SKU];
+  const pNext = table.per_1000[next];
+  if (pSearch === undefined || pDetails === undefined || pNext === undefined) return true;
+  const spent = (used.search * pSearch + used.details * pDetails) / 1000;
+  return spent + pNext / 1000 > table.daily_budget + 1e-9;
+}
+
+export interface SearchRequest {
+  segment: string;
+  city: string;
+  radius_m: number;
+  max_calls: number;
+}
+export type CandidateView = 'new' | 'previous' | 'uncertain';
+
+type CompanyWithLead = Company & { lead: Pick<Lead, 'id' | 'status' | 'lostReason'> | null };
+interface Match {
+  method: MatchMethod;
+  confidence: MatchConfidence;
+  matchedCompanyId: string | null;
+}
+
+const LEAD_SELECT = { select: { id: true, status: true, lostReason: true } } as const;
+const VIEW_WHERE: Record<CandidateView, Prisma.SearchRunResultWhereInput> = {
+  new: { exclusionReason: null, matchConfidence: { in: ['HIGH', 'NONE'] } },
+  previous: { exclusionReason: { not: null } },
+  uncertain: { exclusionReason: null, matchConfidence: { in: ['LOW', 'MEDIUM'] } },
+};
+
+/** Bloqueio transacional por chave (organização + identidade): serializa buscas concorrentes. */
+const lock = (tx: Tx, key: string) =>
+  tx.$queryRaw`SELECT 1 AS ok FROM pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+
+function scoreOf(c: Company, now = new Date()) {
+  const fresh = Boolean(c.detailsFetchedAt && (!c.detailsExpiresAt || c.detailsExpiresAt > now));
+  return scoreV1({
+    details: fresh
+      ? {
+          rating: c.rating === null ? null : Number(c.rating),
+          userRatingCount: c.userRatingCount,
+          photoCount: c.photoCount,
+          phone: c.nationalPhoneNumber,
+        }
+      : null,
+    signals: {
+      hasWebsite: c.hasWebsite,
+      websiteIsSocialOnly: c.websiteIsSocialOnly,
+      websiteReachable: c.websiteReachable,
+    },
+  });
+}
+
+/** LeadCandidate (docs/contracts/schemas/LeadCandidate.schema.json); conteúdo do Google só dentro do prazo. */
+export function candidateView(
+  c: CompanyWithLead,
+  m: Match & { exclusion: ExclusionReason | null; duplicateOfLeadId?: string | null; simulated: boolean },
+  now = new Date(),
+) {
+  const fresh = !c.expiresAt || c.expiresAt > now;
+  const detailsFresh = Boolean(c.detailsFetchedAt && (!c.detailsExpiresAt || c.detailsExpiresAt > now));
+  const s = scoreOf(c, now);
+  return {
+    source: 'google_places' as const,
+    place_id: c.placeId ?? '',
+    display_name: fresh ? (c.displayName ?? '') : '',
+    formatted_address: fresh ? c.formattedAddress : null,
+    location: fresh && c.latitude !== null && c.longitude !== null ? { lat: c.latitude, lng: c.longitude } : null,
+    types: fresh ? c.types : [],
+    business_status: fresh ? c.businessStatus : null,
+    fetched_at: (c.fetchedAt ?? c.createdAt).toISOString(),
+    expires_at: (c.expiresAt ?? c.createdAt).toISOString(),
+    fields_requested: detailsFresh ? [...SEARCH_FIELD_MASK, ...DETAILS_FIELD_MASK] : [...SEARCH_FIELD_MASK],
+    details: detailsFresh
+      ? {
+          website_uri: c.websiteUri,
+          national_phone_number: c.nationalPhoneNumber,
+          rating: c.rating === null ? null : Number(c.rating),
+          user_rating_count: c.userRatingCount,
+          photo_count: c.photoCount,
+        }
+      : null,
+    signals: {
+      has_website: c.hasWebsite,
+      website_is_social_only: c.websiteIsSocialOnly,
+      has_phone: c.hasPhone,
+      website_reachable: c.websiteReachable,
+    },
+    score: s.score,
+    score_breakdown: s.breakdown,
+    rules_version: s.rulesVersion,
+    // Sem Place Details no prazo, o score só usa sinais da busca (FR-PROS-005): a UI rotula como provisório.
+    score_is_provisional: !detailsFresh,
+    simulated: m.simulated,
+    duplicate_of_lead_id: c.lead?.id ?? m.duplicateOfLeadId ?? null,
+    company_id: c.id,
+    prospecting_status: m.exclusion ? STATUS_FOR_EXCLUSION[m.exclusion] : c.prospectingStatus,
+    exclusion_reason: m.exclusion,
+    match: { method: m.method, confidence: m.confidence, matched_company_id: m.matchedCompanyId },
+  };
+}
+
+/** `simulated`: a execução usou (ou usará) a Places simulada — sem chamada real e sem custo. */
+export function runView(r: SearchRun, simulated: boolean) {
+  return {
+    id: r.id,
+    estimate_id: r.id,
+    status: r.status ?? 'QUEUED',
+    simulated,
+    calls_made: r.callsMade,
+    candidates_count: r.candidatesCount,
+    new_count: r.newCount,
+    filtered_count: r.filteredCount,
+    uncertain_count: r.uncertainCount,
+    filtered_by_reason: r.filteredByReason as Record<string, number>,
+    error: r.error,
+    created_at: r.createdAt.toISOString(),
+    finished_at: r.finishedAt?.toISOString() ?? null,
+  };
+}
+
+/**
+ * Prospecção (FR-PROS-001..006, FR-LEAD-001/005). Estimativa sem chamar o Google → execução confirmada em
+ * job (`prospecting.run`) → normalização → resolução de identidade + deduplicação global → score-v1 →
+ * histórico em search_run_results. Nunca altera leads, contatos ou negociações existentes.
+ */
+@Injectable()
+export class ProspectingService implements OnModuleInit {
+  constructor(
+    @Inject(PRISMA) private readonly db: Db,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Inject(PLACES_CLIENT) private readonly places: PlacesClient,
+    private readonly jobs: JobsService,
+    private readonly registry: JobRegistry,
+    private readonly audit: AuditService,
+    private readonly leads: LeadsService,
+  ) {}
+
+  onModuleInit() {
+    this.registry.register<RunJob>(PROSPECTING_RUN_JOB, (data) => this.execute(data));
+  }
+
+  /** Verificação HTTP do site; com a Places simulada também é simulada (nada sai para a rede). */
+  websiteReachable(url: string): Promise<boolean> {
+    return this.places.simulated ? simulatedWebsiteReachable(url) : checkWebsite(url);
+  }
+
+  // --- orçamento ---
+
+  private async limits(organizationId: string): Promise<Limits> {
+    const s = await this.db.appSettings.findUnique({ where: { organizationId } });
+    const daily = Math.min(this.config.PROSPECTING_DAILY_CALL_LIMIT, s?.dailyCallLimit ?? Infinity);
+    const table = PriceTable.safeParse(s?.placesPriceTable);
+    return { settings: s, daily, table: table.success ? table.data : null };
+  }
+
+  /**
+   * Chamadas do dia (fuso de São Paulo): Text Search das execuções confirmadas hoje + Place Details pela
+   * auditoria (`prospecting.details_fetched`), que conta cada chamada mesmo quando a mesma empresa é
+   * consultada de novo no dia (details_fetched_at guarda só a última).
+   */
+  private async usedToday(tx: Tx, organizationId: string): Promise<Usage> {
+    const [row] = await tx.$queryRawUnsafe<Usage[]>(
+      `SELECT (SELECT COALESCE(SUM(calls_made), 0) FROM prospecting.search_runs
+                 WHERE organization_id = $1::uuid AND confirmed_at >= ${DAY_START})::int AS search,
+              (SELECT COUNT(*) FROM core.audit_log
+                 WHERE organization_id = $1::uuid AND action = 'prospecting.details_fetched'
+                   AND created_at >= ${DAY_START})::int AS details`,
+      organizationId,
+    );
+    return row ?? { search: 0, details: 0 };
+  }
+
+  /** Teto diário de chamadas ou de dinheiro atingido para a próxima chamada do SKU. */
+  private exhausted(l: Limits, used: Usage, sku: string) {
+    return used.search + used.details >= l.daily || overBudget(l.table, used, sku);
+  }
+
+  /** Chamadas de busca restantes hoje: menor entre o teto de chamadas e o que cabe no `daily_budget`. */
+  private remainingCalls(l: Limits, used: Usage) {
+    const byCalls = Math.max(0, l.daily - used.search - used.details);
+    if (l.table?.daily_budget === undefined) return byCalls;
+    let n = 0;
+    while (n < byCalls && !overBudget(l.table, { ...used, search: used.search + n }, SEARCH_SKU)) n++;
+    return n;
+  }
+
+  /** Reserva atômica de uma chamada (lock por organização): teto da busca, depois tetos diários. */
+  private reserve(runId: string, organizationId: string, planned: number, l: Limits): Promise<Reservation> {
+    return this.db.$transaction(async (tx) => {
+      await lock(tx, `budget:${organizationId}`);
+      const run = await tx.searchRun.findUniqueOrThrow({
+        where: { id: runId },
+        select: { callsMade: true, status: true },
+      });
+      // Encerrada pela varredura/reentrega (ex.: falso stall do BullMQ): a execução antiga para de gastar.
+      if (run.status !== 'RUNNING' || run.callsMade >= planned) return 'search_cap';
+      if (this.exhausted(l, await this.usedToday(tx, organizationId), SEARCH_SKU)) return 'daily_cap';
+      await tx.searchRun.update({ where: { id: runId }, data: { callsMade: { increment: 1 } } });
+      return 'ok';
+    });
+  }
+
+  private get contentTtlMs() {
+    return this.config.PLACES_CONTENT_TTL_HOURS * 3_600_000;
+  }
+
+  // --- estimativa e execução ---
+
+  async estimate(actor: Actor, req: SearchRequest) {
+    const l = await this.limits(actor.organizationId);
+    const { settings, table } = l;
+    const planned = planCalls(req.max_calls, [
+      this.config.PROSPECTING_MAX_CALLS_PER_SEARCH,
+      settings?.maxCallsPerSearch,
+    ]);
+    const cost =
+      table && settings?.placesPriceTableVersion
+        ? estimateCost(planned, SEARCH_SKU, {
+            currency: table.currency,
+            version: settings.placesPriceTableVersion,
+            per1000: table.per_1000,
+          })
+        : null;
+    const used = await this.usedToday(this.db, actor.organizationId);
+    const run = await this.db.searchRun.create({
+      data: {
+        organizationId: actor.organizationId,
+        createdByUserId: actor.userId,
+        segment: req.segment,
+        city: req.city,
+        radiusM: req.radius_m,
+        maxCalls: req.max_calls,
+        callsPlanned: planned,
+        sku: SEARCH_SKU,
+        fieldMask: [...SEARCH_FIELD_MASK],
+        estimatedCostAmount: cost?.amount ?? null,
+        estimatedCostCurrency: cost?.currency ?? null,
+        priceTableVersion: cost?.price_table_version ?? null,
+        estimateExpiresAt: new Date(Date.now() + ESTIMATE_TTL_MS),
+      },
+    });
+    return {
+      estimate_id: run.id,
+      request: { segment: run.segment, city: run.city, radius_m: run.radiusM, max_calls: run.maxCalls },
+      calls_planned: run.callsPlanned,
+      sku: run.sku,
+      field_mask: run.fieldMask,
+      estimated_cost: cost,
+      daily_budget_remaining_calls: this.remainingCalls(l, used),
+      simulated: this.places.simulated,
+      expires_at: run.estimateExpiresAt.toISOString(),
+    };
+  }
+
+  async confirm(actor: Actor, estimateId: string, idempotencyKey: string) {
+    const run = await this.db.searchRun.findFirst({ where: { id: estimateId, organizationId: actor.organizationId } });
+    if (!run) throw notFound('Estimativa');
+    if (run.status) throw conflict('ESTIMATE_ALREADY_USED', 'Estimativa já confirmada; gere uma nova.');
+    if (run.estimateExpiresAt <= new Date()) throw conflict('ESTIMATE_EXPIRED', 'Estimativa expirada; gere uma nova.');
+    const l = await this.limits(actor.organizationId);
+    if (this.exhausted(l, await this.usedToday(this.db, actor.organizationId), SEARCH_SKU))
+      throw new AppError(429, 'BUDGET_EXCEEDED', 'Teto diário (chamadas ou orçamento) da Places atingido.');
+    const confirmed = await this.db.$transaction(async (tx) => {
+      const { count } = await tx.searchRun.updateMany({
+        where: { id: run.id, status: null },
+        data: { status: 'QUEUED', confirmedAt: new Date(), idempotencyKey },
+      });
+      if (count === 0) throw conflict('ESTIMATE_ALREADY_USED', 'Estimativa já confirmada; gere uma nova.');
+      await this.audit.record(tx, {
+        organizationId: actor.organizationId,
+        actorUserId: actor.userId,
+        action: 'prospecting.search_confirmed',
+        targetType: 'search_run',
+        targetId: run.id,
+        payload: { calls_planned: run.callsPlanned, sku: run.sku, simulated: this.places.simulated },
+      });
+      return tx.searchRun.findUniqueOrThrow({ where: { id: run.id } });
+    });
+    try {
+      // jobId = execução e 1 tentativa: reenfileirar ou retentar nunca gasta chamadas em dobro.
+      await this.jobs.enqueue<RunJob>(
+        PROSPECTING_RUN_JOB,
+        { organizationId: actor.organizationId, runId: run.id },
+        { jobId: run.id, attempts: 1 },
+      );
+    } catch {
+      await this.db.searchRun.update({
+        where: { id: run.id },
+        data: { status: 'FAILED', error: 'fila indisponível', finishedAt: new Date() },
+      });
+      throw new AppError(503, 'QUEUE_UNAVAILABLE', 'Fila de jobs indisponível; tente de novo.');
+    }
+    return runView(confirmed, this.places.simulated);
+  }
+
+  /** Worker: grade de buscas com tetos → persistência com deduplicação → contagens. */
+  async execute({ organizationId, runId }: RunJob) {
+    const run = await this.db.searchRun.findFirst({ where: { id: runId, organizationId } });
+    if (!run || (run.status !== 'QUEUED' && run.status !== 'RUNNING')) return { skipped: true };
+    // RUNNING na entrada = reentrega depois que o worker caiu no meio: não repete chamadas já pagas.
+    if (run.status === 'RUNNING') {
+      await this.finishInterrupted(run.id, { status: 'RUNNING' });
+      return runView(await this.db.searchRun.findUniqueOrThrow({ where: { id: run.id } }), this.places.simulated);
+    }
+    // Condicional: a varredura de execuções presas pode ter encerrado esta execução antes.
+    const { count: started } = await this.db.searchRun.updateMany({
+      where: { id: run.id, status: 'QUEUED' },
+      data: { status: 'RUNNING', startedAt: new Date() },
+    });
+    if (started === 0) return { skipped: true };
+    let error: string | null;
+    let stopped: string | null = null;
+    try {
+      const l = await this.limits(organizationId);
+      const result = await runGridSearch(
+        this.places,
+        {
+          segment: run.segment,
+          city: run.city,
+          radiusM: run.radiusM,
+          maxResults: this.config.PROSPECTING_MAX_RESULTS_PER_SEARCH,
+        },
+        () => this.reserve(run.id, organizationId, run.callsPlanned, l),
+      );
+      ({ error, stopped } = result);
+      for (const place of result.places) await this.persistCandidate(organizationId, run.id, place);
+    } catch (err) {
+      error = err instanceof PlacesApiError ? err.message : 'erro ao processar resultados';
+      logger.event('error', 'prospecting_run_failed', { runId, error: err as Error });
+    }
+    const counts = await this.counts(run.id);
+    const status = error ? 'FAILED' : stopped === 'daily_cap' ? 'BUDGET_EXCEEDED' : 'COMPLETED';
+    await this.db.searchRun.updateMany({
+      where: { id: run.id, status: 'RUNNING' },
+      data: { ...counts, status, error, finishedAt: new Date() },
+    });
+    return runView(await this.db.searchRun.findUniqueOrThrow({ where: { id: run.id } }), this.places.simulated);
+  }
+
+  /**
+   * Retenção da Places (docs/reports/fase-1.3/places.md §5). Apaga o conteúdo vencido do Google — nome,
+   * endereço, coordenadas, tipos, situação (expires_at) e site, telefone, nota, avaliações, fotos
+   * (details_expires_at) — e as cópias dele: valores do Google nos motivos do score, nome/endereço nas
+   * revisões de duplicata, chave nome+endereço em claro (vira hash). Mantém place_id, sinais próprios
+   * (has_website...), score/rules_version, status comercial, *_fetched_at e todo dado do CRM. Telefone e
+   * domínio normalizados ficam só em empresa com lead (opt-out, conversa, deduplicação de empresa
+   * trabalhada; ponto em aberto no relatório). Idempotente; o worker roda periodicamente.
+   */
+  async purgeExpiredPlacesContent() {
+    const search = await this.db.$executeRaw`
+      UPDATE prospecting.companies SET display_name = NULL, formatted_address = NULL, latitude = NULL,
+        longitude = NULL, types = '{}', business_status = NULL, updated_at = now()
+      WHERE expires_at <= now() AND (display_name IS NOT NULL OR formatted_address IS NOT NULL
+        OR latitude IS NOT NULL OR longitude IS NOT NULL OR business_status IS NOT NULL OR cardinality(types) > 0)`;
+    const details = await this.db.$executeRaw`
+      UPDATE prospecting.companies c SET website_uri = NULL, national_phone_number = NULL, rating = NULL,
+        user_rating_count = NULL, photo_count = NULL,
+        normalized_phone = CASE WHEN l.id IS NULL THEN NULL ELSE c.normalized_phone END,
+        normalized_domain = CASE WHEN l.id IS NULL THEN NULL ELSE c.normalized_domain END,
+        score_breakdown = CASE WHEN jsonb_typeof(c.score_breakdown) = 'array' THEN (
+          SELECT COALESCE(jsonb_agg(CASE WHEN e->>'reason' ~ '[0-9]'
+            THEN jsonb_set(e, '{reason}', to_jsonb('valor do Google expirado (retenção)'::text)) ELSE e END
+            ORDER BY i), '[]'::jsonb)
+          FROM jsonb_array_elements(c.score_breakdown) WITH ORDINALITY AS t(e, i)) ELSE c.score_breakdown END,
+        updated_at = now()
+      FROM prospecting.companies c2
+        LEFT JOIN prospecting.leads l ON l.organization_id = c2.organization_id AND l.company_id = c2.id
+      WHERE c2.id = c.id AND c.details_expires_at <= now() AND (c.website_uri IS NOT NULL
+        OR c.national_phone_number IS NOT NULL OR c.rating IS NOT NULL OR c.user_rating_count IS NOT NULL
+        OR c.photo_count IS NOT NULL
+        OR (l.id IS NULL AND (c.normalized_phone IS NOT NULL OR c.normalized_domain IS NOT NULL))
+        OR (jsonb_typeof(c.score_breakdown) = 'array'
+            AND jsonb_path_exists(c.score_breakdown, '$[*].reason ? (@ like_regex "[0-9]")')))`;
+    const reviews = await this.db.$executeRaw`
+      UPDATE prospecting.company_match_reviews r
+        SET candidate_data = r.candidate_data - 'display_name' - 'formatted_address', updated_at = now()
+      FROM prospecting.companies c
+      WHERE c.id = r.candidate_company_id AND c.expires_at <= now()
+        AND jsonb_exists_any(r.candidate_data, array['display_name', 'formatted_address'])`;
+    // Chaves gravadas em claro antes do hash (mesma fórmula de nameAddressKey).
+    const keys = await this.db.$executeRaw`
+      UPDATE prospecting.companies
+        SET normalized_name_address_key = encode(sha256(convert_to(normalized_name_address_key, 'UTF8')), 'hex')
+      WHERE normalized_name_address_key LIKE '%|%'`;
+    // ADR-04 (complemento 2): número copiado da Google para a conversa expira com ela enquanto o cliente
+    // não responder. Conversa e histórico ficam; updated_at intacto (ordem do inbox).
+    const contacts = await this.db.$executeRaw`
+      UPDATE messaging.conversations cv SET contact_address = NULL, contact_address_source = NULL
+      FROM prospecting.leads l
+        JOIN prospecting.companies c ON c.organization_id = l.organization_id AND c.id = l.company_id
+      WHERE l.organization_id = cv.organization_id AND l.id = cv.lead_id
+        AND cv.contact_address_source = 'GOOGLE_PLACES' AND cv.contact_address IS NOT NULL
+        AND COALESCE(c.details_expires_at, c.expires_at) <= now()
+        AND NOT EXISTS (SELECT 1 FROM messaging.messages m
+          WHERE m.conversation_id = cv.id AND m.direction = 'INBOUND')`;
+    if (search + details + reviews + keys + contacts > 0)
+      logger.event('info', 'places_retention_purged', { search, details, reviews, keys, contacts });
+    return { search, details, reviews, keys, contacts };
+  }
+
+  /** Encerra como FAILED com as contagens do que já foi gravado; `where` evita corrida com execução viva. */
+  private async finishInterrupted(runId: string, where: Prisma.SearchRunWhereInput) {
+    const counts = await this.counts(runId);
+    const { count } = await this.db.searchRun.updateMany({
+      where: { id: runId, ...where },
+      data: { ...counts, status: 'FAILED', error: RUN_INTERRUPTED, finishedAt: new Date() },
+    });
+    return count > 0;
+  }
+
+  /**
+   * Varredura do worker: QUEUED/RUNNING sem progresso (updated_at; reserve() atualiza a cada chamada) há mais
+   * de PROSPECTING_STALE_RUN_MINUTES e sem job vivo na fila → FAILED. Nunca reexecuta (não gasta de novo).
+   */
+  async recoverStuckRuns(staleMs = this.config.PROSPECTING_STALE_RUN_MINUTES * 60_000) {
+    const cutoff = new Date(Date.now() - staleMs);
+    const stale = await this.db.searchRun.findMany({
+      where: { status: { in: ['QUEUED', 'RUNNING'] }, updatedAt: { lt: cutoff } },
+      select: { id: true, status: true },
+      orderBy: { updatedAt: 'asc' },
+      take: 100,
+    });
+    let recovered = 0;
+    for (const r of stale) {
+      const state = await this.jobs.state(r.id);
+      if (state && JOB_ALIVE.has(state)) continue;
+      if (await this.finishInterrupted(r.id, { status: r.status, updatedAt: { lt: cutoff } })) {
+        recovered++;
+        logger.event('warn', 'prospecting_run_recovered', {
+          runId: r.id,
+          from: r.status,
+          jobState: state ?? 'missing',
+        });
+      }
+    }
+    return recovered;
+  }
+
+  /**
+   * Um candidato, numa transação curta com locks (place_id, depois nome+endereço): upsert da empresa por
+   * (organização, place_id) com ON CONFLICT, identidade, motivo de exclusão e histórico idempotente.
+   */
+  private persistCandidate(organizationId: string, runId: string, p: PlaceSummary) {
+    const nak = nameAddressKey(p.displayName, p.formattedAddress);
+    return this.db.$transaction(async (tx) => {
+      await lock(tx, `place:${organizationId}:${p.id}`);
+      if (nak) await lock(tx, `nak:${organizationId}:${nak}`);
+      const existing = await tx.company.findUnique({
+        where: { organizationId_placeId: { organizationId, placeId: p.id } },
+        select: { id: true },
+      });
+      const suspects =
+        existing || !nak
+          ? []
+          : await tx.company.findMany({
+              where: { organizationId, normalizedNameAddressKey: nak },
+              include: { lead: { select: { id: true } } },
+              orderBy: { createdAt: 'asc' },
+              take: 20,
+            });
+      // Suspeita preferida: a que já tem trabalho comercial.
+      const suspect = suspects.find((s) => s.lead || s.prospectingStatus !== 'NEW') ?? suspects[0] ?? null;
+      const identity = resolveIdentity({ byPlaceId: existing, byNameAddress: suspect });
+
+      const now = new Date();
+      const provisional = scoreV1({
+        details: null,
+        signals: { hasWebsite: null, websiteIsSocialOnly: null, websiteReachable: null },
+      });
+      // Re-visto: renova só campos da busca e fetched_at/expires_at; status comercial, score e details intactos.
+      const [upserted] = await tx.$queryRaw<[{ id: string }]>`
+        INSERT INTO prospecting.companies (organization_id, place_id, normalized_name_address_key, display_name,
+          formatted_address, latitude, longitude, types, business_status, fetched_at, expires_at,
+          score, score_breakdown, rules_version)
+        VALUES (${organizationId}::uuid, ${p.id}, ${nak}, ${p.displayName}, ${p.formattedAddress},
+          ${p.location?.lat ?? null}::float8, ${p.location?.lng ?? null}::float8, ${p.types}::text[],
+          ${p.businessStatus}, ${now}::timestamptz, ${new Date(now.getTime() + this.contentTtlMs)}::timestamptz,
+          ${provisional.score}, ${JSON.stringify(provisional.breakdown)}::jsonb, ${provisional.rulesVersion})
+        ON CONFLICT (organization_id, place_id) DO UPDATE SET
+          normalized_name_address_key = EXCLUDED.normalized_name_address_key,
+          display_name = EXCLUDED.display_name,
+          formatted_address = EXCLUDED.formatted_address,
+          latitude = EXCLUDED.latitude,
+          longitude = EXCLUDED.longitude,
+          types = EXCLUDED.types,
+          business_status = EXCLUDED.business_status,
+          fetched_at = EXCLUDED.fetched_at,
+          expires_at = EXCLUDED.expires_at,
+          updated_at = now()
+        RETURNING id`;
+      const companyId = upserted.id;
+
+      if (!identity.sameCompany && identity.matched) {
+        await this.ensureReview(tx, organizationId, runId, companyId, identity.matched.id, identity, p);
+      }
+      const company = await tx.company.findUniqueOrThrow({ where: { id: companyId }, include: { lead: LEAD_SELECT } });
+      const state = await this.classify(tx, organizationId, company);
+      const match: Match = state.pending ?? {
+        method: identity.method,
+        confidence: identity.confidence,
+        matchedCompanyId: identity.matched?.id ?? null,
+      };
+      await tx.searchRunResult.createMany({
+        data: [
+          {
+            organizationId,
+            searchRunId: runId,
+            companyId,
+            isNew: state.exclusion === null,
+            exclusionReason: state.exclusion,
+            matchMethod: match.method,
+            matchConfidence: match.confidence,
+            score: scoreOf(company, now).score,
+          },
+        ],
+        skipDuplicates: true,
+      });
+      const source = await tx.leadSource.findFirst({ where: { organizationId, companyId, searchRunId: runId } });
+      if (!source) {
+        await tx.leadSource.create({
+          data: {
+            organizationId,
+            companyId,
+            searchRunId: runId,
+            source: this.places.simulated ? 'simulated_places' : 'google_places',
+            placeId: p.id,
+            fieldsRequested: [...SEARCH_FIELD_MASK],
+            fetchedAt: now,
+            expiresAt: new Date(now.getTime() + this.contentTtlMs),
+          },
+        });
+      }
+    });
+  }
+
+  /** Revisão PENDING única por par (candidato, suspeita); nunca unifica sozinha. */
+  private async ensureReview(
+    tx: Tx,
+    organizationId: string,
+    runId: string | null,
+    candidateCompanyId: string,
+    suspectedCompanyId: string,
+    m: { method: MatchMethod; confidence: MatchConfidence },
+    p: { id: string; displayName: string | null; formattedAddress: string | null },
+  ) {
+    const exists = await tx.companyMatchReview.findFirst({
+      where: { organizationId, candidateCompanyId, suspectedCompanyId },
+      select: { id: true },
+    });
+    if (exists) return;
+    await tx.companyMatchReview.create({
+      data: {
+        organizationId,
+        searchRunId: runId,
+        candidateCompanyId,
+        suspectedCompanyId,
+        method: m.method,
+        confidence: m.confidence,
+        candidateData: { place_id: p.id, display_name: p.displayName, formatted_address: p.formattedAddress },
+      },
+    });
+  }
+
+  private async suppressed(tx: Tx, organizationId: string, c: CompanyWithLead) {
+    const or: Prisma.ContactSuppressionWhereInput[] = [{ companyId: c.id }];
+    if (c.lead) or.push({ leadId: c.lead.id });
+    if (c.normalizedPhone) or.push({ normalizedContact: c.normalizedPhone });
+    const hit = await tx.contactSuppression.findFirst({
+      where: { organizationId, revokedAt: null, OR: or },
+      select: { id: true },
+    });
+    return Boolean(hit);
+  }
+
+  private async exclusionOf(tx: Tx, organizationId: string, c: CompanyWithLead) {
+    return exclusionFor({
+      prospectingStatus: c.prospectingStatus,
+      lead: c.lead,
+      suppressed: await this.suppressed(tx, organizationId, c),
+    });
+  }
+
+  /**
+   * Motivo de exclusão atual (FR-LEAD-005): o da própria empresa e o herdado de suspeitas de confiança média
+   * ou confirmadas como a mesma empresa; LOW pendente não filtra, mantém o candidato em "incertos".
+   */
+  private async classify(tx: Tx, organizationId: string, c: CompanyWithLead) {
+    const reviews = await tx.companyMatchReview.findMany({
+      where: { organizationId, candidateCompanyId: c.id, status: { not: 'CONFIRMED_DIFFERENT' } },
+      include: { suspectedCompany: { include: { lead: LEAD_SELECT } } },
+      orderBy: { createdAt: 'asc' },
+    });
+    const reasons = [await this.exclusionOf(tx, organizationId, c)];
+    let duplicateOfLeadId: string | null = null;
+    for (const r of reviews) {
+      if (r.status !== 'CONFIRMED_SAME' && r.confidence !== 'MEDIUM') continue;
+      const inherited = await this.exclusionOf(tx, organizationId, r.suspectedCompany);
+      reasons.push(inherited);
+      if (inherited) duplicateOfLeadId ??= r.suspectedCompany.lead?.id ?? null;
+    }
+    const p = reviews.find((r) => r.status === 'PENDING');
+    return {
+      exclusion: topExclusion(reasons),
+      duplicateOfLeadId,
+      pending: p ? { method: p.method, confidence: p.confidence, matchedCompanyId: p.suspectedCompanyId } : null,
+    };
+  }
+
+  private async counts(runId: string) {
+    const groups = await this.db.searchRunResult.groupBy({
+      by: ['exclusionReason', 'matchConfidence'],
+      where: { searchRunId: runId },
+      _count: { _all: true },
+    });
+    const c = { candidatesCount: 0, newCount: 0, filteredCount: 0, uncertainCount: 0 };
+    const byReason: Record<string, number> = {};
+    for (const g of groups) {
+      const n = g._count._all;
+      c.candidatesCount += n;
+      const bucket = bucketOf(g.exclusionReason, g.matchConfidence);
+      if (bucket === 'new') c.newCount += n;
+      else if (bucket === 'uncertain') c.uncertainCount += n;
+      else {
+        c.filteredCount += n;
+        byReason[g.exclusionReason!] = (byReason[g.exclusionReason!] ?? 0) + n;
+      }
+    }
+    return { ...c, filteredByReason: byReason };
+  }
+
+  // --- leitura ---
+
+  private async confirmedRun(organizationId: string, runId: string) {
+    const run = await this.db.searchRun.findFirst({ where: { id: runId, organizationId, status: { not: null } } });
+    if (!run) throw notFound('Execução');
+    return run;
+  }
+
+  /** Execução usou a Places simulada? Vem da auditoria da confirmação (append-only), não da config atual. */
+  private async simulatedRuns(ids: string[]) {
+    const rows = await this.db.auditLog.findMany({
+      where: { action: 'prospecting.search_confirmed', targetType: 'search_run', targetId: { in: ids } },
+      select: { targetId: true, payload: true },
+    });
+    const byRun = new Map(rows.map((r) => [r.targetId, (r.payload as { simulated?: unknown }).simulated === true]));
+    return (id: string) => byRun.get(id) ?? this.places.simulated;
+  }
+
+  async getRun(actor: Actor, runId: string) {
+    const run = await this.confirmedRun(actor.organizationId, runId);
+    return runView(run, (await this.simulatedRuns([run.id]))(run.id));
+  }
+
+  async listRuns(actor: Actor, q: { cursor?: string; limit: number }) {
+    const rows = await this.db.searchRun.findMany({
+      where: { organizationId: actor.organizationId, status: { not: null } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
+      take: q.limit + 1,
+    });
+    const items = rows.slice(0, q.limit);
+    const simulated = await this.simulatedRuns(items.map((r) => r.id));
+    return {
+      items: items.map((r) => ({
+        ...runView(r, simulated(r.id)),
+        request: { segment: r.segment, city: r.city, radius_m: r.radiusM, max_calls: r.maxCalls },
+      })),
+      next_cursor: rows.length > q.limit ? (items.at(-1)?.id ?? null) : null,
+    };
+  }
+
+  async candidates(actor: Actor, runId: string, q: { view: CandidateView; cursor?: string; limit: number }) {
+    const run = await this.confirmedRun(actor.organizationId, runId);
+    const rows = await this.db.searchRunResult.findMany({
+      where: { organizationId: actor.organizationId, searchRunId: run.id, ...VIEW_WHERE[q.view] },
+      include: { company: { include: { lead: LEAD_SELECT } } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
+      take: q.limit + 1,
+    });
+    const page = rows.slice(0, q.limit);
+    const reviews = await this.db.companyMatchReview.findMany({
+      where: {
+        organizationId: actor.organizationId,
+        candidateCompanyId: { in: page.map((r) => r.companyId) },
+        status: { not: 'CONFIRMED_DIFFERENT' },
+      },
+      include: { suspectedCompany: { select: { lead: { select: { id: true } } } } },
+    });
+    const now = new Date();
+    const simulated = (await this.simulatedRuns([run.id]))(run.id);
+    return {
+      items: page.map((r) => {
+        const review = reviews.find((v) => v.candidateCompanyId === r.companyId);
+        const matchedCompanyId =
+          r.matchMethod === 'PLACE_ID'
+            ? r.companyId
+            : r.matchMethod === 'NONE'
+              ? null
+              : (review?.suspectedCompanyId ?? null);
+        return candidateView(
+          r.company,
+          {
+            method: r.matchMethod,
+            confidence: r.matchConfidence,
+            matchedCompanyId,
+            exclusion: r.exclusionReason,
+            duplicateOfLeadId: r.exclusionReason ? (review?.suspectedCompany.lead?.id ?? null) : null,
+            simulated,
+          },
+          now,
+        );
+      }),
+      counts: {
+        new: run.newCount,
+        previous: run.filteredCount,
+        uncertain: run.uncertainCount,
+        previous_by_reason: run.filteredByReason as Record<string, number>,
+      },
+      next_cursor: rows.length > q.limit ? (page.at(-1)?.id ?? null) : null,
+    };
+  }
+
+  // --- Place Details sob demanda (FR-PROS-005) ---
+
+  async details(actor: Actor, placeId: string) {
+    const org = actor.organizationId;
+    const company = await this.db.company.findUnique({
+      where: { organizationId_placeId: { organizationId: org, placeId } },
+    });
+    if (!company) throw notFound('Candidato');
+    const now = new Date();
+    // Details ainda no prazo: não consulta o Google de novo.
+    if (!(company.detailsFetchedAt && company.detailsExpiresAt && company.detailsExpiresAt > now)) {
+      const l = await this.limits(org);
+      // shortcut: o teto diário dos details é checado antes da chamada sem reserva atômica (ação manual, uma por vez); reservar como na busca se houver uso em lote.
+      if (this.exhausted(l, await this.usedToday(this.db, org), DETAILS_SKU))
+        throw new AppError(429, 'BUDGET_EXCEEDED', 'Teto diário (chamadas ou orçamento) da Places atingido.');
+      let d;
+      try {
+        d = await this.places.details(placeId);
+      } catch (err) {
+        logger.event('warn', 'places_details_failed', { error: (err as Error).message });
+        throw new AppError(503, 'PLACES_UNAVAILABLE', 'Places API indisponível no momento.');
+      }
+      if (!d && this.places.simulated) {
+        // O FakePlacesClient gera empresas em memória no processo que buscou (worker); a API reidrata
+        // repetindo a consulta da execução de origem (determinística, sem custo).
+        const origin = await this.db.searchRunResult.findFirst({
+          where: { organizationId: org, companyId: company.id },
+          include: { searchRun: true },
+        });
+        if (origin) {
+          await this.places.searchText({ textQuery: `${origin.searchRun.segment} em ${origin.searchRun.city}` });
+          d = await this.places.details(placeId);
+        }
+      }
+      if (!d) throw notFound('Candidato na Places');
+      const website = d.websiteUri;
+      const social = isSocialOnly(website);
+      const reachable = website && !social ? await this.websiteReachable(website) : null;
+      const domain = normalizeDomain(website);
+      const phone = normalizePhone(d.nationalPhoneNumber);
+      await this.db.$transaction(async (tx) => {
+        await lock(tx, `place:${org}:${placeId}`);
+        const s = scoreV1({
+          details: {
+            rating: d.rating,
+            userRatingCount: d.userRatingCount,
+            photoCount: d.photoCount,
+            phone: d.nationalPhoneNumber,
+          },
+          signals: { hasWebsite: Boolean(website), websiteIsSocialOnly: social, websiteReachable: reachable },
+        });
+        const expiresAt = new Date(now.getTime() + this.contentTtlMs);
+        const updated = await tx.company.update({
+          where: { id: company.id },
+          data: {
+            // Refetch sob demanda também renova o conteúdo da busca (que o job de retenção apaga ao vencer).
+            displayName: d.displayName,
+            formattedAddress: d.formattedAddress,
+            latitude: d.location?.lat ?? null,
+            longitude: d.location?.lng ?? null,
+            types: d.types,
+            businessStatus: d.businessStatus,
+            normalizedNameAddressKey:
+              nameAddressKey(d.displayName, d.formattedAddress) ?? company.normalizedNameAddressKey,
+            fetchedAt: now,
+            expiresAt,
+            websiteUri: website,
+            nationalPhoneNumber: d.nationalPhoneNumber,
+            rating: d.rating,
+            userRatingCount: d.userRatingCount,
+            photoCount: d.photoCount,
+            detailsFetchedAt: now,
+            detailsExpiresAt: expiresAt,
+            normalizedDomain: domain,
+            normalizedPhone: phone,
+            hasWebsite: Boolean(website),
+            websiteIsSocialOnly: social,
+            hasPhone: Boolean(d.nationalPhoneNumber),
+            websiteReachable: reachable,
+            websiteCheckedAt: reachable === null ? null : now,
+            score: s.score,
+            scoreBreakdown: s.breakdown as unknown as Prisma.InputJsonValue,
+            rulesVersion: s.rulesVersion,
+          },
+          include: { lead: LEAD_SELECT },
+        });
+        // Domínio + telefone (confiança média): só agora existem; linha própria + revisão, herda a exclusão.
+        if (domain && phone) {
+          const same = await tx.company.findFirst({
+            where: { organizationId: org, normalizedDomain: domain, normalizedPhone: phone, id: { not: company.id } },
+            orderBy: { createdAt: 'asc' },
+          });
+          const m = resolveIdentity({ byDomainPhone: same });
+          if (same) {
+            const last = await tx.searchRunResult.findFirst({
+              where: { organizationId: org, companyId: company.id },
+              orderBy: { createdAt: 'desc' },
+              select: { searchRunId: true },
+            });
+            await this.ensureReview(tx, org, last?.searchRunId ?? null, company.id, same.id, m, {
+              id: placeId,
+              displayName: d.displayName,
+              formattedAddress: d.formattedAddress,
+            });
+          }
+        }
+        if (updated.lead?.status === 'NEW') {
+          await this.leads.systemAdvance(tx, org, updated.lead.id, 'NEW', 'RESEARCHED', 'Place Details consultado');
+        }
+        await this.audit.record(tx, {
+          organizationId: org,
+          actorUserId: actor.userId,
+          action: 'prospecting.details_fetched',
+          targetType: 'company',
+          targetId: company.id,
+          payload: { place_id: placeId, simulated: this.places.simulated, website_checked: reachable !== null },
+        });
+      });
+    }
+    const fresh = await this.db.company.findUniqueOrThrow({
+      where: { id: company.id },
+      include: { lead: LEAD_SELECT },
+    });
+    const state = await this.classify(this.db, org, fresh);
+    // Origem do dado: última proveniência gravada da empresa (simulada ou Google).
+    const source = await this.db.leadSource.findFirst({
+      where: { organizationId: org, companyId: fresh.id },
+      orderBy: { fetchedAt: 'desc' },
+      select: { source: true },
+    });
+    return candidateView(fresh, {
+      ...(state.pending ?? { method: 'PLACE_ID', confidence: 'HIGH', matchedCompanyId: fresh.id }),
+      exclusion: state.exclusion,
+      duplicateOfLeadId: state.duplicateOfLeadId,
+      simulated: source ? source.source === 'simulated_places' : this.places.simulated,
+    });
+  }
+
+  // --- importação (FR-LEAD-001) ---
+
+  async import(actor: Actor, runId: string, placeIds: string[]) {
+    const run = await this.confirmedRun(actor.organizationId, runId);
+    const wanted = [...new Set(placeIds)];
+    const results = await this.db.searchRunResult.findMany({
+      where: { organizationId: actor.organizationId, searchRunId: run.id, company: { placeId: { in: wanted } } },
+      include: { company: { include: { lead: LEAD_SELECT } } },
+    });
+    const found = new Set(results.map((r) => r.company.placeId));
+    const missing = wanted.filter((id) => !found.has(id));
+    if (missing.length > 0)
+      throw unprocessable('CANDIDATE_NOT_IN_RUN', `place_id fora desta execução: ${missing.join(', ')}`);
+    // Empresa já trabalhada (ou suprimida) nunca vira lead novo: conta como duplicata.
+    const eligible: string[] = [];
+    for (const r of results) {
+      const state = await this.classify(this.db, actor.organizationId, r.company);
+      if (!state.exclusion) eligible.push(r.companyId);
+    }
+    const { created } = await this.leads.importCompanies(actor.organizationId, eligible, {
+      importedFromRunId: run.id,
+      actorUserId: actor.userId,
+    });
+    return { created, duplicates: wanted.length - created };
+  }
+}
