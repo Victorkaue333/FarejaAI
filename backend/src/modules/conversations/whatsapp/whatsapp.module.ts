@@ -10,15 +10,19 @@ import { AppError } from '../../../common/errors';
 import { logger } from '../../../common/logger';
 import { APP_CONFIG, type AppConfig } from '../../../config/env';
 import { PRISMA, REDIS, type Db, type Tx } from '../../../infra/infra.module';
-import { AuditService } from '../../audit/audit.module';
+import { AuditService, OutboxService } from '../../audit/audit.module';
 import { Public } from '../../auth/auth.decorators';
 import type { PolicyBlock } from '../../compliance/contact-policy';
 import { ContactPolicyService } from '../../compliance/compliance.module';
 import { applyInboundOptOut } from '../../compliance/inbound-opt-out';
+import { detectOptOut } from '../../compliance/opt-out-detector';
+import { isSuppressed } from '../../compliance/suppression';
 import { LeadsModule } from '../../leads/leads.module';
 import { sanitizeContactName } from '../../leads/lead-identity';
 import { LeadsService } from '../../leads/leads.service';
 import { NotificationsService } from '../../notifications/notifications.module';
+import { createHandoff } from '../handoff';
+import { clientFacts, type PhoneMatch, POST_SALE_LABEL, postSaleCategory, resolveLeadByPhone } from '../post-sale';
 import {
   type BlockReason,
   type GatewayEvent,
@@ -26,6 +30,7 @@ import {
   VerifyAuthorizationRequest,
   type VerifyResponse,
 } from './gateway-contract';
+import { SendReconciliationService, SendReviewController, SendReviewService } from './send-reconciliation';
 import {
   authConsumedKey,
   authKey,
@@ -180,6 +185,7 @@ export class WhatsAppEventsService {
     private readonly leads: LeadsService,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
+    private readonly outbox: OutboxService,
   ) {}
 
   /** `false` = evento repetido (ignorado). Lança RetryLaterError para reprocessar depois (ack antes do 202). */
@@ -233,46 +239,53 @@ export class WhatsAppEventsService {
       return;
     }
     const phone = `+${p.phone_e164}`;
-    let conv = await tx.conversation.findFirst({
-      where: {
-        organizationId: e.organization_id,
-        channel: 'WHATSAPP',
-        contactAddress: phone,
-        state: { not: 'CLOSED' },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-    if (!conv) {
-      const lead = await tx.lead.findFirst({
-        where: { organizationId: e.organization_id, company: { normalizedPhone: phone } },
-      });
-      if (!lead) {
-        logger.event('warn', 'whatsapp_inbound_unresolved', { eventId: e.event_id, reason: 'unknown_contact' });
-        return;
-      }
-      // Conversa aberta cujo número (da Google, sem resposta) a retenção apagou: o cliente respondeu,
-      // o histórico continua na mesma conversa (o número é regravado abaixo como CHANNEL).
-      conv =
-        (await tx.conversation.findFirst({
-          where: {
-            organizationId: e.organization_id,
-            leadId: lead.id,
-            channel: 'WHATSAPP',
-            contactAddress: null,
-            state: { not: 'CLOSED' },
-          },
-          orderBy: { createdAt: 'desc' },
-        })) ??
-        (await tx.conversation.create({
-          data: {
-            organizationId: e.organization_id,
-            leadId: lead.id,
-            channel: 'WHATSAPP',
-            contactAddress: phone,
-            contactAddressSource: 'CHANNEL',
-          },
-        }));
+    // Critério determinístico (B3): ver resolveLeadByPhone; número de mais de um lead vai para humano.
+    const match = await resolveLeadByPhone(tx, e.organization_id, phone);
+    if (!match) {
+      logger.event('warn', 'whatsapp_inbound_unresolved', { eventId: e.event_id, reason: 'unknown_contact' });
+      return;
     }
+    // Opt-out/supressão anterior (lead, empresa ou este número): a mensagem só é registrada (§5.8 do DESIGN-B).
+    const lead = await tx.lead.findFirstOrThrow({
+      where: { id: match.leadId, organizationId: e.organization_id },
+      select: { status: true, companyId: true },
+    });
+    const blocked =
+      lead.status === 'OPTED_OUT' ||
+      (await isSuppressed(tx, e.organization_id, {
+        companyId: lead.companyId,
+        leadId: match.leadId,
+        channel: 'WHATSAPP',
+        contact: phone,
+      }));
+    // Conversa aberta do lead neste número; senão a aberta cujo número (da Google, sem resposta) a retenção
+    // apagou: o cliente respondeu, o histórico continua na mesma conversa (o número é regravado abaixo como
+    // CHANNEL). Encerrada (ex.: venda ganha) nunca reabre: conversa nova, histórico preservado no lead.
+    // Contato bloqueado: nunca abre conversa ativa; guarda na última encerrada do número (ou cria já CLOSED).
+    const open = { organizationId: e.organization_id, leadId: match.leadId, channel: 'WHATSAPP' as const };
+    const conv =
+      (await tx.conversation.findFirst({
+        where: { ...open, contactAddress: phone, state: { not: 'CLOSED' } },
+        orderBy: { createdAt: 'desc' },
+      })) ??
+      (await tx.conversation.findFirst({
+        where: { ...open, contactAddress: null, state: { not: 'CLOSED' } },
+        orderBy: { createdAt: 'desc' },
+      })) ??
+      (blocked
+        ? await tx.conversation.findFirst({
+            where: { ...open, contactAddress: phone, state: 'CLOSED' },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          })
+        : null) ??
+      (await tx.conversation.create({
+        data: {
+          ...open,
+          contactAddress: phone,
+          contactAddressSource: 'CHANNEL',
+          ...(blocked ? { state: 'CLOSED' as const, closedAt: new Date() } : {}),
+        },
+      }));
     const { count } = await tx.message.createMany({
       data: [
         {
@@ -304,14 +317,16 @@ export class WhatsAppEventsService {
     });
     if (contactName && contactName !== conv.contactName)
       await this.leads.flagContactNameForReview(tx, e.organization_id, conv.leadId, conv.id, contactName);
-    await this.leads.systemAdvance(
-      tx,
-      e.organization_id,
-      conv.leadId,
-      'CONTACTED',
-      'REPLIED',
-      'mensagem recebida (WhatsApp)',
-    );
+    // Número de mais de um lead: não avança o funil de um lead que talvez não seja o remetente.
+    if (!match.ambiguous)
+      await this.leads.systemAdvance(
+        tx,
+        e.organization_id,
+        conv.leadId,
+        'CONTACTED',
+        'REPLIED',
+        'mensagem recebida (WhatsApp)',
+      );
     // Opt-out determinístico na mesma transação, independente da IA (P0 passo 1).
     const message = await tx.message.findUniqueOrThrow({
       where: {
@@ -323,13 +338,106 @@ export class WhatsAppEventsService {
       },
       select: { id: true },
     });
-    await applyInboundOptOut({ leads: this.leads, audit: this.audit, notifications: this.notifications }, tx, {
-      organizationId: e.organization_id,
-      leadId: conv.leadId,
-      conversationId: conv.id,
-      messageId: message.id,
-      text: p.text ?? null,
+    // Contato bloqueado: sem alerta de "possível opt-out" (sem notificação); pedido explícito ainda é aplicado.
+    const optOut =
+      blocked && detectOptOut(p.text ?? '').verdict !== 'OPT_OUT'
+        ? 'NONE'
+        : await applyInboundOptOut({ leads: this.leads, audit: this.audit, notifications: this.notifications }, tx, {
+            organizationId: e.organization_id,
+            leadId: conv.leadId,
+            conversationId: conv.id,
+            messageId: message.id,
+            text: p.text ?? null,
+          });
+    // Opt-out vence tudo. Número de mais de um lead: suprime também o número no canal, não só a empresa escolhida.
+    if (optOut === 'OPT_OUT') {
+      if (match.ambiguous)
+        await tx.contactSuppression.createMany({
+          data: [
+            {
+              organizationId: e.organization_id,
+              channel: 'WHATSAPP',
+              normalizedContact: phone,
+              leadId: conv.leadId,
+              source: 'CONTACT_REQUEST',
+              reason: 'opt-out pedido pelo contato (número de mais de um lead)',
+            },
+          ],
+          skipDuplicates: true,
+        });
+      return;
+    }
+    if (blocked) return; // ninguém responde a quem pediu para não ser contatado
+    await this.routeToHuman(tx, e.organization_id, conv.id, conv.leadId, match, p.text ?? null);
+  }
+
+  /**
+   * Pós-venda (B3): cliente com negócio ganho (ou número de mais de um lead) não volta ao funil e não passa
+   * pela IA comercial. AI_ACTIVE → handoff POST_SALE/AMBIGUOUS_CONTACT; pausada fica pausada (um humano a pausou) e só
+   * notifica; HUMAN_* já está com humano. Oportunidades e status do lead não são tocados.
+   */
+  private async routeToHuman(
+    tx: Tx,
+    organizationId: string,
+    conversationId: string,
+    leadId: string,
+    match: PhoneMatch,
+    text: string | null,
+  ) {
+    const { client, wonOpportunityIds } = await clientFacts(tx, organizationId, leadId);
+    if (!client && !match.ambiguous) return;
+    // Estado lido agora (o opt-out acima pode ter mudado a conversa na mesma transação).
+    const { state } = await tx.conversation.findUniqueOrThrow({
+      where: { id: conversationId },
+      select: { state: true },
     });
+    const signal = client ? 'POST_SALE' : 'AMBIGUOUS_CONTACT';
+    const category = client ? postSaleCategory(text) : null;
+    // Auditoria guarda categoria e ids, nunca o texto.
+    await this.audit.record(tx, {
+      organizationId,
+      actorUserId: null,
+      action: client ? 'post_sale.inbound' : 'whatsapp.inbound_ambiguous_contact',
+      targetType: 'conversation',
+      targetId: conversationId,
+      payload: { category, state, won_opportunity_ids: wonOpportunityIds, candidate_lead_ids: match.candidateLeadIds },
+    });
+    const notice = { signal, ...(category ? { category } : {}) };
+    // Cliente: a conversa passa a ser de pós-venda (finalidade; o estado segue a tabela de ConversationState).
+    if (client) await tx.conversation.update({ where: { id: conversationId }, data: { purpose: 'POST_SALE' } });
+    const head = category
+      ? `Cliente (negócio ganho) — ${POST_SALE_LABEL[category]}. Não é prospecção: não reabrir a venda encerrada.`
+      : `Número associado a ${match.candidateLeadIds.length} leads: confirmar a empresa antes de responder.`;
+    if (state === 'AI_ACTIVE') {
+      await createHandoff({ audit: this.audit, outbox: this.outbox, notifications: this.notifications }, tx, {
+        organizationId,
+        conversationId,
+        reason: signal,
+        userId: null,
+        summary: text ? `${head} Última mensagem do contato: ${text}` : head,
+        signal: notice,
+      });
+    } else if (state === 'AUTOMATION_PAUSED') {
+      // No máximo uma notificação aberta (não lida) por conversa e sinal: cada mensagem nova não repete o alerta.
+      const pending = await tx.notification.findFirst({
+        where: {
+          organizationId,
+          type: 'HANDOFF',
+          resourceId: conversationId,
+          readAt: null,
+          payload: { path: ['signal'], equals: signal },
+        },
+        select: { id: true },
+      });
+      if (pending) return;
+      await this.notifications.notify(tx, {
+        organizationId,
+        type: 'HANDOFF',
+        resourceType: 'conversation',
+        resourceId: conversationId,
+        payload: { ...notice, reason: signal },
+      });
+    }
   }
 
   private async statusUpdated(tx: Tx, e: Extract<GatewayEvent, { event_type: 'whatsapp.message.status.updated' }>) {
@@ -391,8 +499,14 @@ export class WhatsAppEventsService {
 
 @Module({
   imports: [LeadsModule],
-  controllers: [SendAuthorizationController],
-  providers: [SendAuthorizationService, WhatsAppGatewayChannel, WhatsAppEventsService],
-  exports: [WhatsAppGatewayChannel, WhatsAppEventsService],
+  controllers: [SendAuthorizationController, SendReviewController],
+  providers: [
+    SendAuthorizationService,
+    WhatsAppGatewayChannel,
+    WhatsAppEventsService,
+    SendReconciliationService,
+    SendReviewService,
+  ],
+  exports: [WhatsAppGatewayChannel, WhatsAppEventsService, SendReconciliationService],
 })
 export class WhatsAppModule {}

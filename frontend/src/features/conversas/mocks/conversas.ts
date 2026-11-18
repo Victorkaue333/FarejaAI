@@ -169,6 +169,8 @@ export const mockMessages: Record<string, Message[]> = Object.fromEntries(
       text,
       created_at: minutesAgo(ago),
       simulated: false,
+      status: author === 'CONTACT' ? ('RECEIVED' as const) : ('SENT' as const),
+      author_user_id: author === 'HUMAN' ? MOCK_USER_ID : null,
     })),
   ]),
 );

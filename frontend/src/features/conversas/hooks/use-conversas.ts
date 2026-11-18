@@ -12,6 +12,8 @@ import {
   openConversation,
   requestHandoff,
   requestSuggestion,
+  reviewSend,
+  type SendReviewOutcome,
   sendHumanMessage,
   setAutomation,
   simulateInbound,
@@ -93,6 +95,11 @@ export const useSetAutomation = () =>
 
 export const useSendHumanMessage = () =>
   useConversationMutation((v: { id: string; text: string }) => sendHumanMessage(v.id, v.text));
+
+export const useReviewSend = () =>
+  useConversationMutation((v: { messageId: string; outcome: SendReviewOutcome }) =>
+    reviewSend(v.messageId, v.outcome),
+  );
 
 export const useSimulateInbound = () =>
   useConversationMutation((v: { id: string; text: string }) => simulateInbound(v.id, v.text));

@@ -13,6 +13,7 @@ import {
   WHATSAPP_EVENTS_QUEUE,
 } from './infra/queue/queue.module';
 import { GatewayEvent } from './modules/conversations/whatsapp/gateway-contract';
+import { SendReconciliationService } from './modules/conversations/whatsapp/send-reconciliation';
 import { WhatsAppEventsService, WhatsAppModule } from './modules/conversations/whatsapp/whatsapp.module';
 import { ProspectingModule } from './modules/prospecting/prospecting.module';
 import { ProspectingService } from './modules/prospecting/prospecting.service';
@@ -20,6 +21,7 @@ import { ProspectingService } from './modules/prospecting/prospecting.service';
 const OUTBOX_INTERVAL_MS = 1_000;
 const RECOVERY_INTERVAL_MS = 60_000;
 const RETENTION_INTERVAL_MS = 10 * 60_000;
+const SEND_RECONCILE_INTERVAL_MS = 60_000;
 const OUTBOX_BATCH = 100;
 
 /**
@@ -131,6 +133,29 @@ export class ProspectingMaintenance implements OnApplicationBootstrap, OnApplica
   }
 }
 
+/** B2: encerra envios WhatsApp sem confirmação (FAILED ou revisão humana). Nunca reenvia. */
+@Injectable()
+export class SendReconciliationMaintenance implements OnApplicationBootstrap, OnApplicationShutdown {
+  private timer?: NodeJS.Timeout;
+
+  constructor(private readonly reconciler: SendReconciliationService) {}
+
+  onApplicationBootstrap() {
+    this.timer = setInterval(
+      () =>
+        void this.reconciler
+          .reconcile()
+          .catch((err: Error) =>
+            logger.event('warn', 'maintenance_failed', { task: 'whatsapp_send_reconcile', error: err.message }),
+          ),
+      SEND_RECONCILE_INTERVAL_MS,
+    );
+  }
+  onApplicationShutdown() {
+    clearInterval(this.timer);
+  }
+}
+
 /** Fila genérica: despacha pelo nome do job para o handler registrado (JobRegistry). */
 @Processor(JOBS_QUEUE)
 export class JobsProcessor extends WorkerHost {
@@ -175,6 +200,13 @@ export class WhatsAppEventsProcessor extends WorkerHost {
 /** Processo worker: mesmos módulos da API (controllers ficam inertes) + consumidores das filas. */
 @Module({
   imports: [AppModule, WhatsAppModule, ProspectingModule, BullModule.registerQueue({ name: WHATSAPP_EVENTS_QUEUE })],
-  providers: [OutboxPublisher, ProspectingMaintenance, JobsProcessor, DomainEventsProcessor, WhatsAppEventsProcessor],
+  providers: [
+    OutboxPublisher,
+    ProspectingMaintenance,
+    SendReconciliationMaintenance,
+    JobsProcessor,
+    DomainEventsProcessor,
+    WhatsAppEventsProcessor,
+  ],
 })
 export class WorkerModule {}

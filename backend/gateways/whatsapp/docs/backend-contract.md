@@ -155,6 +155,35 @@ Em **uma transação**, com lock na autorização e na conversa:
 
 Resposta **sempre HTTP 200** com `{"decision":"ALLOWED"}` ou `{"decision":"BLOCKED","reason":"…"}`. Qualquer outra resposta, corpo inválido, redirecionamento ou demora acima de 3 s é tratada pelo gateway como indisponível → envio recusado.
 
+### 3.4 Consulta do resultado do envio
+
+`GET {GATEWAY_URL}/internal/v1/sessions/{session_id}/sends/{authorization_id}` com `Authorization: Bearer ${GATEWAY_INTERNAL_TOKEN}`. Só leitura, sem efeito colateral. Serve ao job de reconciliação do backend para fechar envios cujo desfecho ele não conhece (ex.: a resposta do §3.2 se perdeu depois que o gateway chamou o provedor).
+
+Resposta 200 (`WhatsAppSendOutcomeResponse.schema.json`):
+
+```json
+{ "authorization_id": "…", "state": "unknown" | "consumed" | "refused" | "sent", "external_message_id": "só em sent", "code": "só em refused" }
+```
+
+| `state` | Significado |
+|---|---|
+| `sent` | o provedor aceitou a mensagem; `external_message_id` é o mesmo do 202 |
+| `refused` | passou do uso único e parou antes do provedor; `code` é `BACKEND_UNAVAILABLE`, `BLOCKED_<reason>` ou `GATEWAY_RATE_LIMITED` |
+| `consumed` | passou do uso único **sem resultado registrado (ambíguo)**: envio ainda em andamento, falha do provedor (`SEND_FAILED`, que pode ter repassado a mensagem) ou falha ao gravar o resultado final |
+| `unknown` | sem registro: recusada antes do uso único (autorização inválida/expirada, sessão fechada), nunca vista, registro expirado (> 24 h) ou gravação do registro falhou. Um replay (`AUTH_REPLAYED`) não grava nada e não altera o registro do primeiro uso |
+
+O registro (`wa-gw:send-result:{session_id}:{authorization_id}` no Redis) vale **24 h** a partir da última gravação. A gravação é melhor esforço: falha do armazenamento nunca muda a resposta do §3.2, por isso `unknown` não prova que nada foi enviado.
+
+O backend **nunca reenvia** com base nesta consulta: só registra `SENT` (em `sent`) ou `FAILED` (em `refused`; em `consumed`/`unknown`, conforme a própria política). Um novo envio sempre exige nova autorização.
+
+| HTTP | `code` | Significado |
+|---|---|---|
+| 200 | — | corpo acima |
+| 401 | `UNAUTHENTICATED` | token ausente/inválido |
+| 404 | `SESSION_NOT_FOUND` | outra sessão |
+| 422 | `VALIDATION_FAILED` | `authorization_id` não é UUID |
+| 503 | `RESULT_STORE_UNAVAILABLE` | armazenamento (Redis) fora; tentar de novo depois |
+
 ## 4. API interna de operação (backend/admin → gateway)
 
 Todas com Bearer `GATEWAY_INTERNAL_TOKEN`, na rede interna:
@@ -164,6 +193,7 @@ Todas com Bearer `GATEWAY_INTERNAL_TOKEN`, na rede interna:
 | `GET /health` (aberta) | liveness |
 | `GET /ready` (aberta) | 200 se o transporte de eventos está pronto e sem falhas; 503 `degraded` caso contrário. Traz `session_state` e `outbox_pending` |
 | `GET /internal/v1/sessions/{sid}/status` | estado, `qr` (só em `qr_pending`), `pairing_code` (só em `pairing_code_pending`), tentativas, último motivo |
+| `GET /internal/v1/sessions/{sid}/sends/{authorization_id}` | resultado do envio daquela autorização (§3.4): `unknown`, `consumed`, `refused` ou `sent`. Só leitura |
 | `POST /internal/v1/sessions/{sid}/pairing` `{method:"qr"}` ou `{method:"code", phone}` | só modo real e sessão sem conexão; apaga credenciais antigas antes. Modo simulado → 409 `PAIRING_NOT_ALLOWED` |
 | `POST /internal/v1/sessions/{sid}/logout` `{confirm_session_id}` | desvincula o aparelho e apaga credenciais |
 | `POST /internal/v1/sessions/{sid}/wipe` `{confirm_session_id}` | apaga credenciais locais sem falar com o WhatsApp |

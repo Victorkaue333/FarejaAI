@@ -329,6 +329,30 @@ function systemAdvance(conv: Conversation, from: LeadStatus, to: LeadStatus) {
   conv.lead_status = to;
 }
 
+export type SendReviewOutcome = 'SENT' | 'NOT_SENT';
+
+/**
+ * POST /v1/messages/{id}/send-review — registra o que a pessoa conferiu no aparelho para um envio
+ * não confirmado (OUTCOME_UNKNOWN). Nunca envia nada; NOT_SENT libera novos envios na conversa.
+ */
+export async function reviewSend(messageId: string, outcome: SendReviewOutcome): Promise<void> {
+  if (!isMock()) {
+    await apiFetch<unknown>(`/v1/messages/${messageId}/send-review`, {
+      method: 'POST',
+      body: { outcome },
+    });
+    return;
+  }
+  await mockDelay(null, 300);
+  const message = Object.values(store.messages)
+    .flat()
+    .find((m) => m.id === messageId);
+  if (!message) return mockProblem(404, 'NOT_FOUND', 'Mensagem não encontrada');
+  if (message.status !== 'OUTCOME_UNKNOWN')
+    mockProblem(409, 'SEND_REVIEW_NOT_APPLICABLE', 'Envio sem revisão pendente');
+  message.status = outcome === 'SENT' ? 'SENT' : 'FAILED';
+}
+
 /** POST /v1/conversations/{id}/simulated-inbound — somente desenvolvimento. */
 export async function simulateInbound(id: string, text: string): Promise<void> {
   if (!isMock()) {

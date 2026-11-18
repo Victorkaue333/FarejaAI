@@ -2,7 +2,16 @@
 
 import { IdentityHint } from '@/components/app/identity-hint';
 import { useEffect, useRef, useState, type Ref } from 'react';
-import { ArrowLeft, Bot, History, Lock, Send, ShieldAlert, Sparkles } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Bot,
+  History,
+  Lock,
+  Send,
+  ShieldAlert,
+  Sparkles,
+} from 'lucide-react';
 import { InitialsAvatar } from '@/components/app/initials-avatar';
 import { ActionIcon, SkeletonRegion } from '@/components/app/loading';
 import { EmptyState, QueryState } from '@/components/app/states';
@@ -11,14 +20,16 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
+import { useSession } from '@/features/auth/hooks/use-session';
 import { HUMAN_SEND_STATES } from '@/features/conversas/api/conversas';
 import {
   useMessages,
+  useReviewSend,
   useSendHumanMessage,
   useSimulateInbound,
 } from '@/features/conversas/hooks/use-conversas';
 import type { GuardrailFlag } from '@/lib/api/contracts';
-import { describeError } from '@/lib/api/errors';
+import { describeError, isSendOutcomeUncertain } from '@/lib/api/errors';
 import type { Conversation, Message } from '@/lib/api/provisional';
 import { isMock } from '@/lib/env';
 import { formatTime } from '@/lib/format';
@@ -215,8 +226,14 @@ function Timeline({ conversation: conv }: { conversation: Conversation }) {
                       {m.author === 'AI' && <Bot className="size-3.5" aria-hidden="true" />}
                       <span className={cn(inbound && 'sr-only')}>{authorName(m, conv)}</span>
                       {m.simulated && <Pill tone="muted">Simulada</Pill>}
+                      {m.status === 'OUTCOME_UNKNOWN' && (
+                        <Pill tone="attention" icon={AlertTriangle}>
+                          Envio não confirmado
+                        </Pill>
+                      )}
                     </span>
                     <p className="break-words whitespace-pre-wrap">{m.text}</p>
+                    {m.status === 'OUTCOME_UNKNOWN' && <SendReview message={m} />}
                     <time
                       dateTime={m.created_at}
                       className="self-end text-[11px] leading-none text-muted-foreground"
@@ -234,6 +251,59 @@ function Timeline({ conversation: conv }: { conversation: Conversation }) {
   );
 }
 
+/**
+ * Envio que talvez tenha saído (Fase 1.4): quem pode (autor ou admin+) confere no aparelho e registra o
+ * resultado. Nada é reenviado daqui; "não saiu" só libera novos envios na conversa.
+ */
+function SendReview({ message: m }: { message: Message }) {
+  const session = useSession();
+  const review = useReviewSend();
+  const [error, setError] = useState<string | null>(null);
+  const s = session.data;
+  const canReview =
+    !!s &&
+    (s.role === 'owner' ||
+      s.role === 'admin' ||
+      (s.role === 'sales' && m.author_user_id === s.user.id));
+  if (!canReview) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        Em verificação: o autor ou um administrador confere no WhatsApp. Não reenvie.
+      </p>
+    );
+  }
+  const resolve = (outcome: 'SENT' | 'NOT_SENT') =>
+    review.mutate({ messageId: m.id, outcome }, { onError: (err) => setError(describeError(err)) });
+  return (
+    <div className="flex flex-col gap-1 text-xs">
+      <p>Confira no WhatsApp se esta mensagem chegou ao contato. Não reenvie antes disso.</p>
+      <div className="flex flex-wrap gap-1.5">
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={review.isPending}
+          onClick={() => resolve('SENT')}
+        >
+          Chegou ao contato
+        </Button>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={review.isPending}
+          onClick={() => resolve('NOT_SENT')}
+        >
+          Não chegou
+        </Button>
+      </div>
+      {error && (
+        <p role="alert" className="text-danger">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Composer({
   conversation: conv,
   draft,
@@ -246,7 +316,10 @@ function Composer({
   composerRef: Ref<HTMLTextAreaElement>;
 }) {
   const send = useSendHumanMessage();
-  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [status, setStatus] = useState<{
+    kind: 'ok' | 'error' | 'uncertain';
+    text: string;
+  } | null>(null);
   const text = draft?.text ?? '';
   const flags = draft?.flags ?? [];
   const mustEdit = flags.length > 0 && text.trim() === draft?.source?.trim();
@@ -275,7 +348,14 @@ function Composer({
               onDraftChange(null);
               setStatus({ kind: 'ok', text: 'Mensagem enviada para a fila do canal simulado.' });
             },
-            onError: (err) => setStatus({ kind: 'error', text: describeError(err) }),
+            onError: (err) => {
+              // Talvez tenha saído: sem "tentar de novo" (o rascunho sai do campo para não reenviar).
+              if (isSendOutcomeUncertain(err)) onDraftChange(null);
+              setStatus({
+                kind: isSendOutcomeUncertain(err) ? 'uncertain' : 'error',
+                text: describeError(err),
+              });
+            },
           },
         );
       }}
@@ -333,10 +413,17 @@ function Composer({
           <p
             className={cn(
               'rounded-lg border border-border p-2',
-              status.kind === 'error' ? 'bg-tint-danger' : 'bg-tint-primary',
+              status.kind === 'error'
+                ? 'bg-tint-danger'
+                : status.kind === 'uncertain'
+                  ? 'bg-tint-attention'
+                  : 'bg-tint-primary',
             )}
           >
             {status.kind === 'error' && <span className="font-medium">Mensagem não enviada: </span>}
+            {status.kind === 'uncertain' && (
+              <span className="font-medium">Envio não confirmado: </span>
+            )}
             {status.text}
           </p>
         )}

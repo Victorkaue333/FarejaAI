@@ -21,7 +21,7 @@
       GATEWAY_HOST: 0.0.0.0        # escuta só na rede do container; SEM "ports:" publicado
       WA_DATA_DIR: /data
       REDIS_URL: redis://redis:6379/0
-      BACKEND_INTERNAL_URL: http://backend:3001
+      BACKEND_INTERNAL_URL: http://backend:3101
     volumes:
       - whatsapp_sessions:/data    # credenciais cifradas + outbox; backup cifrado, nunca no Git
     networks: [internal]          # modo simulado: só internal (sem saída para a internet)

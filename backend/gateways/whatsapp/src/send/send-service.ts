@@ -6,6 +6,7 @@ import type { MessagingProvider } from '../providers/types.js';
 import type { SessionManager } from '../session-manager.js';
 import { sha256Hex, verifyAuthorization, type ReplayGuard } from './authorization.js';
 import type { PolicyClient } from './policy-client.js';
+import type { SendOutcome, SendResultStore } from './result-store.js';
 
 export type SendErrorCode =
   | 'VALIDATION_FAILED'
@@ -33,6 +34,7 @@ export interface SendServiceDeps {
   maxTtlSeconds: number;
   maxPerMinute: number;
   replay: ReplayGuard;
+  results: SendResultStore;
   policy: PolicyClient;
   provider: MessagingProvider;
   session: SessionManager;
@@ -99,6 +101,8 @@ export class SendService {
       log.error('send refused: replay store unavailable');
       return fail(503, 'REPLAY_STORE_UNAVAILABLE');
     }
+    // Registro de 24 h para a reconciliação do backend (o TTL do uso único é ≤ 300 s).
+    await this.record(log, auth.authorization_id, { state: 'consumed' });
 
     const decision = await this.d.policy.verify(
       auth.authorization_id,
@@ -114,26 +118,43 @@ export class SendService {
     );
     if (decision.decision === 'UNAVAILABLE') {
       log.error('send refused: backend policy check unavailable (fail closed)');
-      return fail(503, 'BACKEND_UNAVAILABLE');
+      return this.refuse(log, auth.authorization_id, 503, 'BACKEND_UNAVAILABLE');
     }
     if (decision.decision === 'BLOCKED') {
       log.warn({ reason: decision.reason }, 'send refused by backend policy');
-      return fail(403, `BLOCKED_${decision.reason}`);
+      return this.refuse(log, auth.authorization_id, 403, `BLOCKED_${decision.reason}`);
     }
 
     if (!this.takeRateSlot(now.getTime())) {
       log.warn('send refused: gateway safety rate limit reached');
-      return fail(429, 'GATEWAY_RATE_LIMITED');
+      return this.refuse(log, auth.authorization_id, 429, 'GATEWAY_RATE_LIMITED');
     }
 
     const jid = `${cmd.recipient}@s.whatsapp.net`;
+    let messageId: string;
     try {
-      const { messageId } = await this.d.provider.sendText(jid, cmd.text);
-      log.info({ external_message_id: messageId, chat: jidRef(jid), provider: this.d.provider.kind }, 'message sent');
-      return { ok: true, authorization_id: auth.authorization_id, external_message_id: messageId, remote_jid: jid };
+      ({ messageId } = await this.d.provider.sendText(jid, cmd.text));
     } catch (err) {
+      // Ambíguo (o provedor pode ter repassado): o registro fica em `consumed`.
       log.error({ err_name: (err as Error).name }, 'provider send failed');
       return fail(502, 'SEND_FAILED');
+    }
+    log.info({ external_message_id: messageId, chat: jidRef(jid), provider: this.d.provider.kind }, 'message sent');
+    await this.record(log, auth.authorization_id, { state: 'sent', external_message_id: messageId });
+    return { ok: true, authorization_id: auth.authorization_id, external_message_id: messageId, remote_jid: jid };
+  }
+
+  private async refuse(log: Logger, authorizationId: string, status: number, code: SendErrorCode): Promise<SendResult> {
+    await this.record(log, authorizationId, { state: 'refused', code });
+    return fail(status, code);
+  }
+
+  /** Melhor esforço: falha do registro nunca muda a resposta do envio. */
+  private async record(log: Logger, authorizationId: string, outcome: SendOutcome) {
+    try {
+      await this.d.results.put(authorizationId, outcome);
+    } catch (err) {
+      log.error({ err_name: (err as Error).name, state: outcome.state }, 'send result store write failed');
     }
   }
 

@@ -105,7 +105,13 @@ export interface Message {
   text: string;
   created_at: string;
   simulated: boolean;
+  /** messaging.message_status (ausente nos mocks antigos = confirmado). */
+  status?: MessageStatus;
+  author_user_id?: string | null;
 }
+
+export type MessageStatus =
+  'RECEIVED' | 'DRAFT' | 'QUEUED' | 'SENT' | 'DELIVERED' | 'FAILED' | 'OUTCOME_UNKNOWN';
 
 /** Último resultado de IA guardado para a conversa (ai.ai_runs) — rota PENDENTE;
  * hoje o frontend obtém isso chamando POST /suggestions sob demanda. */
@@ -132,7 +138,7 @@ export interface AnalyticsSummary {
 /** GET /v1/notifications */
 export interface AppNotification {
   id: string;
-  kind: 'HANDOFF' | 'AI_UNAVAILABLE' | 'QUEUE_FAILURE' | 'NAME_REVIEW' | 'INFO';
+  kind: 'HANDOFF' | 'AI_UNAVAILABLE' | 'QUEUE_FAILURE' | 'NAME_REVIEW' | 'SEND_REVIEW' | 'INFO';
   title: string;
   body: string;
   created_at: string;

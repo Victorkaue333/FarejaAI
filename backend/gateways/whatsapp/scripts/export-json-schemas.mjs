@@ -10,6 +10,7 @@ const targets = {
   WhatsAppGatewayEvent: c.GatewayEvent,
   WhatsAppSendTextCommand: c.SendTextCommand,
   WhatsAppSendAccepted: c.SendAccepted,
+  WhatsAppSendOutcomeResponse: c.SendOutcomeResponse,
   WhatsAppVerifyAuthorizationRequest: c.VerifyAuthorizationRequest,
   WhatsAppVerifyAuthorizationResponse: c.VerifyAuthorizationResponse,
 };

@@ -28,6 +28,16 @@ export const SendAccepted = z.object({
   status: z.literal('SENT_TO_PROVIDER'),
 });
 
+// Resposta de GET /internal/v1/sessions/{session_id}/sends/{authorization_id} (consulta para reconciliação).
+export const SendOutcomeResponse = z.discriminatedUnion('state', [
+  z.object({ authorization_id: z.uuid(), state: z.literal('unknown') }),
+  // Passou do uso único sem resultado registrado: ambíguo (em andamento ou falha do provedor).
+  z.object({ authorization_id: z.uuid(), state: z.literal('consumed') }),
+  z.object({ authorization_id: z.uuid(), state: z.literal('refused'), code: z.string() }),
+  z.object({ authorization_id: z.uuid(), state: z.literal('sent'), external_message_id: z.string() }),
+]);
+export type SendOutcomeResponse = z.infer<typeof SendOutcomeResponse>;
+
 export const BlockReason = z.enum([
   'OPT_OUT',
   'HUMAN_HANDOFF',

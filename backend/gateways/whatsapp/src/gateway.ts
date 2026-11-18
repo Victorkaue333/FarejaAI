@@ -13,12 +13,14 @@ import type { MessagingProvider } from './providers/types.js';
 import { BullMqTransport, OutboxPublisher, type EventTransport } from './publisher.js';
 import { RedisReplayGuard, type ReplayGuard } from './send/authorization.js';
 import { HttpPolicyClient, type PolicyClient } from './send/policy-client.js';
+import { MemorySendResultStore, RedisSendResultStore, type SendResultStore } from './send/result-store.js';
 import { SendService } from './send/send-service.js';
 import { SessionManager } from './session-manager.js';
 
 export interface GatewayOverrides {
   transport?: EventTransport;
   replay?: ReplayGuard;
+  results?: SendResultStore;
   policy?: PolicyClient;
   /** Só testes: provedor pronto (ex.: BaileysProvider com socket falso). */
   provider?: MessagingProvider;
@@ -76,6 +78,8 @@ export async function createGateway(config: GatewayConfig, logger: Logger, o: Ga
     transport = new BullMqTransport(queue, () => redis?.status === 'ready');
   }
   const replay = o.replay ?? new RedisReplayGuard(redis!, config.sessionId);
+  // Sem Redis só acontece em testes (transport e replay injetados).
+  const results = o.results ?? (redis ? new RedisSendResultStore(redis, config.sessionId) : new MemorySendResultStore());
   const policy =
     o.policy ?? new HttpPolicyClient(config.backendUrl, config.backendCallbackToken, config.backendVerifyTimeoutMs);
 
@@ -99,6 +103,7 @@ export async function createGateway(config: GatewayConfig, logger: Logger, o: Ga
     maxTtlSeconds: config.sendAuthMaxTtlSeconds,
     maxPerMinute: config.sendMaxPerMinute,
     replay,
+    results,
     policy,
     provider,
     session,
@@ -110,6 +115,7 @@ export async function createGateway(config: GatewayConfig, logger: Logger, o: Ga
     sessionId: config.sessionId,
     session,
     sender,
+    results,
     publisher,
     logger,
   });

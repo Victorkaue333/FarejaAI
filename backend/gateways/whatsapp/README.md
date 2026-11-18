@@ -202,7 +202,7 @@ da raiz (modelo em [`.env.example`](../../../.env.example)). Em container, o com
 | `GATEWAY_PORT` | não | `3100` | |
 | `GATEWAY_INTERNAL_TOKEN` | sim | n/a | mínimo 32 caracteres; Bearer das rotas internas |
 | `GATEWAY_SEND_SIGNING_SECRET` | sim | n/a | mínimo 32 caracteres; chave do HMAC de envio |
-| `BACKEND_INTERNAL_URL` | sim | `http://localhost:3001` no `.env.example` | em container, `http://backend:3001` |
+| `BACKEND_INTERNAL_URL` | sim | `http://localhost:3101` no `.env.example` | em container, `http://backend:3101` |
 | `BACKEND_CALLBACK_TOKEN` | sim | n/a | mínimo 32 caracteres; Bearer do `verify` |
 | `REDIS_URL` | sim | n/a | `redis://` ou `rediss://` |
 | `WA_EVENTS_QUEUE` | não | `whatsapp-events` | nome da fila BullMQ |

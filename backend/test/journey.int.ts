@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 import { getQueueToken } from '@nestjs/bullmq';
 import type { INestApplication } from '@nestjs/common';
@@ -15,6 +18,8 @@ import { REDIS } from '../src/infra/infra.module';
 import { DOMAIN_EVENTS_QUEUE, JOBS_QUEUE, JobRegistry } from '../src/infra/queue/queue.module';
 import { ContactPolicyService } from '../src/modules/compliance/compliance.module';
 import { sha256Hex } from '../src/modules/conversations/whatsapp/gateway-contract';
+import { SendReconciliationService } from '../src/modules/conversations/whatsapp/send-reconciliation';
+import { AUTH_GRACE_S } from '../src/modules/conversations/whatsapp/whatsapp-gateway.channel';
 import { WhatsAppEventsService } from '../src/modules/conversations/whatsapp/whatsapp.module';
 import { DomainEventsProcessor, JobsProcessor, OutboxPublisher, WhatsAppEventsProcessor } from '../src/worker.module';
 import {
@@ -172,6 +177,14 @@ async function receive(phone: string, text: string) {
     },
   } as never);
   expect(res).toEqual({ applied: true });
+}
+/** URL de uma porta local recém-fechada: conexão recusada de verdade (a porta 9 o fetch nem tenta). */
+async function closedPortUrl() {
+  const s = createServer().listen(0, '127.0.0.1');
+  await once(s, 'listening');
+  const { port } = s.address() as AddressInfo;
+  await new Promise((r) => s.close(r));
+  return `http://127.0.0.1:${port}`;
 }
 const aiPaths = () => ai.calls.map((c) => c.path).filter((p) => p.startsWith('/v1/'));
 const gwSends = () => gw.calls.filter((c) => c.path === `/internal/v1/sessions/${SESSION}/messages`).length;
@@ -491,16 +504,20 @@ describe('jornada comercial completa (Fase 1.3, item 7)', () => {
     expect(stop.body).toMatchObject({ decision: 'STOP', decision_rule: 1 });
     expect(aiPaths()).toEqual([]); // supressão decide sem consultar a IA
 
-    // O contato escreve de novo: o consumidor abre uma conversa nova para o lead (OPTED_OUT),
-    // mas a política de contato barra qualquer envio nela.
+    // O contato escreve de novo: nenhuma conversa ativa é aberta (Fase 1.4, §5.8 do DESIGN-B); a mensagem
+    // fica registrada na conversa encerrada do número, sem notificação nem IA, e o envio continua barrado.
+    const notes = await db.notification.count({ where: { organizationId: A.org.id } });
     await receive(BOA_MASSA_PHONE, 'Oi, ainda estão aí?');
-    const newer = await db.conversation.findFirstOrThrow({
-      where: { leadId: s.leadId, id: { notIn: [s.convId, s.optOutConvId] } },
-      orderBy: { createdAt: 'desc' },
-    });
+    expect(
+      await db.conversation.count({ where: { leadId: s.leadId, id: { notIn: [s.convId, s.optOutConvId] } } }),
+    ).toBe(0);
+    const newer = await db.conversation.findUniqueOrThrow({ where: { id: s.optOutConvId } });
+    expect(newer.state).toBe('CLOSED');
+    expect(await db.message.count({ where: { conversationId: newer.id, body: 'Oi, ainda estão aí?' } })).toBe(1);
+    expect(await db.notification.count({ where: { organizationId: A.org.id } })).toBe(notes);
     const blocked = await sales.post(`/v1/conversations/${newer.id}/messages`, { text: 'Olá de novo!' }, key());
-    expect(blocked.status).toBe(422);
-    expect(blocked.body.code).toBe('CONTACT_SUPPRESSED');
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.code).toBe('CONVERSATION_CLOSED');
     const again = await sales.post(`/v1/conversations/${newer.id}/suggestions`);
     expect(again.body).toMatchObject({ decision: 'STOP', decision_rule: 1 });
     expect(aiPaths()).toEqual([]);
@@ -621,7 +638,7 @@ describe('falhas sem envio indevido', () => {
       searchText.mockRestore();
     }
 
-    // (c) Redis cai no meio do envio (ao gravar a autorização): nada chega ao gateway, nada fica SENT.
+    // (c) Redis cai no meio do envio (ao gravar a autorização): 503 específico, nenhuma linha, nada chega ao gateway.
     const client = app.get<Redis>(REDIS);
     const realSet = client.set.bind(client) as (...a: unknown[]) => Promise<unknown>;
     const set = vi
@@ -632,20 +649,12 @@ describe('falhas sem envio indevido', () => {
           : realSet(k, ...rest)) as never);
     try {
       const res = await sales.post(`/v1/conversations/${conv.id}/messages`, { text: 'Oi!' }, key());
-      expect(res.status).toBeGreaterThanOrEqual(500);
+      expect([res.status, res.body.code]).toEqual([503, 'SEND_UNAVAILABLE']);
     } finally {
       set.mockRestore();
     }
-    const rows = await outboundOf(conv.id);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ externalMessageId: null, sentAt: null });
-    expect(rows[0]!.status).not.toBe('SENT');
-    const after = await sendFootprint(A.org.id);
-    expect(after).toMatchObject({
-      gatewayCalls: before.gatewayCalls,
-      authorizationsIssued: before.authorizationsIssued,
-      authorizationKeys: before.authorizationKeys,
-    });
+    expect(await outboundOf(conv.id)).toHaveLength(0);
+    expect(await sendFootprint(A.org.id)).toEqual(before);
   });
 
   it('gateway fora (503 e porta fechada): envio falha com erro, não fica SENT, lead não avança; retentativa segura', async () => {
@@ -658,17 +667,30 @@ describe('falhas sem envio indevido', () => {
     expect(refused.body.code).toBe('GATEWAY_SEND_FAILED');
 
     const realUrl = config.GATEWAY_URL;
-    config.GATEWAY_URL = 'http://127.0.0.1:9';
+    config.GATEWAY_URL = await closedPortUrl();
     try {
       const unreachable = await sales.post(`/v1/conversations/${conv.id}/messages`, { text: 'Olá!' }, k);
-      expect(unreachable.status).toBe(502);
+      expect(unreachable.status).toBe(503);
       expect(unreachable.body.code).toBe('GATEWAY_UNAVAILABLE');
     } finally {
       config.GATEWAY_URL = realUrl;
     }
 
     const failed = await outboundOf(conv.id);
-    expect(failed.map((m) => m.status)).toEqual(['FAILED', 'QUEUED']); // 503 → FAILED; conexão recusada → QUEUED (ver relatório)
+    // 503 do gateway → recusa explícita; conexão recusada → a requisição não saiu. Os dois: FAILED, com etapa auditada.
+    expect(failed.map((m) => m.status)).toEqual(['FAILED', 'FAILED']);
+    const stages = await db.auditLog.findMany({
+      where: { action: 'messaging.send.not_sent', targetId: { in: failed.map((m) => m.id) } },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(stages.map((a) => a.payload)).toEqual([
+      expect.objectContaining({ stage: 'gateway_refused', code: 'SESSION_UNAVAILABLE' }),
+      expect.objectContaining({ stage: 'gateway_connect', code: 'ECONNREFUSED' }),
+    ]);
+    // Autorizações das tentativas falhas foram queimadas: a retentativa não deixa duas vivas.
+    for (const m of failed) {
+      expect(await verifyAuth(await authFor(m.id))).toEqual({ decision: 'BLOCKED', reason: 'AUTHORIZATION_CONSUMED' });
+    }
     expect(failed.every((m) => m.externalMessageId === null && m.sentAt === null)).toBe(true);
     expect((await db.lead.findUniqueOrThrow({ where: { id: lead.id } })).status).toBe('CONTACT_ALLOWED');
     expect(
@@ -822,7 +844,7 @@ describe('depois da recuperação: nada sai sem nova checagem', () => {
     const keys = new Map([a, b, c, p].map((x) => [x, key()]));
     const phone = (x: typeof a) => x!.company.normalizedPhone!;
 
-    // Envio com efeito parcial: Redis cai ao gravar a autorização de (a) → linha órfã, sem autorização.
+    // Redis cai ao gravar a autorização de (a): 503 SEND_UNAVAILABLE e nenhuma linha (nada a reconciliar).
     const client = app.get<Redis>(REDIS);
     const realSet = client.set.bind(client) as (...args: unknown[]) => Promise<unknown>;
     const set = vi
@@ -832,11 +854,12 @@ describe('depois da recuperação: nada sai sem nova checagem', () => {
           ? Promise.reject(new Error('connect ECONNREFUSED'))
           : realSet(k, ...rest)) as never);
     try {
-      expect((await send(a!.conv.id, keys.get(a)!)).status).toBeGreaterThanOrEqual(500);
+      const r = await send(a!.conv.id, keys.get(a)!);
+      expect([r.status, r.body.code]).toEqual([503, 'SEND_UNAVAILABLE']);
     } finally {
       set.mockRestore();
     }
-    const [orphan] = await outboundOf(a!.conv.id);
+    expect(await outboundOf(a!.conv.id)).toHaveLength(0);
     const before = await sendFootprint(A.org.id);
 
     const down = await bootApp({ REDIS_URL: 'redis://127.0.0.1:9/0' });
@@ -883,38 +906,50 @@ describe('depois da recuperação: nada sai sem nova checagem', () => {
     const rc = await send(c!.conv.id, keys.get(c)!);
     expect([rc.status, rc.body.code]).toEqual([422, 'CONTACT_PERMISSION_MISSING']);
     expect(await sendFootprint(A.org.id)).toEqual(before);
-    // A linha órfã nunca é reenviada (não há job de reconciliação).
-    const after = await db.message.findUniqueOrThrow({ where: { id: orphan!.id } });
-    expect(after).toMatchObject({ externalMessageId: null, sentAt: null });
-    expect(after.status).not.toBe('SENT');
+    expect(await outboundOf(a!.conv.id)).toHaveLength(0);
 
     await retryRechecksAndSends(p!.conv.id, keys.get(p)!);
   });
 
-  it('gateway fora: envio QUEUED com autorização emitida; opt-out, encerramento e revogação na queda; ao voltar nada sai', async () => {
+  it('gateway cai sem resposta e o Redis falha ao queimar a autorização: QUEUED com autorização viva; opt-out, encerramento e revogação na pendência; nada sai, a reconciliação encerra sem reenviar', async () => {
     const [a, b, c, p] = await four('CONTACT_ALLOWED');
     const keys = new Map([a, b, c, p].map((x) => [x, key()]));
     const pending = new Map<typeof a, string>();
 
+    // Gateway recebe o comando e derruba a conexão sem responder (resultado desconhecido para o backend);
+    // o Redis falha justo ao queimar a autorização → nada prova que não saiu: fica QUEUED.
+    const drop = createServer((req) => {
+      req.resume();
+      req.on('end', () => req.socket.destroy());
+    }).listen(0, '127.0.0.1');
+    await once(drop, 'listening');
+    const client = app.get<Redis>(REDIS);
+    const realSet = client.set.bind(client) as (...args: unknown[]) => Promise<unknown>;
+    const set = vi
+      .spyOn(client, 'set')
+      .mockImplementation(((k: string, ...rest: unknown[]) =>
+        k.endsWith(':consumed') ? Promise.reject(new Error('connect ECONNREFUSED')) : realSet(k, ...rest)) as never);
     const realUrl = config.GATEWAY_URL;
-    config.GATEWAY_URL = 'http://127.0.0.1:9';
+    config.GATEWAY_URL = `http://127.0.0.1:${(drop.address() as AddressInfo).port}`;
     try {
       for (const x of [a, b, c, p]) {
         const r = await send(x!.conv.id, keys.get(x)!);
-        expect([r.status, r.body.code]).toEqual([502, 'GATEWAY_UNAVAILABLE']);
+        expect([r.status, r.body.code]).toEqual([502, 'SEND_OUTCOME_UNKNOWN']);
         const [m] = await outboundOf(x!.conv.id);
         expect(m).toMatchObject({ status: 'QUEUED', externalMessageId: null, sentAt: null });
         pending.set(x, m!.id);
       }
-      await receive(a!.company.normalizedPhone!, 'SAIR'); // (a) opt-out na queda
-      expect((await loseLead(sales, b!.lead.id)).status).toBe(200); // (b) conversa encerrada
-      expect((await revokePermission(sales, c!.lead.id, c!.company.normalizedPhone!)).status).toBe(201); // (c)
     } finally {
+      set.mockRestore();
       config.GATEWAY_URL = realUrl;
+      await new Promise((r) => drop.close(r));
     }
+    await receive(a!.company.normalizedPhone!, 'SAIR'); // (a) opt-out na pendência
+    expect((await loseLead(sales, b!.lead.id)).status).toBe(200); // (b) conversa encerrada
+    expect((await revokePermission(sales, c!.lead.id, c!.company.normalizedPhone!)).status).toBe(201); // (c)
     const before = await sendFootprint(A.org.id);
 
-    // Gateway de volta reapresenta a autorização antiga: a reconfirmação refaz a política e bloqueia,
+    // Gateway reapresenta a autorização antiga atrasado: a reconfirmação refaz a política e bloqueia,
     // com o motivo gravado em auditoria (messaging.send_authorization.verified).
     for (const [x, reason] of [
       [a, 'OPT_OUT'],
@@ -932,13 +967,25 @@ describe('depois da recuperação: nada sai sem nova checagem', () => {
     expect([rb.status, rb.body.code]).toEqual([409, 'CONVERSATION_CLOSED']);
     const rc = await send(c!.conv.id, keys.get(c)!);
     expect([rc.status, rc.body.code]).toEqual([422, 'CONTACT_PERMISSION_MISSING']);
+    // (p) nada mudou, mas a autorização anterior ainda pode ser usada: nenhuma segunda autorização viva.
+    const rp = await send(p!.conv.id, keys.get(p)!);
+    expect([rp.status, rp.body.code]).toEqual([409, 'SEND_OUTCOME_PENDING']);
     expect(await sendFootprint(A.org.id)).toEqual(before);
-    for (const x of [a, b, c]) {
-      expect(await db.message.findUniqueOrThrow({ where: { id: pending.get(x)! } })).toMatchObject({
-        status: 'QUEUED',
+
+    // Depois da expiração: nenhuma teve ALLOWED → certamente não enviadas → FAILED. Nada é enviado.
+    const reconciler = app.get(SendReconciliationService);
+    const later = new Date(Date.now() + (config.GATEWAY_AUTH_TTL_S + AUTH_GRACE_S + 5) * 1000);
+    await reconciler.reconcile(later);
+    await reconciler.reconcile(later); // segunda passada não decide de novo
+    for (const x of [a, b, c, p]) {
+      const id = pending.get(x)!;
+      expect(await db.message.findUniqueOrThrow({ where: { id } })).toMatchObject({
+        status: 'FAILED',
         externalMessageId: null,
       });
+      expect(await db.auditLog.count({ where: { targetId: id, action: 'messaging.send.not_sent' } })).toBe(1);
     }
+    expect(await sendFootprint(A.org.id)).toEqual(before);
 
     await retryRechecksAndSends(p!.conv.id, keys.get(p)!);
   });

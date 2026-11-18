@@ -1,8 +1,10 @@
 import { randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { z } from 'zod';
+import type { SendOutcomeResponse } from '../contracts/send.js';
 import type { Logger } from './logger.js';
 import type { EventPublisher } from './publisher.js';
+import type { SendResultStore } from './send/result-store.js';
 import type { SendService } from './send/send-service.js';
 import { SessionError, type SessionManager } from './session-manager.js';
 
@@ -19,6 +21,7 @@ export interface HttpDeps {
   sessionId: string;
   session: SessionManager;
   sender: SendService;
+  results: SendResultStore;
   publisher: EventPublisher;
   logger: Logger;
 }
@@ -92,6 +95,20 @@ export function createHttpServer(d: HttpDeps): Server {
       throw new HttpError(401, 'UNAUTHENTICATED', 'missing or invalid bearer token');
     }
     if (!url.pathname.startsWith(`${base}/`)) throw new HttpError(404, 'SESSION_NOT_FOUND', 'unknown session');
+
+    if (route.startsWith(`GET ${base}/sends/`)) {
+      const id = z.uuid().safeParse(url.pathname.slice(`${base}/sends/`.length));
+      if (!id.success) throw new HttpError(422, 'VALIDATION_FAILED', 'authorization_id must be a UUID');
+      let outcome;
+      try {
+        outcome = await d.results.get(id.data);
+      } catch (err) {
+        d.logger.error({ err_name: (err as Error).name, request_id: requestId }, 'send result store read failed');
+        throw new HttpError(503, 'RESULT_STORE_UNAVAILABLE', 'send result store unavailable');
+      }
+      const body: SendOutcomeResponse = { authorization_id: id.data, ...(outcome ?? { state: 'unknown' }) };
+      return send(res, 200, body, requestId);
+    }
 
     switch (route) {
       case `GET ${base}/status`:

@@ -126,6 +126,15 @@ export const SendAccepted = z.object({
   status: z.literal('SENT_TO_PROVIDER'),
 });
 
+/** GET /internal/v1/sessions/{sid}/sends/{authorization_id} (backend-contract §3.4; WhatsAppSendOutcomeResponse). */
+export const SendOutcome = z.discriminatedUnion('state', [
+  z.object({ authorization_id: z.uuid(), state: z.literal('unknown') }),
+  z.object({ authorization_id: z.uuid(), state: z.literal('consumed') }),
+  z.object({ authorization_id: z.uuid(), state: z.literal('refused'), code: z.string() }),
+  z.object({ authorization_id: z.uuid(), state: z.literal('sent'), external_message_id: z.string().min(1) }),
+]);
+export type SendOutcome = z.infer<typeof SendOutcome>;
+
 export const sha256Hex = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 
 export interface SignedFields {

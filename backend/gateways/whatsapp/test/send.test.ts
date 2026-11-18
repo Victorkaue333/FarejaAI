@@ -3,10 +3,11 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BlockReason } from '../contracts/send.js';
+import { BlockReason, SendOutcomeResponse } from '../contracts/send.js';
 import { createGateway, type Gateway } from '../src/gateway.js';
 import type { SimulatedProvider } from '../src/providers/simulated.js';
 import { MemoryReplayGuard, signAuthorization } from '../src/send/authorization.js';
+import type { SendResultStore } from '../src/send/result-store.js';
 import {
   captureLogger,
   CONV,
@@ -55,14 +56,18 @@ async function fakeBackend(verdict: () => Verdict) {
   return { url: await listen(server), calls };
 }
 
-async function setup(verdict: () => Verdict = () => ({ status: 200, body: { decision: 'ALLOWED' } }), backendUrl?: string) {
+async function setup(
+  verdict: () => Verdict = () => ({ status: 200, body: { decision: 'ALLOWED' } }),
+  backendUrl?: string,
+  results?: SendResultStore,
+) {
   const backend = await fakeBackend(verdict);
   const cap = captureLogger();
   const transport = new FakeTransport();
   const gw: Gateway = await createGateway(
     testConfig(await tmp(), { backendUrl: backendUrl ?? backend.url }),
     cap.logger,
-    { transport, replay: new MemoryReplayGuard() },
+    { transport, replay: new MemoryReplayGuard(), results },
   );
   await gw.start();
   const url = await listen(gw.http);
@@ -76,7 +81,13 @@ async function setup(verdict: () => Verdict = () => ({ status: 200, body: { deci
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };
   };
   const sendMsg = (body: unknown) => post(`/internal/v1/sessions/${SESSION}/messages`, body);
-  return { gw, url, backend, cap, transport, post, sendMsg, provider: gw.provider as SimulatedProvider };
+  const getSend = async (id: string, token = TOKEN) => {
+    const res = await fetch(`${url}/internal/v1/sessions/${SESSION}/sends/${id}`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+  return { gw, url, backend, cap, transport, post, sendMsg, getSend, provider: gw.provider as SimulatedProvider };
 }
 
 describe('envio autorizado', () => {
@@ -315,5 +326,73 @@ describe('API interna', () => {
     const r = await t.sendMsg({ ...signedCommand(), text: '' });
     expect(r.body).toMatchObject({ type: 'about:blank', status: 422, code: 'VALIDATION_FAILED' });
     expect(typeof r.body.requestId).toBe('string');
+  });
+});
+
+describe('consulta do resultado do envio (reconciliação)', () => {
+  it('enviado → sent com external_message_id; replay depois não muda o registro', async () => {
+    const t = await setup();
+    const cmd = signedCommand();
+    const id = cmd.authorization.authorization_id;
+    const sent = await t.sendMsg(cmd);
+    expect(sent.status).toBe(202);
+    const r = await t.getSend(id);
+    expect(r).toEqual({
+      status: 200,
+      body: { authorization_id: id, state: 'sent', external_message_id: sent.body.external_message_id },
+    });
+    expect(SendOutcomeResponse.parse(r.body)).toEqual(r.body);
+    expect((await t.sendMsg(cmd)).body.code).toBe('AUTH_REPLAYED');
+    expect((await t.getSend(id)).body.state).toBe('sent');
+  });
+
+  it('backend BLOCKED → refused com o código', async () => {
+    const t = await setup(() => ({ status: 200, body: { decision: 'BLOCKED', reason: 'HUMAN_HANDOFF' } }));
+    const cmd = signedCommand();
+    await t.sendMsg(cmd);
+    const r = await t.getSend(cmd.authorization.authorization_id);
+    expect(r.body).toEqual({ authorization_id: cmd.authorization.authorization_id, state: 'refused', code: 'BLOCKED_HUMAN_HANDOFF' });
+  });
+
+  it('provedor falha → fica consumed (ambíguo)', async () => {
+    const t = await setup();
+    t.provider.sendText = async () => Promise.reject(new Error('socket closed'));
+    const cmd = signedCommand();
+    expect((await t.sendMsg(cmd)).status).toBe(502);
+    expect((await t.getSend(cmd.authorization.authorization_id)).body).toEqual({
+      authorization_id: cmd.authorization.authorization_id,
+      state: 'consumed',
+    });
+  });
+
+  it('nunca visto, ou recusado antes do uso único → unknown', async () => {
+    const t = await setup();
+    const id = crypto.randomUUID();
+    expect(await t.getSend(id)).toEqual({ status: 200, body: { authorization_id: id, state: 'unknown' } });
+    const expired = signedCommand({ expires_at: new Date(Date.now() - 1000).toISOString() });
+    await t.sendMsg(expired);
+    expect((await t.getSend(expired.authorization.authorization_id)).body.state).toBe('unknown');
+  });
+
+  it('token errado → 401; id que não é UUID → 422', async () => {
+    const t = await setup();
+    expect(await t.getSend(crypto.randomUUID(), 'wrong-token')).toMatchObject({ status: 401, body: { code: 'UNAUTHENTICATED' } });
+    expect(await t.getSend('nao-e-uuid')).toMatchObject({ status: 422, body: { code: 'VALIDATION_FAILED' } });
+  });
+
+  it('armazenamento de resultados fora: envio segue 202, consulta → 503', async () => {
+    const down: SendResultStore = {
+      put: async () => Promise.reject(new Error('redis down')),
+      get: async () => Promise.reject(new Error('redis down')),
+    };
+    const t = await setup(undefined, undefined, down);
+    const cmd = signedCommand();
+    expect((await t.sendMsg(cmd)).status).toBe(202);
+    expect(t.provider.sent).toHaveLength(1);
+    expect(t.cap.text()).toContain('send result store write failed');
+    expect(await t.getSend(cmd.authorization.authorization_id)).toMatchObject({
+      status: 503,
+      body: { code: 'RESULT_STORE_UNAVAILABLE' },
+    });
   });
 });
