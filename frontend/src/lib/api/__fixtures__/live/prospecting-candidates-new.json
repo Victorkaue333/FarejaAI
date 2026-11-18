@@ -1,0 +1,247 @@
+{
+  "items": [
+    {
+      "source": "google_places",
+      "place_id": "sim_gen_074e9622_4",
+      "display_name": "Barbearia Exemplo 4 (fictícia)",
+      "formatted_address": "Rua Fictícia, 103 - Centro, belo horizonte",
+      "location": {
+        "lat": -8.047,
+        "lng": -34.903
+      },
+      "types": ["point_of_interest"],
+      "business_status": "OPERATIONAL",
+      "fetched_at": "2026-11-18T06:28:10.591Z",
+      "expires_at": "2026-12-18T06:28:10.591Z",
+      "fields_requested": [
+        "places.id",
+        "places.displayName",
+        "places.formattedAddress",
+        "places.location",
+        "places.types",
+        "places.businessStatus",
+        "nextPageToken"
+      ],
+      "details": null,
+      "signals": {
+        "has_website": null,
+        "website_is_social_only": null,
+        "has_phone": null,
+        "website_reachable": null
+      },
+      "score": 0,
+      "score_breakdown": [
+        {
+          "rule": "REVIEWS",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "RATING_GOOD",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "PHOTOS",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "HAS_PHONE",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "HAS_WEBSITE",
+          "points": 0,
+          "reason": "não verificado"
+        },
+        {
+          "rule": "WEBSITE_SOCIAL_ONLY",
+          "points": 0,
+          "reason": "não verificado"
+        },
+        {
+          "rule": "WEBSITE_REACHABLE",
+          "points": 0,
+          "reason": "não verificado"
+        }
+      ],
+      "rules_version": "score-v1",
+      "duplicate_of_lead_id": null,
+      "company_id": "fe3da932-c623-4f62-b789-2a752cb20e77",
+      "prospecting_status": "NEW",
+      "exclusion_reason": null,
+      "match": {
+        "method": "PLACE_ID",
+        "confidence": "HIGH",
+        "matched_company_id": "fe3da932-c623-4f62-b789-2a752cb20e77"
+      }
+    },
+    {
+      "source": "google_places",
+      "place_id": "sim_gen_074e9622_5",
+      "display_name": "Barbearia Exemplo 5 (fictícia)",
+      "formatted_address": "Rua Fictícia, 104 - Centro, belo horizonte",
+      "location": {
+        "lat": -8.046000000000001,
+        "lng": -34.903999999999996
+      },
+      "types": ["point_of_interest"],
+      "business_status": "OPERATIONAL",
+      "fetched_at": "2026-11-18T06:28:10.605Z",
+      "expires_at": "2026-12-18T06:28:10.605Z",
+      "fields_requested": [
+        "places.id",
+        "places.displayName",
+        "places.formattedAddress",
+        "places.location",
+        "places.types",
+        "places.businessStatus",
+        "nextPageToken"
+      ],
+      "details": null,
+      "signals": {
+        "has_website": null,
+        "website_is_social_only": null,
+        "has_phone": null,
+        "website_reachable": null
+      },
+      "score": 0,
+      "score_breakdown": [
+        {
+          "rule": "REVIEWS",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "RATING_GOOD",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "PHOTOS",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "HAS_PHONE",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "HAS_WEBSITE",
+          "points": 0,
+          "reason": "não verificado"
+        },
+        {
+          "rule": "WEBSITE_SOCIAL_ONLY",
+          "points": 0,
+          "reason": "não verificado"
+        },
+        {
+          "rule": "WEBSITE_REACHABLE",
+          "points": 0,
+          "reason": "não verificado"
+        }
+      ],
+      "rules_version": "score-v1",
+      "duplicate_of_lead_id": null,
+      "company_id": "1e92629c-ef09-47a8-aeda-38f560ca5579",
+      "prospecting_status": "NEW",
+      "exclusion_reason": null,
+      "match": {
+        "method": "PLACE_ID",
+        "confidence": "HIGH",
+        "matched_company_id": "1e92629c-ef09-47a8-aeda-38f560ca5579"
+      }
+    },
+    {
+      "source": "google_places",
+      "place_id": "sim_gen_074e9622_6",
+      "display_name": "Barbearia Exemplo 6 (fictícia)",
+      "formatted_address": "Rua Fictícia, 105 - Centro, belo horizonte",
+      "location": {
+        "lat": -8.045,
+        "lng": -34.905
+      },
+      "types": ["point_of_interest"],
+      "business_status": "OPERATIONAL",
+      "fetched_at": "2026-11-18T06:28:10.619Z",
+      "expires_at": "2026-12-18T06:28:10.619Z",
+      "fields_requested": [
+        "places.id",
+        "places.displayName",
+        "places.formattedAddress",
+        "places.location",
+        "places.types",
+        "places.businessStatus",
+        "nextPageToken"
+      ],
+      "details": null,
+      "signals": {
+        "has_website": null,
+        "website_is_social_only": null,
+        "has_phone": null,
+        "website_reachable": null
+      },
+      "score": 0,
+      "score_breakdown": [
+        {
+          "rule": "REVIEWS",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "RATING_GOOD",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "PHOTOS",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "HAS_PHONE",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "HAS_WEBSITE",
+          "points": 0,
+          "reason": "não verificado"
+        },
+        {
+          "rule": "WEBSITE_SOCIAL_ONLY",
+          "points": 0,
+          "reason": "não verificado"
+        },
+        {
+          "rule": "WEBSITE_REACHABLE",
+          "points": 0,
+          "reason": "não verificado"
+        }
+      ],
+      "rules_version": "score-v1",
+      "duplicate_of_lead_id": null,
+      "company_id": "281e6aef-7f55-4dd8-98e9-b379cd66e198",
+      "prospecting_status": "NEW",
+      "exclusion_reason": null,
+      "match": {
+        "method": "PLACE_ID",
+        "confidence": "HIGH",
+        "matched_company_id": "281e6aef-7f55-4dd8-98e9-b379cd66e198"
+      }
+    }
+  ],
+  "counts": {
+    "new": 22,
+    "previous": 3,
+    "uncertain": 0,
+    "previous_by_reason": {
+      "ALREADY_LEAD": 3
+    }
+  },
+  "next_cursor": null
+}

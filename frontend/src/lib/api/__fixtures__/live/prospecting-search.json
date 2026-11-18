@@ -1,0 +1,16 @@
+{
+  "id": "75c7f858-98f5-4b46-9da1-dff9dce758f8",
+  "estimate_id": "75c7f858-98f5-4b46-9da1-dff9dce758f8",
+  "status": "COMPLETED",
+  "calls_made": 3,
+  "candidates_count": 25,
+  "new_count": 22,
+  "filtered_count": 3,
+  "uncertain_count": 0,
+  "filtered_by_reason": {
+    "ALREADY_LEAD": 3
+  },
+  "error": null,
+  "created_at": "2026-11-18T06:28:10.506Z",
+  "finished_at": "2026-11-18T06:28:10.881Z"
+}

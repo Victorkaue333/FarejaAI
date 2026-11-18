@@ -1,0 +1,12 @@
+{
+  "items": [],
+  "counts": {
+    "new": 22,
+    "previous": 3,
+    "uncertain": 0,
+    "previous_by_reason": {
+      "ALREADY_LEAD": 3
+    }
+  },
+  "next_cursor": null
+}

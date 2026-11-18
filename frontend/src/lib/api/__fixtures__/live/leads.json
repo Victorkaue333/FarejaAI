@@ -1,0 +1,130 @@
+{
+  "items": [
+    {
+      "id": "21a2bb48-09e0-4329-81ba-09180bd67054",
+      "company_id": "aef2753f-7d2d-4ac4-b462-ed721a98e91c",
+      "status": "WON",
+      "lost_reason": null,
+      "lost_note": null,
+      "tags": [],
+      "owner_user_id": "787f272c-c2b6-4c57-b48a-de4fc3acbe0e",
+      "imported_from_run_id": "705e12e9-aa9a-4281-9445-23d659676155",
+      "score": 0,
+      "rules_version": "score-v1",
+      "company": {
+        "id": "aef2753f-7d2d-4ac4-b462-ed721a98e91c",
+        "place_id": "sim_gen_074e9622_3",
+        "display_name": "Barbearia Exemplo 3 (fictícia)",
+        "formatted_address": "Rua Fictícia, 102 - Centro, belo horizonte",
+        "location": {
+          "lat": -8.048,
+          "lng": -34.902
+        },
+        "types": ["point_of_interest"],
+        "website_uri": null,
+        "national_phone_number": null,
+        "rating": null,
+        "user_rating_count": null,
+        "signals": {
+          "has_website": null,
+          "website_is_social_only": null,
+          "has_phone": null,
+          "website_reachable": null
+        },
+        "prospecting_status": "CLIENT",
+        "expires_at": "2026-12-18T06:28:10.577Z"
+      },
+      "display_name": "Barbearia Exemplo 3 (fictícia)",
+      "identity_source": "google_places",
+      "contact": {
+        "conversation_id": "e3bcdaf1-42df-453c-b418-bcc4d1707694",
+        "name": null,
+        "address": null,
+        "is_simulated": true
+      },
+      "created_at": "2026-11-18T06:28:10.488Z",
+      "updated_at": "2026-11-18T06:28:50.498Z"
+    },
+    {
+      "id": "28fab516-517d-4cc7-a6ef-bba93e946961",
+      "company_id": "4f1ae09d-4130-49fc-930a-edf02a0789dd",
+      "status": "OPTED_OUT",
+      "lost_reason": null,
+      "lost_note": null,
+      "tags": [],
+      "owner_user_id": "787f272c-c2b6-4c57-b48a-de4fc3acbe0e",
+      "imported_from_run_id": "705e12e9-aa9a-4281-9445-23d659676155",
+      "score": 0,
+      "rules_version": "score-v1",
+      "company": {
+        "id": "4f1ae09d-4130-49fc-930a-edf02a0789dd",
+        "place_id": "sim_gen_074e9622_2",
+        "display_name": "Barbearia Exemplo 2 (fictícia)",
+        "formatted_address": "Rua Fictícia, 101 - Centro, belo horizonte",
+        "location": {
+          "lat": -8.049000000000001,
+          "lng": -34.900999999999996
+        },
+        "types": ["point_of_interest"],
+        "website_uri": null,
+        "national_phone_number": null,
+        "rating": null,
+        "user_rating_count": null,
+        "signals": {
+          "has_website": null,
+          "website_is_social_only": null,
+          "has_phone": null,
+          "website_reachable": null
+        },
+        "prospecting_status": "DO_NOT_CONTACT",
+        "expires_at": "2026-12-18T06:28:10.565Z"
+      },
+      "display_name": "Barbearia Exemplo 2 (fictícia)",
+      "identity_source": "google_places",
+      "contact": null,
+      "created_at": "2026-11-18T06:28:10.477Z",
+      "updated_at": "2026-11-18T06:28:50.568Z"
+    },
+    {
+      "id": "f7404060-02b5-4461-b286-8aabdaefeef4",
+      "company_id": "4f11831b-22b6-4ce6-9875-713f94bb0b2a",
+      "status": "RESEARCHED",
+      "lost_reason": null,
+      "lost_note": null,
+      "tags": [],
+      "owner_user_id": "787f272c-c2b6-4c57-b48a-de4fc3acbe0e",
+      "imported_from_run_id": "705e12e9-aa9a-4281-9445-23d659676155",
+      "score": 0,
+      "rules_version": "score-v1",
+      "company": {
+        "id": "4f11831b-22b6-4ce6-9875-713f94bb0b2a",
+        "place_id": "sim_gen_074e9622_1",
+        "display_name": "Barbearia Exemplo 1 (fictícia)",
+        "formatted_address": "Rua Fictícia, 100 - Centro, belo horizonte",
+        "location": {
+          "lat": -8.05,
+          "lng": -34.9
+        },
+        "types": ["point_of_interest"],
+        "website_uri": "https://exemplo-074e9622-1.example",
+        "national_phone_number": null,
+        "rating": 3,
+        "user_rating_count": 0,
+        "signals": {
+          "has_website": true,
+          "website_is_social_only": false,
+          "has_phone": false,
+          "website_reachable": true
+        },
+        "prospecting_status": "LEAD_SAVED",
+        "expires_at": "2026-12-18T06:28:10.553Z"
+      },
+      "display_name": "Barbearia Exemplo 1 (fictícia)",
+      "identity_source": "google_places",
+      "contact": null,
+      "created_at": "2026-11-18T06:28:10.454Z",
+      "updated_at": "2026-11-18T06:31:54.414Z"
+    }
+  ],
+  "next_cursor": null
+}

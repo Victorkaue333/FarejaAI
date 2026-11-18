@@ -1,0 +1,264 @@
+{
+  "items": [
+    {
+      "source": "google_places",
+      "place_id": "sim_gen_074e9622_1",
+      "display_name": "Barbearia Exemplo 1 (fictícia)",
+      "formatted_address": "Rua Fictícia, 100 - Centro, belo horizonte",
+      "location": {
+        "lat": -8.05,
+        "lng": -34.9
+      },
+      "types": ["point_of_interest"],
+      "business_status": "OPERATIONAL",
+      "fetched_at": "2026-11-18T06:28:10.553Z",
+      "expires_at": "2026-12-18T06:28:10.553Z",
+      "fields_requested": [
+        "places.id",
+        "places.displayName",
+        "places.formattedAddress",
+        "places.location",
+        "places.types",
+        "places.businessStatus",
+        "nextPageToken",
+        "id",
+        "displayName",
+        "formattedAddress",
+        "location",
+        "types",
+        "businessStatus",
+        "websiteUri",
+        "nationalPhoneNumber",
+        "rating",
+        "userRatingCount",
+        "photos"
+      ],
+      "details": {
+        "website_uri": "https://exemplo-074e9622-1.example",
+        "national_phone_number": null,
+        "rating": 3,
+        "user_rating_count": 0,
+        "photo_count": 0
+      },
+      "signals": {
+        "has_website": true,
+        "website_is_social_only": false,
+        "has_phone": false,
+        "website_reachable": true
+      },
+      "score": 0,
+      "score_breakdown": [
+        {
+          "rule": "REVIEWS",
+          "points": 0,
+          "reason": "0 avaliações (≤ 10)"
+        },
+        {
+          "rule": "RATING_GOOD",
+          "points": 0,
+          "reason": "nota 3 (meta ≥ 4,0)"
+        },
+        {
+          "rule": "PHOTOS",
+          "points": 0,
+          "reason": "0 fotos (meta > 2)"
+        },
+        {
+          "rule": "HAS_PHONE",
+          "points": 0,
+          "reason": "sem telefone"
+        },
+        {
+          "rule": "HAS_WEBSITE",
+          "points": 0,
+          "reason": "tem site"
+        },
+        {
+          "rule": "WEBSITE_SOCIAL_ONLY",
+          "points": 0,
+          "reason": "site próprio ou nenhum"
+        },
+        {
+          "rule": "WEBSITE_REACHABLE",
+          "points": 0,
+          "reason": "site responde"
+        }
+      ],
+      "rules_version": "score-v1",
+      "duplicate_of_lead_id": "f7404060-02b5-4461-b286-8aabdaefeef4",
+      "company_id": "4f11831b-22b6-4ce6-9875-713f94bb0b2a",
+      "prospecting_status": "LEAD_SAVED",
+      "exclusion_reason": "ALREADY_LEAD",
+      "match": {
+        "method": "PLACE_ID",
+        "confidence": "HIGH",
+        "matched_company_id": "4f11831b-22b6-4ce6-9875-713f94bb0b2a"
+      }
+    },
+    {
+      "source": "google_places",
+      "place_id": "sim_gen_074e9622_2",
+      "display_name": "Barbearia Exemplo 2 (fictícia)",
+      "formatted_address": "Rua Fictícia, 101 - Centro, belo horizonte",
+      "location": {
+        "lat": -8.049000000000001,
+        "lng": -34.900999999999996
+      },
+      "types": ["point_of_interest"],
+      "business_status": "OPERATIONAL",
+      "fetched_at": "2026-11-18T06:28:10.565Z",
+      "expires_at": "2026-12-18T06:28:10.565Z",
+      "fields_requested": [
+        "places.id",
+        "places.displayName",
+        "places.formattedAddress",
+        "places.location",
+        "places.types",
+        "places.businessStatus",
+        "nextPageToken"
+      ],
+      "details": null,
+      "signals": {
+        "has_website": null,
+        "website_is_social_only": null,
+        "has_phone": null,
+        "website_reachable": null
+      },
+      "score": 0,
+      "score_breakdown": [
+        {
+          "rule": "REVIEWS",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "RATING_GOOD",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "PHOTOS",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "HAS_PHONE",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "HAS_WEBSITE",
+          "points": 0,
+          "reason": "não verificado"
+        },
+        {
+          "rule": "WEBSITE_SOCIAL_ONLY",
+          "points": 0,
+          "reason": "não verificado"
+        },
+        {
+          "rule": "WEBSITE_REACHABLE",
+          "points": 0,
+          "reason": "não verificado"
+        }
+      ],
+      "rules_version": "score-v1",
+      "duplicate_of_lead_id": "28fab516-517d-4cc7-a6ef-bba93e946961",
+      "company_id": "4f1ae09d-4130-49fc-930a-edf02a0789dd",
+      "prospecting_status": "LEAD_SAVED",
+      "exclusion_reason": "ALREADY_LEAD",
+      "match": {
+        "method": "PLACE_ID",
+        "confidence": "HIGH",
+        "matched_company_id": "4f1ae09d-4130-49fc-930a-edf02a0789dd"
+      }
+    },
+    {
+      "source": "google_places",
+      "place_id": "sim_gen_074e9622_3",
+      "display_name": "Barbearia Exemplo 3 (fictícia)",
+      "formatted_address": "Rua Fictícia, 102 - Centro, belo horizonte",
+      "location": {
+        "lat": -8.048,
+        "lng": -34.902
+      },
+      "types": ["point_of_interest"],
+      "business_status": "OPERATIONAL",
+      "fetched_at": "2026-11-18T06:28:10.577Z",
+      "expires_at": "2026-12-18T06:28:10.577Z",
+      "fields_requested": [
+        "places.id",
+        "places.displayName",
+        "places.formattedAddress",
+        "places.location",
+        "places.types",
+        "places.businessStatus",
+        "nextPageToken"
+      ],
+      "details": null,
+      "signals": {
+        "has_website": null,
+        "website_is_social_only": null,
+        "has_phone": null,
+        "website_reachable": null
+      },
+      "score": 0,
+      "score_breakdown": [
+        {
+          "rule": "REVIEWS",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "RATING_GOOD",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "PHOTOS",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "HAS_PHONE",
+          "points": 0,
+          "reason": "não avaliado (Place Details pendente)"
+        },
+        {
+          "rule": "HAS_WEBSITE",
+          "points": 0,
+          "reason": "não verificado"
+        },
+        {
+          "rule": "WEBSITE_SOCIAL_ONLY",
+          "points": 0,
+          "reason": "não verificado"
+        },
+        {
+          "rule": "WEBSITE_REACHABLE",
+          "points": 0,
+          "reason": "não verificado"
+        }
+      ],
+      "rules_version": "score-v1",
+      "duplicate_of_lead_id": "21a2bb48-09e0-4329-81ba-09180bd67054",
+      "company_id": "aef2753f-7d2d-4ac4-b462-ed721a98e91c",
+      "prospecting_status": "LEAD_SAVED",
+      "exclusion_reason": "ALREADY_LEAD",
+      "match": {
+        "method": "PLACE_ID",
+        "confidence": "HIGH",
+        "matched_company_id": "aef2753f-7d2d-4ac4-b462-ed721a98e91c"
+      }
+    }
+  ],
+  "counts": {
+    "new": 22,
+    "previous": 3,
+    "uncertain": 0,
+    "previous_by_reason": {
+      "ALREADY_LEAD": 3
+    }
+  },
+  "next_cursor": null
+}

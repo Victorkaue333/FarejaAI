@@ -1,0 +1,25 @@
+{
+  "generated_at": "2026-11-18T06:34:35.488Z",
+  "window_days": 30,
+  "leads_by_status": {
+    "RESEARCHED": 1,
+    "WON": 1,
+    "OPTED_OUT": 1
+  },
+  "opportunities_by_stage": {
+    "WON": 1
+  },
+  "conversations_by_state": {
+    "CLOSED": 1
+  },
+  "open_handoffs": 0,
+  "messages_last_30d": {
+    "INBOUND": 2,
+    "OUTBOUND": 1
+  },
+  "won_expected_value": 3500,
+  "active_suppressions": 1,
+  "ai_runs_last_30d": {
+    "SUCCEEDED": 4
+  }
+}

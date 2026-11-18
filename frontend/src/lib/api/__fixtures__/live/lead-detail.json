@@ -1,0 +1,212 @@
+{
+  "id": "21a2bb48-09e0-4329-81ba-09180bd67054",
+  "company_id": "aef2753f-7d2d-4ac4-b462-ed721a98e91c",
+  "status": "WON",
+  "lost_reason": null,
+  "lost_note": null,
+  "tags": [],
+  "owner_user_id": "787f272c-c2b6-4c57-b48a-de4fc3acbe0e",
+  "imported_from_run_id": "705e12e9-aa9a-4281-9445-23d659676155",
+  "score": 0,
+  "rules_version": "score-v1",
+  "company": {
+    "id": "aef2753f-7d2d-4ac4-b462-ed721a98e91c",
+    "place_id": "sim_gen_074e9622_3",
+    "display_name": "Barbearia Exemplo 3 (fictícia)",
+    "formatted_address": "Rua Fictícia, 102 - Centro, belo horizonte",
+    "location": {
+      "lat": -8.048,
+      "lng": -34.902
+    },
+    "types": ["point_of_interest"],
+    "website_uri": null,
+    "national_phone_number": null,
+    "rating": null,
+    "user_rating_count": null,
+    "signals": {
+      "has_website": null,
+      "website_is_social_only": null,
+      "has_phone": null,
+      "website_reachable": null
+    },
+    "prospecting_status": "CLIENT",
+    "expires_at": "2026-12-18T06:28:10.577Z"
+  },
+  "display_name": "Barbearia Exemplo 3 (fictícia)",
+  "identity_source": "google_places",
+  "contact": {
+    "conversation_id": "e3bcdaf1-42df-453c-b418-bcc4d1707694",
+    "name": null,
+    "address": null,
+    "is_simulated": true
+  },
+  "created_at": "2026-11-18T06:28:10.488Z",
+  "updated_at": "2026-11-18T06:28:50.498Z",
+  "score_breakdown": [
+    {
+      "rule": "REVIEWS",
+      "points": 0,
+      "reason": "não avaliado (Place Details pendente)"
+    },
+    {
+      "rule": "RATING_GOOD",
+      "points": 0,
+      "reason": "não avaliado (Place Details pendente)"
+    },
+    {
+      "rule": "PHOTOS",
+      "points": 0,
+      "reason": "não avaliado (Place Details pendente)"
+    },
+    {
+      "rule": "HAS_PHONE",
+      "points": 0,
+      "reason": "não avaliado (Place Details pendente)"
+    },
+    {
+      "rule": "HAS_WEBSITE",
+      "points": 0,
+      "reason": "não verificado"
+    },
+    {
+      "rule": "WEBSITE_SOCIAL_ONLY",
+      "points": 0,
+      "reason": "não verificado"
+    },
+    {
+      "rule": "WEBSITE_REACHABLE",
+      "points": 0,
+      "reason": "não verificado"
+    }
+  ],
+  "history": [
+    {
+      "id": "3ba24f5f-0741-4d79-a58a-f1b9d8343c7b",
+      "kind": "LEAD_STATUS",
+      "from": null,
+      "to": "NEW",
+      "actor_user_id": "787f272c-c2b6-4c57-b48a-de4fc3acbe0e",
+      "reason": "lead criado",
+      "opportunity_id": null,
+      "created_at": "2026-11-18T06:28:10.492Z"
+    },
+    {
+      "id": "5c596a24-a899-40ed-9863-3d0eed6b5271",
+      "kind": "LEAD_STATUS",
+      "from": "NEW",
+      "to": "RESEARCHED",
+      "actor_user_id": "787f272c-c2b6-4c57-b48a-de4fc3acbe0e",
+      "reason": "jornada de teste",
+      "opportunity_id": null,
+      "created_at": "2026-11-18T06:28:11.627Z"
+    },
+    {
+      "id": "7a40868a-3f68-4cc1-a97a-c04f8f98c10e",
+      "kind": "LEAD_STATUS",
+      "from": "RESEARCHED",
+      "to": "QUALIFIED",
+      "actor_user_id": "787f272c-c2b6-4c57-b48a-de4fc3acbe0e",
+      "reason": "jornada de teste",
+      "opportunity_id": null,
+      "created_at": "2026-11-18T06:28:11.657Z"
+    },
+    {
+      "id": "66218dc7-f92e-4490-b3d5-02f2bb42be6a",
+      "kind": "LEAD_STATUS",
+      "from": "QUALIFIED",
+      "to": "CONTACT_ALLOWED",
+      "actor_user_id": "787f272c-c2b6-4c57-b48a-de4fc3acbe0e",
+      "reason": null,
+      "opportunity_id": null,
+      "created_at": "2026-11-18T06:28:11.693Z"
+    },
+    {
+      "id": "93090388-e338-432b-9024-1b7f6864d1b2",
+      "kind": "LEAD_STATUS",
+      "from": "CONTACT_ALLOWED",
+      "to": "CONTACTED",
+      "actor_user_id": null,
+      "reason": "primeiro envio confirmado",
+      "opportunity_id": null,
+      "created_at": "2026-11-18T06:28:11.764Z"
+    },
+    {
+      "id": "dc0ba7eb-f735-4155-91ec-148ddc2d9122",
+      "kind": "LEAD_STATUS",
+      "from": "CONTACTED",
+      "to": "REPLIED",
+      "actor_user_id": null,
+      "reason": "mensagem recebida (simulada)",
+      "opportunity_id": null,
+      "created_at": "2026-11-18T06:28:11.794Z"
+    },
+    {
+      "id": "2bcb53bf-5ddb-41e6-832c-b45998dff92b",
+      "kind": "LEAD_STATUS",
+      "from": "REPLIED",
+      "to": "INTERESTED",
+      "actor_user_id": "787f272c-c2b6-4c57-b48a-de4fc3acbe0e",
+      "reason": null,
+      "opportunity_id": null,
+      "created_at": "2026-11-18T06:28:50.391Z"
+    },
+    {
+      "id": "06686db9-997a-47fd-80fc-d80e218ecd29",
+      "kind": "OPPORTUNITY_STAGE",
+      "from": null,
+      "to": "INTERESTED",
+      "actor_user_id": "787f272c-c2b6-4c57-b48a-de4fc3acbe0e",
+      "reason": null,
+      "opportunity_id": "ba466217-5893-4f1a-ac5f-e6359d64cdf0",
+      "created_at": "2026-11-18T06:28:50.421Z"
+    },
+    {
+      "id": "f074934d-4193-4433-ac1d-4009a2782375",
+      "kind": "LEAD_STATUS",
+      "from": "INTERESTED",
+      "to": "PROPOSAL",
+      "actor_user_id": "787f272c-c2b6-4c57-b48a-de4fc3acbe0e",
+      "reason": "oportunidade → PROPOSAL",
+      "opportunity_id": null,
+      "created_at": "2026-11-18T06:28:50.459Z"
+    },
+    {
+      "id": "da8572c7-781f-4c8d-81b5-22878f76fdb6",
+      "kind": "OPPORTUNITY_STAGE",
+      "from": "INTERESTED",
+      "to": "PROPOSAL",
+      "actor_user_id": "787f272c-c2b6-4c57-b48a-de4fc3acbe0e",
+      "reason": null,
+      "opportunity_id": "ba466217-5893-4f1a-ac5f-e6359d64cdf0",
+      "created_at": "2026-11-18T06:28:50.467Z"
+    },
+    {
+      "id": "de7d7098-76bc-44ca-8641-bc796ee1853d",
+      "kind": "LEAD_STATUS",
+      "from": "PROPOSAL",
+      "to": "WON",
+      "actor_user_id": "787f272c-c2b6-4c57-b48a-de4fc3acbe0e",
+      "reason": "oportunidade → WON",
+      "opportunity_id": null,
+      "created_at": "2026-11-18T06:28:50.501Z"
+    },
+    {
+      "id": "ecb6e10e-9a04-4a70-943e-4385c05fcb9a",
+      "kind": "OPPORTUNITY_STAGE",
+      "from": "PROPOSAL",
+      "to": "WON",
+      "actor_user_id": "787f272c-c2b6-4c57-b48a-de4fc3acbe0e",
+      "reason": null,
+      "opportunity_id": "ba466217-5893-4f1a-ac5f-e6359d64cdf0",
+      "created_at": "2026-11-18T06:28:50.518Z"
+    }
+  ],
+  "notes": [],
+  "opportunities": [
+    {
+      "id": "ba466217-5893-4f1a-ac5f-e6359d64cdf0",
+      "stage": "WON",
+      "title": "Site institucional (teste)"
+    }
+  ]
+}

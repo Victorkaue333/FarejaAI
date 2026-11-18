@@ -1,0 +1,25 @@
+{
+  "items": [
+    {
+      "id": "21df6c04-e40e-496f-931b-6e628e4f0e98",
+      "slug": "cardapio-digital",
+      "name": "Cardápio digital (próprio)",
+      "license": "proprietary-fareja",
+      "preview_url": null
+    },
+    {
+      "id": "9e41dbb1-c2e9-4cbc-80d4-df98fc2a6b62",
+      "slug": "institucional-basico",
+      "name": "Institucional básico (próprio)",
+      "license": "proprietary-fareja",
+      "preview_url": null
+    },
+    {
+      "id": "955e873f-967c-4395-a779-be0115e54dfa",
+      "slug": "servicos-locais",
+      "name": "Serviços locais (próprio)",
+      "license": "proprietary-fareja",
+      "preview_url": null
+    }
+  ]
+}

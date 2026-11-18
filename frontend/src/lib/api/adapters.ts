@@ -1,0 +1,383 @@
+/**
+ * Formato REAL das respostas do backend (capturado em src/lib/api/__fixtures__/live/) e o
+ * mapeamento para os tipos de tela de provisional.ts. Toda resposta do modo api passa por
+ * um schema daqui: formato inesperado vira ApiError (estado de erro), nunca crash de render.
+ * Os schemas exigem só o que a tela usa; campos extras são ignorados.
+ */
+import { z } from 'zod';
+import { cityOf, nicheLabel } from '@/features/prospeccao/lib/display';
+import { handoffReasonLabel, UNIDENTIFIED_LEAD_NAME } from '@/lib/labels';
+import { apiFetch, newId } from './client';
+import { CONVERSATION_STATES, LEAD_STATUSES, type HandoffReason } from './contracts';
+import { ApiError } from './errors';
+import type {
+  AnalyticsSummary,
+  AppNotification,
+  Conversation,
+  KnowledgeDocument,
+  Lead,
+  Message,
+  Opportunity,
+  Session,
+  StudioProject,
+  StudioTemplate,
+} from './provisional';
+
+const text = z.string();
+const opt = <T extends z.ZodType>(s: T) => s.nullish().transform((v) => v ?? null);
+const counts = z
+  .record(z.string(), z.number())
+  .nullish()
+  .transform((v) => v ?? {});
+
+export const wire = {
+  session: z.object({
+    user: z.object({ id: text, email: text, display_name: opt(text) }),
+    organization: z.object({ id: text, name: text }),
+    role: z.enum(['owner', 'admin', 'sales', 'viewer']),
+  }),
+  lead: z.object({
+    id: text,
+    status: z.enum(LEAD_STATUSES),
+    tags: z.array(text).nullish(),
+    score: z.number(),
+    rules_version: text,
+    /** Só no detalhe (GET /v1/leads/{id}). */
+    score_breakdown: z.array(z.object({ rule: text, points: z.number(), reason: text })).nullish(),
+    /** ADR-04: nome resolvido pelo backend (Google no prazo → contato da conversa → null). */
+    display_name: opt(text),
+    identity_source: z
+      .enum(['confirmed', 'google_places', 'conversation', 'unidentified'])
+      .nullish(),
+    contact: opt(
+      z.object({
+        is_simulated: z.boolean().nullish(),
+        address_source: z.enum(['GOOGLE_PLACES', 'CHANNEL']).nullish(),
+      }),
+    ),
+    confirmed_name: opt(text),
+    name_review_required: z.boolean().nullish(),
+    name_candidates: opt(z.object({ whatsapp: opt(text), google: opt(text) })),
+    company: z.object({
+      place_id: opt(text),
+      /** null depois que o conteúdo da Google expira (PLACES_CONTENT_TTL_HOURS). */
+      display_name: opt(text),
+      formatted_address: opt(text),
+      types: z.array(text).nullish(),
+      website_uri: opt(text),
+      national_phone_number: opt(text),
+    }),
+    updated_at: text,
+  }),
+  opportunity: z.object({
+    id: text,
+    lead_id: text,
+    title: text,
+    stage: text,
+    expected_value: opt(z.number()),
+    currency: text,
+  }),
+  conversation: z.object({
+    id: text,
+    lead_id: text,
+    state: z.enum(CONVERSATION_STATES),
+    contact_name: opt(text),
+    last_inbound_at: opt(text),
+    last_outbound_at: opt(text),
+    created_at: text,
+    updated_at: text,
+  }),
+  message: z.object({
+    id: text,
+    conversation_id: text,
+    direction: z.enum(['INBOUND', 'OUTBOUND']),
+    author_kind: z.enum(['CONTACT', 'AGENT', 'HUMAN', 'SYSTEM']),
+    body: text,
+    is_simulated: z.boolean().nullish(),
+    created_at: text,
+  }),
+  notification: z.object({
+    id: text,
+    type: text,
+    resource_type: opt(text),
+    resource_id: opt(text),
+    payload: z.record(z.string(), z.unknown()).nullish(),
+    read_at: opt(text),
+    created_at: text,
+  }),
+  analytics: z.object({
+    generated_at: text,
+    window_days: z.number(),
+    leads_by_status: counts,
+    opportunities_by_stage: counts,
+    conversations_by_state: counts,
+    won_expected_value: opt(z.number()),
+  }),
+  template: z.object({ id: text, name: text, license: opt(text) }),
+  project: z.object({
+    id: text,
+    opportunity_id: text,
+    template_id: text,
+    company_name: text,
+    status: z.enum(['DRAFT', 'IN_PROGRESS', 'DELIVERED', 'CANCELLED']),
+    created_at: text,
+  }),
+  knowledgeDocument: z.object({
+    id: text,
+    title: text,
+    kind: z.enum(['PLAYBOOK', 'FAQ', 'SERVICE', 'POLICY']),
+    version: z.number(),
+    index_status: z.enum(['PENDING', 'INDEXED', 'FAILED']),
+    created_at: text,
+  }),
+};
+
+export const pageOf = <T extends z.ZodType>(item: T) =>
+  z.object({ items: z.array(item), next_cursor: opt(text) });
+
+/** Valida a resposta; fora do formato → ApiError que a tela mostra como erro. */
+export function parseWire<S extends z.ZodType>(schema: S, raw: unknown, what: string): z.output<S> {
+  const result = schema.safeParse(raw);
+  if (result.success) return result.data;
+  const issues = result.error.issues
+    .slice(0, 3)
+    .map((i) => `${i.path.join('.') || '(raiz)'}: ${i.message}`)
+    .join('; ');
+  throw new ApiError({
+    type: 'about:blank',
+    title: 'Resposta do servidor em formato inesperado',
+    status: 502,
+    code: 'RESPONSE_SHAPE_MISMATCH',
+    requestId: newId(),
+    detail: `${what} veio em formato inesperado (${issues}).`,
+  });
+}
+
+// shortcut: teto de 20 páginas × 100 itens por lista; trocar por paginação na tela se passar disso.
+const MAX_PAGES = 20;
+
+/** Segue next_cursor das rotas paginadas (CursorQuery: limit ≤ 100). */
+export async function fetchAll<S extends z.ZodType>(
+  path: string,
+  item: S,
+  what: string,
+  query: Record<string, string | undefined> = {},
+): Promise<z.output<S>[]> {
+  const items: z.output<S>[] = [];
+  let cursor: string | undefined;
+  for (let i = 0; i < MAX_PAGES; i++) {
+    const raw = await apiFetch<unknown>(path, { query: { ...query, limit: 100, cursor } });
+    const page = parseWire(pageOf(item), raw, what);
+    items.push(...page.items);
+    if (!page.next_cursor) break;
+    cursor = page.next_cursor;
+  }
+  return items;
+}
+
+type Wire<K extends keyof typeof wire> = z.output<(typeof wire)[K]>;
+
+export const toSession = (w: Wire<'session'>): Session => ({
+  user: { id: w.user.id, name: w.user.display_name ?? w.user.email, email: w.user.email },
+  organization: { id: w.organization.id, name: w.organization.name },
+  role: w.role,
+});
+
+export const toLead = (w: Wire<'lead'>): Lead => ({
+  id: w.id,
+  // Nunca inventar nome: sem Google no prazo e sem contato da conversa → rótulo explícito.
+  company_name: w.display_name ?? w.company.display_name ?? UNIDENTIFIED_LEAD_NAME,
+  identity_source:
+    w.identity_source ??
+    ((w.display_name ?? w.company.display_name) ? 'google_places' : 'unidentified'),
+  niche: nicheLabel({ types: w.company.types ?? [] }),
+  city: cityOf(w.company),
+  status: w.status,
+  score: w.score,
+  score_breakdown: w.score_breakdown ?? [],
+  rules_version: w.rules_version,
+  tags: w.tags ?? [],
+  // O backend só devolve owner_user_id; nome do responsável exigiria a lista de membros.
+  owner_name: null,
+  website_uri: w.company.website_uri,
+  phone: w.company.national_phone_number,
+  place_id: w.company.place_id,
+  // A conversa mais recente pode estar CLOSED; o drawer segue com "Iniciar conversa" (POST devolve a aberta).
+  conversation_id: null,
+  contact_simulated: w.contact?.is_simulated ?? false,
+  updated_at: w.updated_at,
+  confirmed_name: w.confirmed_name,
+  name_review_required: w.name_review_required ?? false,
+  name_candidates: {
+    whatsapp: w.name_candidates?.whatsapp ?? null,
+    google: w.name_candidates?.google ?? null,
+  },
+  contact_address_source: w.contact?.address_source ?? null,
+});
+
+export const toOpportunity = (w: Wire<'opportunity'>, lead: Lead): Opportunity => ({
+  id: w.id,
+  lead_id: w.lead_id,
+  lead,
+  title: w.title,
+  value_amount: w.expected_value,
+  currency: 'BRL',
+  next_action: null,
+  last_contact_at: null,
+  activities: [],
+  studio_project_id: null,
+});
+
+const latest = (...isos: (string | null)[]) =>
+  isos.filter((v): v is string => !!v).sort((a, b) => b.localeCompare(a))[0];
+
+export const toConversation = (w: Wire<'conversation'>, lead: Lead): Conversation => ({
+  id: w.id,
+  lead_id: w.lead_id,
+  company_name: lead.company_name,
+  identity_source: lead.identity_source,
+  contact_name: w.contact_name,
+  state: w.state,
+  channel: 'SIMULATED',
+  // A lista do backend não traz a última mensagem; a conversa aberta carrega o histórico.
+  last_message_preview: '',
+  last_message_at: latest(w.last_inbound_at, w.last_outbound_at) ?? w.updated_at,
+  unread_count: 0,
+  lead_status: lead.status,
+  handoff: null,
+});
+
+const AUTHOR = { CONTACT: 'CONTACT', AGENT: 'AI', HUMAN: 'HUMAN', SYSTEM: 'SYSTEM' } as const;
+
+/** O backend lista da mais nova para a mais antiga; a tela mostra em ordem cronológica. */
+export const toMessages = (items: Wire<'message'>[]): Message[] =>
+  items
+    .map((w) => ({
+      id: w.id,
+      conversation_id: w.conversation_id,
+      direction: w.direction,
+      author: AUTHOR[w.author_kind],
+      text: w.body,
+      created_at: w.created_at,
+      simulated: w.is_simulated ?? false,
+    }))
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+
+const NOTIFICATION_TITLE: Record<AppNotification['kind'], string> = {
+  HANDOFF: 'Conversa aguarda atendimento humano',
+  AI_UNAVAILABLE: 'Agente IA indisponível',
+  QUEUE_FAILURE: 'Falha no processamento em segundo plano',
+  NAME_REVIEW: 'Confirme o nome do lead',
+  INFO: 'Aviso',
+};
+
+/** Motivos do "nome a confirmar" (backend: leads/contact-name-review.ts). */
+const NAME_REVIEW_REASON: Record<string, string> = {
+  NO_LETTERS: 'nome sem letras',
+  TOO_SHORT: 'nome curto demais',
+  URL: 'parece um link',
+  PHONE_NUMBER: 'parece um número de telefone',
+  GENERIC_PHRASE: 'frase genérica, não um nome',
+  COMPANY_NAME_MISMATCH: 'diferente do nome da empresa',
+};
+
+function nameReviewBody(payload: Record<string, unknown> | null | undefined): string {
+  const reasons = Array.isArray(payload?.reasons) ? payload.reasons : [];
+  const labels = reasons.map((r) => NAME_REVIEW_REASON[String(r)] ?? String(r));
+  return labels.length
+    ? `Nome do contato no canal: ${labels.join('; ')}.`
+    : 'O nome do contato no canal precisa de confirmação.';
+}
+
+export function toNotification(w: Wire<'notification'>): AppNotification {
+  const kind = (w.type in NOTIFICATION_TITLE ? w.type : 'INFO') as AppNotification['kind'];
+  const reason = w.payload?.reason;
+  return {
+    id: w.id,
+    kind,
+    title: NOTIFICATION_TITLE[kind],
+    body:
+      kind === 'NAME_REVIEW'
+        ? nameReviewBody(w.payload)
+        : typeof reason === 'string'
+          ? (handoffReasonLabel[reason as HandoffReason] ?? reason)
+          : '',
+    created_at: w.created_at,
+    read: w.read_at !== null,
+    href:
+      w.resource_type === 'conversation' && w.resource_id
+        ? `/conversas?c=${w.resource_id}`
+        : w.resource_type === 'lead' && w.resource_id
+          ? `/crm?lead=${w.resource_id}` // abre o drawer do lead (parâmetro `lead` do CRM)
+          : null,
+  };
+}
+
+const sum = (rec: Record<string, number>, keys = Object.keys(rec)) =>
+  keys.reduce((total, k) => total + (rec[k] ?? 0), 0);
+
+/** O backend devolve contagens agregadas; não há série diária nem metas (ficam vazias). */
+export function toAnalyticsSummary(w: Wire<'analytics'>): AnalyticsSummary {
+  const leads = sum(w.leads_by_status);
+  const conversations = sum(w.conversations_by_state);
+  const openConversations = conversations - (w.conversations_by_state.CLOSED ?? 0);
+  const opportunities = sum(w.opportunities_by_stage);
+  const openOpportunities = sum(w.opportunities_by_stage, [
+    'INTERESTED',
+    'PROPOSAL',
+    'NEGOTIATION',
+  ]);
+  const won = w.opportunities_by_stage.WON ?? 0;
+  const to = new Date(w.generated_at);
+  const from = new Date(to.getTime() - w.window_days * 86_400_000);
+  const kpi = (key: string, label: string, value: number, unit: 'count' | 'BRL' = 'count') => ({
+    key,
+    label,
+    value,
+    unit,
+    delta_pct: null,
+  });
+  return {
+    period: {
+      from: Number.isFinite(from.getTime()) ? from.toISOString() : w.generated_at,
+      to: w.generated_at,
+    },
+    kpis: [
+      kpi('leads_found', 'Leads no CRM', leads),
+      kpi('in_conversation', 'Conversas abertas', openConversations),
+      kpi('hot', 'Oportunidades abertas', openOpportunities),
+      kpi('won', 'Fechados', won),
+      kpi('revenue', 'Valor ganho', w.won_expected_value ?? 0, 'BRL'),
+    ],
+    weekly: [],
+    funnel: [
+      { stage: 'leads', label: 'Leads no CRM', count: leads },
+      { stage: 'conversations', label: 'Conversas', count: conversations },
+      { stage: 'opportunities', label: 'Oportunidades', count: opportunities },
+      { stage: 'won', label: 'Fechados', count: won },
+    ],
+    goals: [],
+  };
+}
+
+export const toStudioTemplate = (w: Wire<'template'>): StudioTemplate => ({
+  id: w.id,
+  name: w.name,
+  niche: null,
+  description: '',
+  // shortcut: license é texto livre no backend ("proprietary-fareja"); trocar quando virar enum no contrato.
+  license: w.license?.startsWith('proprietary') ? 'OWN' : 'LICENSED',
+  pages: [],
+  palette: [],
+});
+
+export const toStudioProject = (w: Wire<'project'>): StudioProject => w;
+
+export const toKnowledgeDocument = (w: Wire<'knowledgeDocument'>): KnowledgeDocument => ({
+  id: w.id,
+  title: w.title,
+  kind: w.kind,
+  version: w.version,
+  index_status: w.index_status,
+  updated_at: w.created_at,
+});

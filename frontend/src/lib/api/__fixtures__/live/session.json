@@ -1,0 +1,16 @@
+{
+  "user": {
+    "id": "787f272c-c2b6-4c57-b48a-de4fc3acbe0e",
+    "email": "owner@example.invalid",
+    "display_name": "Owner Dev (fictício)",
+    "message_signature": null
+  },
+  "organization": {
+    "id": "ea78e20f-5e97-446c-8034-ba668ff318e0",
+    "name": "Organização Dev (fictícia)",
+    "commercial_name": null,
+    "timezone": "America/Sao_Paulo"
+  },
+  "role": "owner",
+  "expires_at": "2026-11-25T06:34:34.460Z"
+}

@@ -1,0 +1,211 @@
+/*
+ * Fareja.AI — tokens de design (DESIGN.md §3, ADR-10).
+ * ÚNICO arquivo do frontend com valores de cor. Componentes usam só as utilidades
+ * geradas pelo bloco @theme abaixo (bg-surface, text-muted-foreground, bg-primary...).
+ * Contrastes (WCAG 2.x) verificados por src/styles/tokens.test.ts.
+ *
+ * Nomes: a cor dourada da marca é `--highlight` (e não `--accent`) porque o shadcn/ui
+ * usa `--accent` para fundo de hover de menus e botões fantasmas.
+ */
+
+:root {
+  /* Paleta aprovada da marca */
+  --brand-carbon: #1a1f2b;
+  --brand-petroleum: #264653;
+  --brand-turquoise: #2a9d8f;
+  --brand-gold: #e9c46a;
+  --brand-orange: #f4a261;
+  --brand-cream: #faf3e0;
+
+  /* Superfícies — tema claro: fundo branco puro, cartões brancos com sombra leve */
+  --bg: #ffffff;
+  --surface: #ffffff; /* cartões */
+  --surface-overlay: #ffffff; /* menus, popovers, diálogos (elevação pela sombra) */
+  --surface-subtle: #f6f7f9; /* neutro: agrupamentos, áreas de filtro */
+  --hover: #f1f2f5; /* neutro: hover de menus e linhas */
+  --text: var(--brand-carbon);
+  --text-muted: #5c6370; /* neutro proposto (DESIGN §3) */
+  --border: #e4e6eb; /* decorativa: só separadores */
+  --border-strong: #80858e; /* contorno de campos e controles */
+  --skeleton: #e4e7ec;
+  --skeleton-highlight: #f1f3f6;
+
+  /* Ações e estados */
+  --primary: var(--brand-turquoise);
+  --primary-foreground: var(--brand-carbon); /* 4,96:1 — texto branco reprovaria (3,32:1) */
+  --link: var(--brand-petroleum);
+  --focus-ring: var(--brand-turquoise);
+  --highlight: var(--brand-gold);
+  --highlight-foreground: var(--brand-carbon);
+  --attention: var(--brand-orange);
+  --attention-foreground: var(--brand-carbon);
+  --info: var(--brand-petroleum);
+  --info-foreground: #ffffff;
+  --success: var(--brand-turquoise);
+  --success-foreground: var(--brand-carbon);
+  --danger: #b3261e; /* PROPOSTA: a paleta aprovada não tem vermelho (DESIGN §3, PENDENTE) */
+  --danger-foreground: #ffffff;
+
+  /* Fundos tingidos para cartões de KPI e realces (texto sempre --text / --text-muted) */
+  --tint-primary: #e6f4f2;
+  --tint-highlight: #fbf3dd;
+  --tint-attention: #fdeee2;
+  --tint-info: #e4ecef;
+  --tint-danger: #fdecea;
+
+  /* Barra lateral (azul-carbono nos dois temas) */
+  --sidebar: var(--brand-carbon);
+  --sidebar-foreground: var(--brand-cream);
+  --sidebar-muted: #c7cbd3;
+  --sidebar-active: var(--brand-petroleum);
+  --sidebar-active-foreground: var(--brand-cream);
+  --sidebar-indicator: var(--brand-turquoise);
+
+  /* Séries de gráfico (ordem fixa), validadas pelo validate_palette.js do skill dataviz contra
+     o cartão: banda de luminosidade, croma, separação daltônica e >= 3:1 (WCAG 1.4.11).
+     Laranja e petróleo da marca reprovavam (2,0:1 e croma baixo): usamos passos da mesma família. */
+  --chart-1: #1d6fa5; /* azul-petróleo */
+  --chart-2: var(--brand-turquoise);
+  --chart-3: #c2620f; /* laranja queimado */
+  --chart-grid: var(--border);
+  --chart-area: var(--tint-primary);
+
+  /* Forma e sombra */
+  --radius: 0.5rem;
+  --radius-panel: 0.75rem;
+  --elevation-card: 0 1px 2px rgb(26 31 43 / 0.06), 0 2px 8px rgb(26 31 43 / 0.04);
+  --elevation-overlay: 0 8px 32px rgb(26 31 43 / 0.16);
+  --page-glow: none; /* fundo da página sempre liso (#FFFFFF / #212328) */
+  --scrim: rgb(26 31 43 / 0.55);
+  --map-placeholder: repeating-linear-gradient(
+    45deg,
+    var(--surface-subtle) 0 12px,
+    var(--surface) 12px 24px
+  );
+
+  /* Aliases esperados pelo shadcn/ui — nunca valores próprios */
+  --background: var(--bg);
+  --foreground: var(--text);
+  --card: var(--surface);
+  --card-foreground: var(--text);
+  --popover: var(--surface-overlay);
+  --popover-foreground: var(--text);
+  --secondary: var(--surface-subtle);
+  --secondary-foreground: var(--text);
+  --muted: var(--surface-subtle);
+  --muted-foreground: var(--text-muted);
+  --accent: var(--hover);
+  --accent-foreground: var(--text);
+  --destructive: var(--danger);
+  --input: var(--border-strong);
+  --ring: var(--focus-ring);
+}
+
+.dark {
+  /* Degraus neutros de elevação: fundo < sutil < cartão < sobreposição < hover */
+  --bg: #212328; /* obrigatório (owner, 2026-11-18) */
+  --surface-subtle: #26292f;
+  --surface: #2a2d34;
+  --surface-overlay: #30333a;
+  --hover: #383b43;
+  --text: var(--brand-cream); /* branco suave */
+  --text-muted: #a4a9b2;
+  --border: #383b42;
+  --border-strong: #7d828c;
+  --skeleton: #383b42;
+  --skeleton-highlight: #43474f;
+
+  /* turquesa daria 3,97:1 sobre a superfície elevada: link escuro = cor do texto, sublinhado */
+  --link: var(--brand-cream);
+  --info-foreground: var(--brand-cream);
+  --danger: #f28b82; /* PROPOSTA */
+  --danger-foreground: var(--brand-carbon);
+
+  --tint-primary: #1f3b37;
+  --tint-highlight: #3a3322;
+  --tint-attention: #3d2e22;
+  --tint-info: #23323a;
+  --tint-danger: #3b1f1d;
+
+  --chart-1: #5c82da; /* creme reprovava banda e croma do validador */
+  --chart-3: #da720d;
+  --chart-area: var(--tint-primary);
+
+  --elevation-card: none;
+  --elevation-overlay: 0 8px 32px rgb(0 0 0 / 0.5);
+  --scrim: rgb(0 0 0 / 0.65);
+}
+
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-sora), var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-surface: var(--surface);
+  --color-surface-overlay: var(--surface-overlay);
+  --color-skeleton: var(--skeleton);
+  --color-skeleton-highlight: var(--skeleton-highlight);
+  --color-subtle: var(--surface-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-link: var(--link);
+  --color-highlight: var(--highlight);
+  --color-highlight-foreground: var(--highlight-foreground);
+  --color-attention: var(--attention);
+  --color-attention-foreground: var(--attention-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-danger: var(--danger);
+  --color-danger-foreground: var(--danger-foreground);
+  --color-tint-primary: var(--tint-primary);
+  --color-tint-highlight: var(--tint-highlight);
+  --color-tint-attention: var(--tint-attention);
+  --color-tint-info: var(--tint-info);
+  --color-tint-danger: var(--tint-danger);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-muted: var(--sidebar-muted);
+  --color-sidebar-active: var(--sidebar-active);
+  --color-sidebar-active-foreground: var(--sidebar-active-foreground);
+  --color-sidebar-indicator: var(--sidebar-indicator);
+  --color-scrim: var(--scrim);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-grid: var(--chart-grid);
+  --color-chart-area: var(--chart-area);
+  /* Paleta crua para ilustrações do Studio e selos de nicho (nunca texto sobre branco) */
+  --color-brand-carbon: var(--brand-carbon);
+  --color-brand-petroleum: var(--brand-petroleum);
+  --color-brand-turquoise: var(--brand-turquoise);
+  --color-brand-gold: var(--brand-gold);
+  --color-brand-orange: var(--brand-orange);
+  --color-brand-cream: var(--brand-cream);
+
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: var(--radius);
+  --radius-xl: var(--radius-panel);
+
+  --shadow-card: var(--elevation-card);
+  --shadow-overlay: var(--elevation-overlay);
+}

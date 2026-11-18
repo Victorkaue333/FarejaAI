@@ -1,0 +1,10 @@
+{
+  "engine": "up",
+  "ollama": "reachable",
+  "model": "qwen3:8b",
+  "embed_model": null,
+  "embed_model_available": true,
+  "model_available": true,
+  "models": ["qwen2.5vl:7b", "bge-m3:latest", "qwen3:8b"],
+  "index": "loaded"
+}

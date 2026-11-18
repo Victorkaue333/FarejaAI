@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "id": "7eeded94-c495-4c25-a896-51fc62920d8f",
+      "type": "HANDOFF",
+      "resource_type": "conversation",
+      "resource_id": "e3bcdaf1-42df-453c-b418-bcc4d1707694",
+      "payload": {
+        "reason": "REQUESTED_BY_CONTACT",
+        "handoff_id": "7fbb568f-e770-4618-8bbe-bc7e7f2937e4"
+      },
+      "read_at": null,
+      "created_at": "2026-11-18T06:28:46.036Z"
+    }
+  ],
+  "next_cursor": null
+}
