@@ -1,0 +1,128 @@
+import { Body, Controller, Get, Headers, HttpCode, Module, Param, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
+import { z } from 'zod';
+
+import { Idempotent } from '../../common/idempotency';
+import { CursorQuery, UuidParam, zp } from '../../common/http';
+import { type Actor, CurrentActor } from '../auth/auth.decorators';
+import { LeadsModule } from '../leads/leads.module';
+import { SimulatedChannel } from './channel/messaging-channel';
+import { ConversationsService } from './conversations.service';
+import { WhatsAppGatewayChannel } from './whatsapp/whatsapp-gateway.channel';
+import { WhatsAppModule } from './whatsapp/whatsapp.module';
+
+const STATES = ['AI_ACTIVE', 'AUTOMATION_PAUSED', 'HUMAN_PENDING', 'HUMAN_ACTIVE', 'CLOSED'] as const;
+const ListQuery = CursorQuery.extend({ state: z.enum(STATES).optional() });
+const OpenBody = z.object({ lead_id: z.uuid() });
+const TextBody = z.object({ text: z.string().trim().min(1).max(2000) });
+/** Só dev/teste: `contact_name` opcional simula o nome do contato no canal (sanitizado no serviço). */
+const SimulatedInboundBody = TextBody.extend({ contact_name: z.string().max(256).optional() });
+const HandoffBody = z.object({ summary: z.string().trim().max(1000).optional() });
+const AutomationBody = z.object({
+  to: z.enum(['AI_ACTIVE', 'AUTOMATION_PAUSED']),
+  reason: z.string().trim().max(500).optional(),
+});
+
+@Controller('conversations')
+export class ConversationsController {
+  constructor(private readonly conversations: ConversationsService) {}
+
+  @Get()
+  list(@CurrentActor() actor: Actor, @Query(zp(ListQuery)) q: z.infer<typeof ListQuery>) {
+    return this.conversations.list(actor, q);
+  }
+
+  @Post()
+  @Idempotent()
+  async open(
+    @CurrentActor() actor: Actor,
+    @Body(zp(OpenBody)) b: z.infer<typeof OpenBody>,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const r = await this.conversations.open(actor, b.lead_id);
+    res.status(r.created ? 201 : 200);
+    return r.conversation;
+  }
+
+  @Get(':conversationId/messages')
+  messages(
+    @CurrentActor() actor: Actor,
+    @Param('conversationId', UuidParam) id: string,
+    @Query(zp(CursorQuery)) q: z.infer<typeof CursorQuery>,
+  ) {
+    return this.conversations.messages(actor, id, q);
+  }
+
+  @Post(':conversationId/messages')
+  @HttpCode(202)
+  @Idempotent()
+  send(
+    @CurrentActor() actor: Actor,
+    @Param('conversationId', UuidParam) id: string,
+    @Body(zp(TextBody)) b: z.infer<typeof TextBody>,
+  ) {
+    return this.conversations.sendHuman(actor, id, b.text);
+  }
+
+  @Post(':conversationId/simulated-inbound')
+  @Idempotent()
+  simulateInbound(
+    @CurrentActor() actor: Actor,
+    @Param('conversationId', UuidParam) id: string,
+    @Body(zp(SimulatedInboundBody)) b: z.infer<typeof SimulatedInboundBody>,
+    @Headers('idempotency-key') key: string,
+  ) {
+    return this.conversations.simulateInbound(actor, id, b.text, key, b.contact_name);
+  }
+
+  @Post(':conversationId/suggestions')
+  @HttpCode(200)
+  suggest(@CurrentActor() actor: Actor, @Param('conversationId', UuidParam) id: string) {
+    return this.conversations.suggest(actor, id);
+  }
+
+  @Post(':conversationId/handoff')
+  @Idempotent()
+  handoff(
+    @CurrentActor() actor: Actor,
+    @Param('conversationId', UuidParam) id: string,
+    @Body(zp(HandoffBody)) b: z.infer<typeof HandoffBody>,
+  ) {
+    return this.conversations.requestHandoff(actor, id, b.summary);
+  }
+
+  @Post(':conversationId/handoff/accept')
+  @HttpCode(200)
+  accept(@CurrentActor() actor: Actor, @Param('conversationId', UuidParam) id: string) {
+    return this.conversations.acceptHandoff(actor, id);
+  }
+
+  @Post(':conversationId/automation')
+  @HttpCode(200)
+  automation(
+    @CurrentActor() actor: Actor,
+    @Param('conversationId', UuidParam) id: string,
+    @Body(zp(AutomationBody)) b: z.infer<typeof AutomationBody>,
+  ) {
+    return this.conversations.setAutomation(actor, id, b.to, b.reason);
+  }
+}
+
+/** Estado real do canal (FR-INT-001). Só leitura: parear/habilitar envio real exige configuração no servidor. */
+@Controller('messaging')
+export class MessagingController {
+  constructor(private readonly whatsapp: WhatsAppGatewayChannel) {}
+
+  @Get('status')
+  status(@CurrentActor() actor: Actor) {
+    return this.whatsapp.status(actor.organizationId);
+  }
+}
+
+@Module({
+  imports: [LeadsModule, WhatsAppModule],
+  controllers: [ConversationsController, MessagingController],
+  providers: [ConversationsService, SimulatedChannel],
+  exports: [ConversationsService],
+})
+export class ConversationsModule {}
