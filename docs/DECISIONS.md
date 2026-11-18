@@ -20,7 +20,7 @@
 | ADR-08 | Controle de autorização e opt-out | Proposta |
 | ADR-09 | Handoff humano obrigatório | Proposta |
 | ADR-10 | Design System baseado na marca | Aceita (planejamento) |
-| ADR-11 | Templates licenciados e exportáveis | Proposta |
+| ADR-11 | Templates licenciados e exportáveis | Aceita (planejamento) |
 | ADR-12 | Logs, idempotência e eventos | Proposta |
 
 Status possíveis: **Proposta**, **Aceita**, **Substituída** (indica a substituta) e **Rejeitada**. "Aceita (planejamento)" significa aceita por Victor para orientar o plano; a ratificação conjunta com Jhonata continua PENDENTE (CLAUDE.md, "Decisões fixas").
@@ -286,7 +286,7 @@ Nenhum hex direto em componente. Pares de contraste AA precisam ser verificados 
 
 ## ADR-11 — Templates licenciados e exportáveis
 
-**Status:** Proposta — aguardando decisão de Victor e Jhonata.
+**Status:** Aceita (planejamento) — aprovada por Victor em 2026-11-18 como base da arquitetura do editor do Studio ([wireframe](reports/fase-1.4/studio/wireframe-studio.md), decisão D10); ratificação com Jhonata PENDENTE.
 
 
 ### Contexto
