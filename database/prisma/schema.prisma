@@ -1,0 +1,1470 @@
+// Schema Prisma do Fareja.AI — PostgreSQL 17, Prisma 7.10.1 (ADR-02).
+//
+// Fonte dos nomes: docs/spec/rastreabilidade.md (entidades canônicas).
+// Fonte dos campos: docs/DATABASE.md. Enums de contrato: docs/contracts/schemas/*.json
+// (test/contracts.test.ts falha se divergirem).
+//
+// Convenções:
+//  - multiSchema: core, prospecting, crm, messaging, ai, studio (validado em 7.10.1).
+//  - Modelos em PascalCase, tabelas/colunas em snake_case via @@map/@map.
+//  - PK uuid gerada no banco (gen_random_uuid), para que SQL cru e cliente se comportem igual.
+//  - Toda tabela de negócio tem organization_id NOT NULL (exceções: organizations, users, sessions,
+//    audit_log — ver README).
+//  - Tabelas append-only (audit_log, stage_history, lead_scores, contact_permissions,
+//    delivery_events) não têm updated_at.
+//  - CHECKs e triggers vivem em SQL cru na migration (Prisma não os modela nem os diffa).
+//  - Relações compostas (organization_id, x_id) → (organization_id, id) nas ligações críticas
+//    garantem no banco que filho e pai são da mesma organização.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  runtime             = "nodejs"
+  // Backend NestJS é CommonJS; Node 26 também importa CJS a partir de ESM.
+  moduleFormat        = "cjs"
+  importFileExtension = ""
+  // Índices únicos parciais (dono único, supressão ativa, handoff aberto). Preview em 7.10.1.
+  previewFeatures     = ["partialIndexes"]
+}
+
+// Sem url: a CLI lê prisma.config.ts e a aplicação conecta pelo adapter-pg (src/index.ts).
+datasource db {
+  provider = "postgresql"
+  schemas  = ["core", "prospecting", "crm", "messaging", "ai", "studio"]
+}
+
+// ===========================================================================
+// Enums de contrato (valores idênticos aos JSON Schemas)
+// ===========================================================================
+
+/// LeadStatus.schema.json
+enum LeadStatus {
+  NEW
+  RESEARCHED
+  QUALIFIED
+  CONTACT_ALLOWED
+  CONTACTED
+  REPLIED
+  INTERESTED
+  PROPOSAL
+  WON
+  LOST
+  OPTED_OUT
+
+  @@map("lead_status")
+  @@schema("core")
+}
+
+/// ConversationState.schema.json
+enum ConversationState {
+  AI_ACTIVE
+  AUTOMATION_PAUSED
+  HUMAN_PENDING
+  HUMAN_ACTIVE
+  CLOSED
+
+  @@map("conversation_state")
+  @@schema("core")
+}
+
+/// AgentAction.schema.json
+enum AgentAction {
+  RESPOND
+  WAIT
+  HANDOFF
+  STOP
+
+  @@map("agent_action")
+  @@schema("core")
+}
+
+/// HumanHandoff.schema.json → reason
+enum HandoffReason {
+  REQUESTED_BY_CONTACT
+  PURCHASE_INTENT
+  LOW_CONFIDENCE
+  POLICY_BLOCK
+  AI_UNAVAILABLE
+  MANUAL
+
+  @@map("handoff_reason")
+  @@schema("core")
+}
+
+/// HumanHandoff.schema.json → state
+enum HandoffState {
+  PENDING
+  ACCEPTED
+  RETURNED_TO_AI
+  CANCELLED
+
+  @@map("handoff_state")
+  @@schema("core")
+}
+
+/// HumanHandoff.schema.json → triggered_by.kind
+enum TriggerKind {
+  SYSTEM
+  USER
+
+  @@map("trigger_kind")
+  @@schema("core")
+}
+
+/// ProspectingSearch.schema.json → run.status
+enum SearchRunStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+  BUDGET_EXCEEDED
+
+  @@map("search_run_status")
+  @@schema("core")
+}
+
+/// LeadCandidate.schema.json → prospecting_status
+enum ProspectingStatus {
+  NEW
+  LEAD_SAVED
+  CONTACTED
+  IN_NEGOTIATION
+  PROPOSAL_REJECTED
+  CLIENT
+  DO_NOT_CONTACT
+
+  @@map("prospecting_status")
+  @@schema("core")
+}
+
+/// LeadCandidate.schema.json → exclusion_reason (null = empresa nova)
+enum ExclusionReason {
+  ALREADY_LEAD
+  ALREADY_CONTACTED
+  IN_NEGOTIATION
+  PROPOSAL_REJECTED
+  CLIENT
+  DO_NOT_CONTACT
+
+  @@map("exclusion_reason")
+  @@schema("core")
+}
+
+/// LeadCandidate.schema.json → match.method
+enum MatchMethod {
+  PLACE_ID
+  CNPJ
+  DOMAIN_PHONE
+  NAME_ADDRESS
+  NONE
+
+  @@map("match_method")
+  @@schema("core")
+}
+
+/// LeadCandidate.schema.json → match.confidence
+enum MatchConfidence {
+  HIGH
+  MEDIUM
+  LOW
+  NONE
+
+  @@map("match_confidence")
+  @@schema("core")
+}
+
+// ===========================================================================
+// Enums internos (sem JSON Schema; propostas documentadas no README)
+// ===========================================================================
+
+/// RBAC de FR-ACCESS-001
+enum MembershipRole {
+  owner
+  admin
+  sales
+  viewer
+
+  @@map("membership_role")
+  @@schema("core")
+}
+
+/// Canal de contato/mensagem. SIMULATED é o único com envio no MVP técnico (ADR-07 pendente).
+enum Channel {
+  SIMULATED
+  WHATSAPP
+  EMAIL
+  PHONE
+
+  @@map("channel")
+  @@schema("core")
+}
+
+/// Origem do contact_address da conversa (ADR-04, complemento 2). GOOGLE_PLACES = copiado da empresa
+/// (conteúdo da Google): expira com ela enquanto o cliente não responder. CHANNEL = o próprio cliente
+/// escreveu no canal (evento de entrada) ou já respondeu na conversa: dado próprio do CRM.
+enum ContactAddressSource {
+  GOOGLE_PLACES
+  CHANNEL
+
+  @@map("contact_address_source")
+  @@schema("messaging")
+}
+
+/// Base legal (LGPD art. 7). Lista sujeita à ADR-08 e revisão jurídica.
+enum LegalBasis {
+  CONSENT
+  LEGITIMATE_INTEREST
+  CONTRACT
+
+  @@map("legal_basis")
+  @@schema("core")
+}
+
+/// contact_permissions é append-only: revogar = novo registro REVOKED.
+enum PermissionStatus {
+  GRANTED
+  REVOKED
+
+  @@map("permission_status")
+  @@schema("core")
+}
+
+enum SuppressionSource {
+  CONTACT_REQUEST
+  AI_CLASSIFICATION_CONFIRMED
+  USER_ACTION
+
+  @@map("suppression_source")
+  @@schema("core")
+}
+
+/// Motivo de perda do lead (obrigatório quando status = LOST).
+enum LostReason {
+  PROPOSAL_REJECTED
+  NO_INTEREST
+  NO_RESPONSE
+  NOT_A_FIT
+  DUPLICATE
+  OTHER
+
+  @@map("lost_reason")
+  @@schema("core")
+}
+
+enum MatchReviewStatus {
+  PENDING
+  CONFIRMED_SAME
+  CONFIRMED_DIFFERENT
+
+  @@map("match_review_status")
+  @@schema("core")
+}
+
+/// Estágio do kanban (proposta). Alinhamento com LeadStatus:
+/// INTERESTED→INTERESTED, PROPOSAL e NEGOTIATION→PROPOSAL, WON→WON, LOST→LOST.
+enum OpportunityStage {
+  INTERESTED
+  PROPOSAL
+  NEGOTIATION
+  WON
+  LOST
+
+  @@map("opportunity_stage")
+  @@schema("core")
+}
+
+enum StageHistoryKind {
+  LEAD_STATUS
+  OPPORTUNITY_STAGE
+
+  @@map("stage_history_kind")
+  @@schema("core")
+}
+
+enum ActivityType {
+  CALL
+  MEETING
+  EMAIL
+  TASK
+  OTHER
+
+  @@map("activity_type")
+  @@schema("core")
+}
+
+enum ProposalStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
+
+  @@map("proposal_status")
+  @@schema("core")
+}
+
+enum CampaignStatus {
+  DRAFT
+  APPROVED
+  SCHEDULED
+  RUNNING
+  COMPLETED
+  CANCELLED
+
+  @@map("campaign_status")
+  @@schema("core")
+}
+
+enum CampaignLeadStatus {
+  PENDING_DRAFT
+  DRAFTED
+  APPROVED
+  REJECTED
+  SENT
+  FAILED
+
+  @@map("campaign_lead_status")
+  @@schema("core")
+}
+
+enum MessageDirection {
+  INBOUND
+  OUTBOUND
+
+  @@map("message_direction")
+  @@schema("core")
+}
+
+enum MessageAuthorKind {
+  CONTACT
+  AGENT
+  HUMAN
+  SYSTEM
+
+  @@map("message_author_kind")
+  @@schema("core")
+}
+
+enum MessageStatus {
+  RECEIVED
+  DRAFT
+  QUEUED
+  SENT
+  DELIVERED
+  FAILED
+
+  @@map("message_status")
+  @@schema("core")
+}
+
+enum DeliveryStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  FAILED
+
+  @@map("delivery_status")
+  @@schema("core")
+}
+
+enum ConversationMemberRole {
+  ASSIGNEE
+  OBSERVER
+
+  @@map("conversation_member_role")
+  @@schema("core")
+}
+
+enum NotificationType {
+  HANDOFF
+  AI_UNAVAILABLE
+  QUEUE_FAILURE
+  /// Nome do contato no canal suspeito ou divergente da empresa: humano confirma o nome do lead (ADR-04, complemento 2).
+  NAME_REVIEW
+
+  @@map("notification_type")
+  @@schema("core")
+}
+
+enum AiRunKind {
+  CLASSIFY
+  SUGGEST_REPLY
+  SIMULATION
+
+  @@map("ai_run_kind")
+  @@schema("core")
+}
+
+enum AiRunStatus {
+  SUCCEEDED
+  INVALID_OUTPUT
+  FAILED
+
+  @@map("ai_run_status")
+  @@schema("core")
+}
+
+enum KnowledgeDocumentKind {
+  PLAYBOOK
+  FAQ
+  SERVICE
+  POLICY
+
+  @@map("knowledge_document_kind")
+  @@schema("core")
+}
+
+enum IndexStatus {
+  PENDING
+  INDEXED
+  FAILED
+
+  @@map("index_status")
+  @@schema("core")
+}
+
+enum ClientSiteStatus {
+  DRAFT
+  IN_PROGRESS
+  DELIVERED
+  CANCELLED
+
+  @@map("client_site_status")
+  @@schema("core")
+}
+
+// ===========================================================================
+// core
+// ===========================================================================
+
+model Organization {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name           String
+  /// Identidade comercial usada nas mensagens.
+  commercialName String?  @map("commercial_name")
+  timezone       String   @default("America/Sao_Paulo")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  sessions            Session[]
+  memberships         Membership[]
+  auditLogs           AuditLog[]
+  domainEvents        DomainEvent[]
+  appSettings         AppSettings?
+  contactPermissions  ContactPermission[]
+  contactSuppressions ContactSuppression[]
+  searchRuns          SearchRun[]
+  searchRunResults    SearchRunResult[]
+  companies           Company[]
+  companyMatchReviews CompanyMatchReview[]
+  leadSources         LeadSource[]
+  leads               Lead[]
+  opportunities       Opportunity[]
+  stageHistory        StageHistory[]
+  activities          Activity[]
+  notes               Note[]
+  leadScores          LeadScore[]
+  leadQualifications  LeadQualification[]
+  proposals           Proposal[]
+  campaigns           Campaign[]
+  campaignLeads       CampaignLead[]
+  conversations       Conversation[]
+  conversationMembers ConversationMember[]
+  messages            Message[]
+  notifications       Notification[]
+  handoffs            Handoff[]
+  deliveryEvents      DeliveryEvent[]
+  aiRuns              AiRun[]
+  knowledgeDocuments  KnowledgeDocument[]
+  trainingScenarios   TrainingScenario[]
+  templates           TemplateCatalog[]
+  clientSites         ClientSite[]
+
+  @@map("organizations")
+  @@schema("core")
+}
+
+model User {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// Sempre minúsculo (CHECK email = lower(email)); unicidade simples equivale a lower(email).
+  email            String    @unique
+  displayName      String    @map("display_name")
+  /// Hash (argon2id/bcrypt) — nunca a senha. Nulo para convidado que ainda não definiu senha.
+  passwordHash     String?   @map("password_hash")
+  /// Assinatura usada nos rascunhos (FR-USER-001).
+  messageSignature String?   @map("message_signature")
+  deactivatedAt    DateTime? @map("deactivated_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  sessions                Session[]
+  memberships             Membership[]         @relation("MembershipUser")
+  invitedMemberships      Membership[]         @relation("MembershipInvitedBy")
+  auditLogs               AuditLog[]
+  contactPermissions      ContactPermission[]
+  suppressionsCreated     ContactSuppression[] @relation("SuppressionCreatedBy")
+  suppressionsRevoked     ContactSuppression[] @relation("SuppressionRevokedBy")
+  searchRuns              SearchRun[]
+  matchReviewsDecided     CompanyMatchReview[]
+  ownedLeads              Lead[]
+  ownedOpportunities      Opportunity[]
+  stageHistory            StageHistory[]
+  activities              Activity[]
+  notes                   Note[]
+  leadQualifications      LeadQualification[]
+  proposals               Proposal[]
+  campaignsCreated        Campaign[]           @relation("CampaignCreatedBy")
+  campaignsApproved       Campaign[]           @relation("CampaignApprovedBy")
+  assignedConversations   Conversation[]
+  conversationMemberships ConversationMember[]
+  messages                Message[]
+  notifications           Notification[]
+  handoffsTriggered       Handoff[]            @relation("HandoffTriggeredBy")
+  handoffsAssigned        Handoff[]            @relation("HandoffAssignee")
+  knowledgeDocuments      KnowledgeDocument[]
+
+  @@map("users")
+  @@schema("core")
+}
+
+/// Sessão opaca: o cookie carrega o token; o banco guarda só o hash (sha256).
+model Session {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tokenHash      String    @unique @map("token_hash")
+  userId         String    @map("user_id") @db.Uuid
+  /// Organização ativa; nula antes do onboarding (FR-AUTH-002).
+  organizationId String?   @map("organization_id") @db.Uuid
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(6)
+  lastSeenAt     DateTime? @map("last_seen_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+  @@schema("core")
+}
+
+model Membership {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String         @map("organization_id") @db.Uuid
+  userId          String         @map("user_id") @db.Uuid
+  role            MembershipRole
+  invitedByUserId String?        @map("invited_by_user_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user         User         @relation("MembershipUser", fields: [userId], references: [id], onDelete: Restrict)
+  invitedBy    User?        @relation("MembershipInvitedBy", fields: [invitedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, userId])
+  /// No máximo um owner por organização (o "exatamente um" é garantido pelo onboarding).
+  @@unique([organizationId], map: "memberships_single_owner_key", where: raw("role = 'owner'::core.membership_role"))
+  @@index([userId])
+  @@map("memberships")
+  @@schema("core")
+}
+
+/// Append-only (trigger bloqueia UPDATE/DELETE). organization_id nulo só para ação sem tenant.
+model AuditLog {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String?  @map("organization_id") @db.Uuid
+  /// Nulo quando o ator é o sistema.
+  actorUserId    String?  @map("actor_user_id") @db.Uuid
+  action         String
+  targetType     String   @map("target_type")
+  targetId       String?  @map("target_id")
+  requestId      String?  @map("request_id")
+  /// Antes/depois sem segredos nem PII sensível.
+  payload        Json     @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  actor        User?         @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@index([targetType, targetId])
+  @@map("audit_log")
+  @@schema("core")
+}
+
+/// Outbox (FR-EVT-001): gravado na mesma transação da mudança; published_at nulo até ir para a fila.
+model DomainEvent {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  eventType      String    @map("event_type")
+  aggregateType  String    @map("aggregate_type")
+  aggregateId    String    @map("aggregate_id") @db.Uuid
+  payload        Json      @default("{}")
+  idempotencyKey String    @unique @map("idempotency_key")
+  publishedAt    DateTime? @map("published_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@index([createdAt], map: "domain_events_unpublished_idx", where: raw("published_at IS NULL"))
+  @@index([organizationId, eventType, createdAt])
+  @@index([aggregateType, aggregateId])
+  @@map("domain_events")
+  @@schema("core")
+}
+
+/// Uma linha por organização (FR-ADMIN-001, FR-PROS-002, FR-AI-001).
+model AppSettings {
+  id                      String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId          String   @unique @map("organization_id") @db.Uuid
+  /// Resposta automática começa desligada (SDD §10.7).
+  autoReplyEnabled        Boolean  @default(false) @map("auto_reply_enabled")
+  /// Limiar de confiança da IA; nulo até calibrar no simulador.
+  aiConfidenceThreshold   Decimal? @map("ai_confidence_threshold") @db.Decimal(4, 3)
+  /// Tetos da organização (menores ou iguais aos do ambiente).
+  maxCallsPerSearch       Int?     @map("max_calls_per_search")
+  dailyCallLimit          Int?     @map("daily_call_limit")
+  /// Tabela de preços da Places informada pelo admin (nunca fixada no código).
+  placesPriceTable        Json?    @map("places_price_table")
+  placesPriceTableVersion String?  @map("places_price_table_version")
+  /// Catálogo de serviços com preços informados por humano.
+  serviceCatalog          Json     @default("[]") @map("service_catalog")
+  commercialIdentity      Json     @default("{}") @map("commercial_identity")
+  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@map("app_settings")
+  @@schema("core")
+}
+
+/// Append-only (FR-COMP-001). Permissão válida = registro mais recente por (lead, canal) GRANTED e não vencido.
+model ContactPermission {
+  id                String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String           @map("organization_id") @db.Uuid
+  leadId            String           @map("lead_id") @db.Uuid
+  channel           Channel
+  normalizedContact String           @map("normalized_contact")
+  status            PermissionStatus @default(GRANTED)
+  legalBasis        LegalBasis       @map("legal_basis")
+  /// Descrição da evidência (ex.: formulário, print, gravação) — obrigatória.
+  evidence          String
+  evidenceType      String?          @map("evidence_type")
+  recordedByUserId  String?          @map("recorded_by_user_id") @db.Uuid
+  validUntil        DateTime?        @map("valid_until") @db.Timestamptz(6)
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  lead         Lead         @relation(fields: [organizationId, leadId], references: [organizationId, id], onDelete: Restrict)
+  recordedBy   User?        @relation(fields: [recordedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, leadId, channel, createdAt(sort: Desc)])
+  @@map("contact_permissions")
+  @@schema("core")
+}
+
+/// Opt-out permanente (FR-COMP-002). DELETE/TRUNCATE bloqueados por trigger; UPDATE só para revogar.
+/// Ativa enquanto revoked_at IS NULL. Alvo: (channel + normalized_contact) e/ou company_id
+/// (supressão da empresa inteira, todos os canais, quando normalized_contact é nulo).
+model ContactSuppression {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String            @map("organization_id") @db.Uuid
+  channel           Channel?
+  normalizedContact String?           @map("normalized_contact")
+  companyId         String?           @map("company_id") @db.Uuid
+  leadId            String?           @map("lead_id") @db.Uuid
+  source            SuppressionSource
+  reason            String?
+  createdByUserId   String?           @map("created_by_user_id") @db.Uuid
+  revokedAt         DateTime?         @map("revoked_at") @db.Timestamptz(6)
+  revokedByUserId   String?           @map("revoked_by_user_id") @db.Uuid
+  revokeReason      String?           @map("revoke_reason")
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  company      Company?     @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  lead         Lead?        @relation(fields: [leadId], references: [id], onDelete: Restrict)
+  createdBy    User?        @relation("SuppressionCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  revokedBy    User?        @relation("SuppressionRevokedBy", fields: [revokedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, channel, normalizedContact], map: "contact_suppressions_active_contact_key", where: raw("revoked_at IS NULL"))
+  @@unique([organizationId, companyId], map: "contact_suppressions_active_company_key", where: raw("revoked_at IS NULL AND normalized_contact IS NULL"))
+  @@index([organizationId, normalizedContact])
+  @@index([companyId])
+  @@map("contact_suppressions")
+  @@schema("core")
+}
+
+// ===========================================================================
+// prospecting
+// ===========================================================================
+
+/// Estimativa + execução (FR-PROS-001/002/006). Linha nasce na estimativa com status nulo;
+/// confirmar a execução define status = QUEUED. id serve de estimate_id e de run id.
+model SearchRun {
+  id                    String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId        String           @map("organization_id") @db.Uuid
+  createdByUserId       String?          @map("created_by_user_id") @db.Uuid
+  // request
+  segment               String
+  city                  String
+  radiusM               Int              @map("radius_m")
+  maxCalls              Int              @map("max_calls")
+  // estimate
+  callsPlanned          Int              @map("calls_planned")
+  sku                   String
+  fieldMask             String[]         @map("field_mask")
+  estimatedCostAmount   Decimal?         @map("estimated_cost_amount") @db.Decimal(12, 4)
+  estimatedCostCurrency String?          @map("estimated_cost_currency") @db.Char(3)
+  priceTableVersion     String?          @map("price_table_version")
+  estimateExpiresAt     DateTime         @map("estimate_expires_at") @db.Timestamptz(6)
+  // run
+  /// Nulo = estimativa ainda não confirmada.
+  status                SearchRunStatus?
+  confirmedAt           DateTime?        @map("confirmed_at") @db.Timestamptz(6)
+  idempotencyKey        String?          @map("idempotency_key")
+  callsMade             Int              @default(0) @map("calls_made")
+  candidatesCount       Int              @default(0) @map("candidates_count")
+  newCount              Int              @default(0) @map("new_count")
+  filteredCount         Int              @default(0) @map("filtered_count")
+  uncertainCount        Int              @default(0) @map("uncertain_count")
+  /// Contagem por ExclusionReason.
+  filteredByReason      Json             @default("{}") @map("filtered_by_reason")
+  error                 String?
+  startedAt             DateTime?        @map("started_at") @db.Timestamptz(6)
+  finishedAt            DateTime?        @map("finished_at") @db.Timestamptz(6)
+  createdAt             DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy    User?                @relation(fields: [createdByUserId], references: [id], onDelete: Restrict)
+  results      SearchRunResult[]
+  leadSources  LeadSource[]
+  leads        Lead[]
+  matchReviews CompanyMatchReview[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@map("search_runs")
+  @@schema("prospecting")
+}
+
+/// Histórico de prospecção: cada empresa vista em cada execução (FR-LEAD-005).
+model SearchRunResult {
+  id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String           @map("organization_id") @db.Uuid
+  searchRunId     String           @map("search_run_id") @db.Uuid
+  companyId       String           @map("company_id") @db.Uuid
+  isNew           Boolean          @map("is_new")
+  exclusionReason ExclusionReason? @map("exclusion_reason")
+  matchMethod     MatchMethod      @map("match_method")
+  matchConfidence MatchConfidence  @map("match_confidence")
+  /// Score do candidato naquela execução (o vigente fica em companies).
+  score           Int?
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  searchRun    SearchRun    @relation(fields: [organizationId, searchRunId], references: [organizationId, id], onDelete: Restrict)
+  company      Company      @relation(fields: [organizationId, companyId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([searchRunId, companyId])
+  @@index([organizationId, companyId])
+  @@map("search_run_results")
+  @@schema("prospecting")
+}
+
+/// Empresa canônica por organização. Únicos só para sinais de alta confiança (place_id, cnpj);
+/// domínio, telefone e chave nome+endereço são índices simples (nunca unificam sozinhos).
+model Company {
+  id                       String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId           String            @map("organization_id") @db.Uuid
+  /// Pode ser guardado sem prazo (termos da Places).
+  placeId                  String?           @map("place_id")
+  /// 14 dígitos, sem máscara.
+  cnpj                     String?           @db.Char(14)
+  normalizedDomain         String?           @map("normalized_domain")
+  /// E.164 (+5511...).
+  normalizedPhone          String?           @map("normalized_phone")
+  normalizedNameAddressKey String?           @map("normalized_name_address_key")
+  // Conteúdo do Google (Text Search) — vence em expires_at.
+  displayName              String?           @map("display_name")
+  formattedAddress         String?           @map("formatted_address")
+  latitude                 Float?
+  longitude                Float?
+  types                    String[]          @default([])
+  businessStatus           String?           @map("business_status")
+  fetchedAt                DateTime?         @map("fetched_at") @db.Timestamptz(6)
+  expiresAt                DateTime?         @map("expires_at") @db.Timestamptz(6)
+  // Conteúdo do Google (Place Details sob demanda) — vence em details_expires_at.
+  websiteUri               String?           @map("website_uri")
+  nationalPhoneNumber      String?           @map("national_phone_number")
+  rating                   Decimal?          @db.Decimal(2, 1)
+  userRatingCount          Int?              @map("user_rating_count")
+  photoCount               Int?              @map("photo_count")
+  detailsFetchedAt         DateTime?         @map("details_fetched_at") @db.Timestamptz(6)
+  detailsExpiresAt         DateTime?         @map("details_expires_at") @db.Timestamptz(6)
+  // Sinais próprios (verificação HTTP do backend, FR-PROS-005).
+  hasWebsite               Boolean?          @map("has_website")
+  websiteIsSocialOnly      Boolean?          @map("website_is_social_only")
+  hasPhone                 Boolean?          @map("has_phone")
+  websiteReachable         Boolean?          @map("website_reachable")
+  websiteCheckedAt         DateTime?         @map("website_checked_at") @db.Timestamptz(6)
+  // Score do candidato antes da importação (FR-LEAD-002).
+  score                    Int?
+  scoreBreakdown           Json?             @map("score_breakdown")
+  rulesVersion             String?           @map("rules_version")
+  prospectingStatus        ProspectingStatus @default(NEW) @map("prospecting_status")
+  createdAt                DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization       Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  searchRunResults   SearchRunResult[]
+  leadSources        LeadSource[]
+  lead               Lead?
+  suppressions       ContactSuppression[]
+  reviewsAsCandidate CompanyMatchReview[] @relation("ReviewCandidate")
+  reviewsAsSuspected CompanyMatchReview[] @relation("ReviewSuspected")
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, placeId])
+  @@unique([organizationId, cnpj])
+  @@index([organizationId, normalizedDomain])
+  @@index([organizationId, normalizedPhone])
+  @@index([organizationId, normalizedNameAddressKey])
+  @@index([organizationId, prospectingStatus])
+  @@index([expiresAt])
+  @@index([detailsExpiresAt])
+  @@map("companies")
+  @@schema("prospecting")
+}
+
+/// Identidade incerta (confiança LOW/MEDIUM) aguardando decisão humana; nunca unifica sozinha.
+model CompanyMatchReview {
+  id                 String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId     String            @map("organization_id") @db.Uuid
+  searchRunId        String?           @map("search_run_id") @db.Uuid
+  /// Empresa criada para o candidato, se já persistida.
+  candidateCompanyId String?           @map("candidate_company_id") @db.Uuid
+  /// Dados do candidato no momento da suspeita (LeadCandidate parcial).
+  candidateData      Json              @map("candidate_data")
+  suspectedCompanyId String            @map("suspected_company_id") @db.Uuid
+  method             MatchMethod
+  confidence         MatchConfidence
+  status             MatchReviewStatus @default(PENDING)
+  decidedByUserId    String?           @map("decided_by_user_id") @db.Uuid
+  decidedAt          DateTime?         @map("decided_at") @db.Timestamptz(6)
+  createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  searchRun        SearchRun?   @relation(fields: [searchRunId], references: [id], onDelete: Restrict)
+  candidateCompany Company?     @relation("ReviewCandidate", fields: [candidateCompanyId], references: [id], onDelete: Restrict)
+  suspectedCompany Company      @relation("ReviewSuspected", fields: [suspectedCompanyId], references: [id], onDelete: Restrict)
+  decidedBy        User?        @relation(fields: [decidedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, status])
+  @@index([suspectedCompanyId])
+  @@map("company_match_reviews")
+  @@schema("prospecting")
+}
+
+/// Proveniência (FR-PROS-003, FR-COMP-003).
+model LeadSource {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  companyId       String   @map("company_id") @db.Uuid
+  searchRunId     String?  @map("search_run_id") @db.Uuid
+  source          String   @default("google_places")
+  placeId         String?  @map("place_id")
+  fieldsRequested String[] @map("fields_requested")
+  fetchedAt       DateTime @map("fetched_at") @db.Timestamptz(6)
+  expiresAt       DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  company      Company      @relation(fields: [organizationId, companyId], references: [organizationId, id], onDelete: Restrict)
+  searchRun    SearchRun?   @relation(fields: [searchRunId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, companyId])
+  @@index([searchRunId])
+  @@index([expiresAt])
+  @@map("lead_sources")
+  @@schema("prospecting")
+}
+
+/// Empresa sob gestão comercial. Um lead por empresa por organização (FR-LEAD-001).
+/// Não copia campos do Google: nome/endereço/telefone vêm de companies (que respeita expires_at).
+model Lead {
+  id                String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String      @map("organization_id") @db.Uuid
+  companyId         String      @map("company_id") @db.Uuid
+  importedFromRunId String?     @map("imported_from_run_id") @db.Uuid
+  /// Só a FSM do backend altera.
+  status            LeadStatus  @default(NEW)
+  /// Obrigatório quando status = LOST (CHECK).
+  lostReason        LostReason? @map("lost_reason")
+  lostNote          String?     @map("lost_note")
+  tags              String[]    @default([])
+  ownerUserId       String?     @map("owner_user_id") @db.Uuid
+  /// Nome do lead confirmado por um humano (ADR-04, complemento 2): vence Google e nome do canal.
+  /// Dado próprio do CRM, sanitizado, 1–120 caracteres (CHECK na migration).
+  confirmedName         String?   @map("confirmed_name")
+  /// Quem confirmou (sem FK: o autor também fica no audit_log).
+  confirmedNameByUserId String?   @map("confirmed_name_by_user_id") @db.Uuid
+  confirmedNameAt       DateTime? @map("confirmed_name_at") @db.Timestamptz(6)
+  /// "Nome a confirmar": nome do contato no canal suspeito ou divergente da empresa.
+  nameReviewRequired    Boolean   @default(false) @map("name_review_required")
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization       Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  company            Company              @relation(fields: [organizationId, companyId], references: [organizationId, id], onDelete: Restrict)
+  importedFromRun    SearchRun?           @relation(fields: [importedFromRunId], references: [id], onDelete: Restrict)
+  owner              User?                @relation(fields: [ownerUserId], references: [id], onDelete: Restrict)
+  opportunities      Opportunity[]
+  stageHistory       StageHistory[]
+  notes              Note[]
+  scores             LeadScore[]
+  qualifications     LeadQualification[]
+  campaignLeads      CampaignLead[]
+  conversations      Conversation[]
+  handoffs           Handoff[]
+  contactPermissions ContactPermission[]
+  suppressions       ContactSuppression[]
+
+  @@unique([organizationId, id])
+  /// Um lead por empresa na organização (FR-LEAD-001).
+  @@unique([organizationId, companyId])
+  @@index([organizationId, status, updatedAt(sort: Desc)])
+  @@index([tags], type: Gin)
+  @@index([ownerUserId])
+  @@map("leads")
+  @@schema("prospecting")
+}
+
+// ===========================================================================
+// crm
+// ===========================================================================
+
+model Opportunity {
+  id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  leadId         String           @map("lead_id") @db.Uuid
+  ownerUserId    String?          @map("owner_user_id") @db.Uuid
+  title          String
+  stage          OpportunityStage @default(INTERESTED)
+  /// Só preenchido por humano.
+  expectedValue  Decimal?         @map("expected_value") @db.Decimal(12, 2)
+  currency       String?          @db.Char(3)
+  closedAt       DateTime?        @map("closed_at") @db.Timestamptz(6)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  lead         Lead           @relation(fields: [organizationId, leadId], references: [organizationId, id], onDelete: Restrict)
+  owner        User?          @relation(fields: [ownerUserId], references: [id], onDelete: Restrict)
+  stageHistory StageHistory[]
+  activities   Activity[]
+  notes        Note[]
+  proposals    Proposal[]
+  clientSites  ClientSite[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, stage, updatedAt(sort: Desc)])
+  @@index([leadId])
+  @@map("opportunities")
+  @@schema("crm")
+}
+
+/// Append-only (trigger bloqueia UPDATE/DELETE). Transição de lead (opportunity_id nulo) ou de estágio.
+model StageHistory {
+  id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  leadId         String           @map("lead_id") @db.Uuid
+  opportunityId  String?          @map("opportunity_id") @db.Uuid
+  kind           StageHistoryKind
+  fromValue      String?          @map("from_value")
+  toValue        String           @map("to_value")
+  /// Nulo quando o ator é o sistema.
+  actorUserId    String?          @map("actor_user_id") @db.Uuid
+  reason         String?
+  requestId      String?          @map("request_id")
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  lead         Lead         @relation(fields: [leadId], references: [id], onDelete: Restrict)
+  opportunity  Opportunity? @relation(fields: [opportunityId], references: [id], onDelete: Restrict)
+  actor        User?        @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([leadId, createdAt])
+  @@index([opportunityId, createdAt])
+  @@map("stage_history")
+  @@schema("crm")
+}
+
+model Activity {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  opportunityId  String       @map("opportunity_id") @db.Uuid
+  type           ActivityType
+  authorUserId   String       @map("author_user_id") @db.Uuid
+  occurredAt     DateTime     @map("occurred_at") @db.Timestamptz(6)
+  dueAt          DateTime?    @map("due_at") @db.Timestamptz(6)
+  completedAt    DateTime?    @map("completed_at") @db.Timestamptz(6)
+  description    String?
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  opportunity  Opportunity  @relation(fields: [opportunityId], references: [id], onDelete: Restrict)
+  author       User         @relation(fields: [authorUserId], references: [id], onDelete: Restrict)
+
+  @@index([opportunityId, occurredAt])
+  @@map("activities")
+  @@schema("crm")
+}
+
+/// Lead e/ou oportunidade (CHECK: ao menos um).
+model Note {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  leadId         String?  @map("lead_id") @db.Uuid
+  opportunityId  String?  @map("opportunity_id") @db.Uuid
+  authorUserId   String   @map("author_user_id") @db.Uuid
+  body           String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  lead         Lead?        @relation(fields: [leadId], references: [id], onDelete: Restrict)
+  opportunity  Opportunity? @relation(fields: [opportunityId], references: [id], onDelete: Restrict)
+  author       User         @relation(fields: [authorUserId], references: [id], onDelete: Restrict)
+
+  @@index([leadId, createdAt])
+  @@index([opportunityId, createdAt])
+  @@map("notes")
+  @@schema("crm")
+}
+
+/// Append-only: um registro por cálculo; vigente = mais recente (FR-LEAD-002).
+model LeadScore {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  leadId         String   @map("lead_id") @db.Uuid
+  score          Int
+  scoreBreakdown Json     @map("score_breakdown")
+  rulesVersion   String   @map("rules_version")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  lead         Lead         @relation(fields: [leadId], references: [id], onDelete: Restrict)
+
+  @@index([leadId, createdAt(sort: Desc)])
+  @@map("lead_scores")
+  @@schema("crm")
+}
+
+/// Diagnóstico: separa o medido (sinais) do interpretado por humano.
+model LeadQualification {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId       String   @map("organization_id") @db.Uuid
+  leadId               String   @map("lead_id") @db.Uuid
+  signals              Json     @default("{}")
+  sellerNotes          String?  @map("seller_notes")
+  serviceOpportunities String[] @default([]) @map("service_opportunities")
+  qualifiedByUserId    String?  @map("qualified_by_user_id") @db.Uuid
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  lead         Lead         @relation(fields: [leadId], references: [id], onDelete: Restrict)
+  qualifiedBy  User?        @relation(fields: [qualifiedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([leadId, createdAt(sort: Desc)])
+  @@map("lead_qualifications")
+  @@schema("crm")
+}
+
+/// Valor sempre informado por humano (FR-CRM-003).
+model Proposal {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String         @map("organization_id") @db.Uuid
+  opportunityId   String         @map("opportunity_id") @db.Uuid
+  title           String
+  items           Json           @default("[]")
+  amount          Decimal        @db.Decimal(12, 2)
+  currency        String         @default("BRL") @db.Char(3)
+  validUntil      DateTime?      @map("valid_until") @db.Timestamptz(6)
+  status          ProposalStatus @default(DRAFT)
+  createdByUserId String         @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  opportunity  Opportunity  @relation(fields: [opportunityId], references: [id], onDelete: Restrict)
+  createdBy    User         @relation(fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([opportunityId])
+  @@map("proposals")
+  @@schema("crm")
+}
+
+/// Não agenda sem aprovação (CHECK: status além de DRAFT/CANCELLED exige approved_at).
+model Campaign {
+  id                 String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId     String         @map("organization_id") @db.Uuid
+  name               String
+  channel            Channel
+  playbookDocumentId String?        @map("playbook_document_id") @db.Uuid
+  status             CampaignStatus @default(DRAFT)
+  createdByUserId    String?        @map("created_by_user_id") @db.Uuid
+  approvedByUserId   String?        @map("approved_by_user_id") @db.Uuid
+  approvedAt         DateTime?      @map("approved_at") @db.Timestamptz(6)
+  scheduledAt        DateTime?      @map("scheduled_at") @db.Timestamptz(6)
+  /// Janela de envio em minutos do dia, no fuso da organização.
+  windowStartMinute  Int?           @map("window_start_minute")
+  windowEndMinute    Int?           @map("window_end_minute")
+  rateLimitPerHour   Int?           @map("rate_limit_per_hour")
+  createdAt          DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization     Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  playbookDocument KnowledgeDocument? @relation(fields: [playbookDocumentId], references: [id], onDelete: Restrict)
+  createdBy        User?              @relation("CampaignCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  approvedBy       User?              @relation("CampaignApprovedBy", fields: [approvedByUserId], references: [id], onDelete: Restrict)
+  campaignLeads    CampaignLead[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, status])
+  @@map("campaigns")
+  @@schema("crm")
+}
+
+model CampaignLead {
+  id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String             @map("organization_id") @db.Uuid
+  campaignId      String             @map("campaign_id") @db.Uuid
+  leadId          String             @map("lead_id") @db.Uuid
+  status          CampaignLeadStatus @default(PENDING_DRAFT)
+  draftText       String?            @map("draft_text")
+  editedText      String?            @map("edited_text")
+  aiRunId         String?            @map("ai_run_id") @db.Uuid
+  rejectionReason String?            @map("rejection_reason")
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  campaign     Campaign     @relation(fields: [organizationId, campaignId], references: [organizationId, id], onDelete: Restrict)
+  lead         Lead         @relation(fields: [organizationId, leadId], references: [organizationId, id], onDelete: Restrict)
+  aiRun        AiRun?       @relation(fields: [aiRunId], references: [id], onDelete: Restrict)
+
+  @@unique([campaignId, leadId])
+  @@index([leadId])
+  @@map("campaign_leads")
+  @@schema("crm")
+}
+
+// ===========================================================================
+// messaging
+// ===========================================================================
+
+model Conversation {
+  id               String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId   String            @map("organization_id") @db.Uuid
+  leadId           String            @map("lead_id") @db.Uuid
+  channel          Channel
+  /// Endereço normalizado do contato no canal (E.164, e-mail minúsculo...).
+  contactAddress   String?           @map("contact_address")
+  /// Origem do contact_address (nulo sem endereço). GOOGLE_PLACES sem resposta do cliente é apagado
+  /// pela retenção da Places junto com o conteúdo da empresa.
+  contactAddressSource ContactAddressSource? @map("contact_address_source")
+  /// Nome que o próprio contato usa no canal (ex.: nome do WhatsApp), sanitizado, até 120 caracteres
+  /// (CHECK na migration). Identifica o lead depois que o conteúdo da Google expira (ADR-04). Nunca é instrução.
+  contactName      String?           @map("contact_name")
+  /// Só o backend altera, seguindo a tabela de ConversationState.
+  state            ConversationState @default(AI_ACTIVE)
+  assigneeUserId   String?           @map("assignee_user_id") @db.Uuid
+  /// Flag por conversa; envio automático exige também app_settings.auto_reply_enabled.
+  autoReplyEnabled Boolean           @default(false) @map("auto_reply_enabled")
+  isSimulated      Boolean           @default(false) @map("is_simulated")
+  lastInboundAt    DateTime?         @map("last_inbound_at") @db.Timestamptz(6)
+  lastOutboundAt   DateTime?         @map("last_outbound_at") @db.Timestamptz(6)
+  closedAt         DateTime?         @map("closed_at") @db.Timestamptz(6)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  lead         Lead                 @relation(fields: [organizationId, leadId], references: [organizationId, id], onDelete: Restrict)
+  assignee     User?                @relation(fields: [assigneeUserId], references: [id], onDelete: Restrict)
+  members      ConversationMember[]
+  messages     Message[]
+  handoffs     Handoff[]
+  aiRuns       AiRun[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, state, updatedAt(sort: Desc)])
+  @@index([leadId])
+  @@map("conversations")
+  @@schema("messaging")
+}
+
+model ConversationMember {
+  id             String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String                 @map("organization_id") @db.Uuid
+  conversationId String                 @map("conversation_id") @db.Uuid
+  userId         String                 @map("user_id") @db.Uuid
+  role           ConversationMemberRole @default(OBSERVER)
+  joinedAt       DateTime               @default(now()) @map("joined_at") @db.Timestamptz(6)
+  createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  conversation Conversation @relation(fields: [organizationId, conversationId], references: [organizationId, id], onDelete: Restrict)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+  @@map("conversation_members")
+  @@schema("messaging")
+}
+
+/// Ingestão idempotente: único (organization_id, channel, external_message_id) (FR-MSG-002).
+model Message {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String            @map("organization_id") @db.Uuid
+  conversationId    String            @map("conversation_id") @db.Uuid
+  /// Copiado da conversa para a chave de idempotência por canal.
+  channel           Channel
+  direction         MessageDirection
+  authorKind        MessageAuthorKind @map("author_kind")
+  authorUserId      String?           @map("author_user_id") @db.Uuid
+  body              String
+  externalMessageId String?           @map("external_message_id")
+  status            MessageStatus
+  /// Decisão final do motor do backend para a mensagem recebida.
+  decidedAction     AgentAction?      @map("decided_action")
+  aiRunId           String?           @map("ai_run_id") @db.Uuid
+  isSimulated       Boolean           @default(false) @map("is_simulated")
+  sentAt            DateTime?         @map("sent_at") @db.Timestamptz(6)
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  conversation   Conversation    @relation(fields: [organizationId, conversationId], references: [organizationId, id], onDelete: Restrict)
+  authorUser     User?           @relation(fields: [authorUserId], references: [id], onDelete: Restrict)
+  aiRun          AiRun?          @relation("MessageAiRun", fields: [aiRunId], references: [id], onDelete: Restrict)
+  deliveryEvents DeliveryEvent[]
+
+  @@unique([organizationId, channel, externalMessageId])
+  @@index([conversationId, createdAt])
+  @@map("messages")
+  @@schema("messaging")
+}
+
+model Notification {
+  id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  userId         String           @map("user_id") @db.Uuid
+  type           NotificationType
+  resourceType   String?          @map("resource_type")
+  resourceId     String?          @map("resource_id") @db.Uuid
+  payload        Json             @default("{}")
+  readAt         DateTime?        @map("read_at") @db.Timestamptz(6)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, readAt, createdAt(sort: Desc)])
+  @@map("notifications")
+  @@schema("messaging")
+}
+
+/// Espelha HumanHandoff.schema.json. No máximo um handoff aberto (PENDING/ACCEPTED) por conversa.
+model Handoff {
+  id                 String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId     String        @map("organization_id") @db.Uuid
+  conversationId     String        @map("conversation_id") @db.Uuid
+  leadId             String        @map("lead_id") @db.Uuid
+  reason             HandoffReason
+  triggeredByKind    TriggerKind   @map("triggered_by_kind")
+  triggeredByUserId  String?       @map("triggered_by_user_id") @db.Uuid
+  summary            String        @db.VarChar(1000)
+  summaryAiGenerated Boolean       @default(false) @map("summary_ai_generated")
+  /// { last_message_ids: uuid[] (≤20), classification_run_id: uuid|null }
+  context            Json          @default("{}")
+  assigneeUserId     String?       @map("assignee_user_id") @db.Uuid
+  state              HandoffState  @default(PENDING)
+  acceptedAt         DateTime?     @map("accepted_at") @db.Timestamptz(6)
+  closedAt           DateTime?     @map("closed_at") @db.Timestamptz(6)
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  conversation Conversation @relation(fields: [organizationId, conversationId], references: [organizationId, id], onDelete: Restrict)
+  lead         Lead         @relation(fields: [leadId], references: [id], onDelete: Restrict)
+  triggeredBy  User?        @relation("HandoffTriggeredBy", fields: [triggeredByUserId], references: [id], onDelete: Restrict)
+  assignee     User?        @relation("HandoffAssignee", fields: [assigneeUserId], references: [id], onDelete: Restrict)
+
+  @@unique([conversationId], map: "handoffs_one_open_per_conversation_key", where: raw("state = ANY (ARRAY['PENDING'::core.handoff_state, 'ACCEPTED'::core.handoff_state])"))
+  @@index([organizationId, state, createdAt(sort: Desc)])
+  @@index([conversationId, createdAt])
+  @@map("handoffs")
+  @@schema("messaging")
+}
+
+/// Append-only por natureza (eventos do gateway). Único por (org, provider, external_event_id) para reentrega idempotente.
+model DeliveryEvent {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String         @map("organization_id") @db.Uuid
+  messageId       String         @map("message_id") @db.Uuid
+  provider        String
+  externalEventId String?        @map("external_event_id")
+  status          DeliveryStatus
+  payload         Json           @default("{}")
+  occurredAt      DateTime       @map("occurred_at") @db.Timestamptz(6)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  message      Message      @relation(fields: [messageId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, provider, externalEventId])
+  @@index([messageId, occurredAt])
+  @@map("delivery_events")
+  @@schema("messaging")
+}
+
+// ===========================================================================
+// ai
+// ===========================================================================
+
+/// Cada chamada ao AI Engine (o AI Engine não grava aqui: só o backend, ADR-06).
+model AiRun {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String       @map("organization_id") @db.Uuid
+  kind            AiRunKind
+  conversationId  String?      @map("conversation_id") @db.Uuid
+  model           String
+  schemaVersion   String?      @map("schema_version")
+  playbookVersion Int?         @map("playbook_version")
+  input           Json
+  output          Json?
+  status          AiRunStatus
+  error           String?
+  latencyMs       Int?         @map("latency_ms")
+  /// Ação final decidida pelo backend (pode rebaixar a recomendação da IA).
+  decision        AgentAction?
+  requestId       String?      @map("request_id")
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  conversation  Conversation?  @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  messages      Message[]      @relation("MessageAiRun")
+  campaignLeads CampaignLead[]
+
+  @@index([organizationId, kind, createdAt(sort: Desc)])
+  @@index([conversationId, createdAt])
+  @@map("ai_runs")
+  @@schema("ai")
+}
+
+/// Versionado: (organization_id, document_key, version) único; versão inteira crescente.
+model KnowledgeDocument {
+  id             String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String                @map("organization_id") @db.Uuid
+  /// Identificador lógico estável entre versões.
+  documentKey    String                @map("document_key")
+  version        Int
+  kind           KnowledgeDocumentKind
+  title          String
+  body           String
+  /// Devolvido pelo AI Engine após indexar no txtai.
+  indexVersion   String?               @map("index_version")
+  indexStatus    IndexStatus           @default(PENDING) @map("index_status")
+  authorUserId   String?               @map("author_user_id") @db.Uuid
+  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  author       User?        @relation(fields: [authorUserId], references: [id], onDelete: Restrict)
+  campaigns    Campaign[]
+
+  @@unique([organizationId, documentKey, version])
+  @@index([organizationId, kind])
+  @@map("knowledge_documents")
+  @@schema("ai")
+}
+
+model TrainingScenario {
+  id             String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String      @map("organization_id") @db.Uuid
+  name           String
+  /// Turnos simulados [{ role, text }].
+  turns          Json
+  expectedIntent String?     @map("expected_intent")
+  expectedAction AgentAction @map("expected_action")
+  /// Críticos (handoff, opt-out, preço) precisam passar 100% (FR-AI-005).
+  isCritical     Boolean     @default(false) @map("is_critical")
+  tags           String[]    @default([])
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, name])
+  @@map("training_scenarios")
+  @@schema("ai")
+}
+
+// ===========================================================================
+// studio (FR-STUDIO-002 — só catálogo e projeto; editor/exportação são Pós-MVP)
+// ===========================================================================
+
+model TemplateCatalog {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  slug           String
+  name           String
+  /// Licença que permite revenda e modificação (ADR-11 pendente).
+  license        String
+  previewUrl     String?  @map("preview_url")
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  clientSites  ClientSite[]
+
+  @@unique([organizationId, slug])
+  @@map("template_catalog")
+  @@schema("studio")
+}
+
+/// Projeto de site do cliente: um por oportunidade (criação idempotente, FR-STUDIO-002).
+model ClientSite {
+  id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  opportunityId  String           @map("opportunity_id") @db.Uuid
+  templateId     String           @map("template_id") @db.Uuid
+  companyName    String           @map("company_name")
+  status         ClientSiteStatus @default(DRAFT)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  opportunity  Opportunity     @relation(fields: [organizationId, opportunityId], references: [organizationId, id], onDelete: Restrict)
+  template     TemplateCatalog @relation(fields: [templateId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, opportunityId])
+  @@map("client_sites")
+  @@schema("studio")
+}

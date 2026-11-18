@@ -1,0 +1,8 @@
+# Pacote isolado por enquanto (lockfile próprio); o Tech Lead unifica o workspace na raiz depois.
+# pnpm 11 bloqueia scripts de build por padrão: liberar só o que o Prisma precisa
+# (@prisma/engines baixa o schema engine usado por migrate; prisma roda checagem de preinstall).
+# esbuild (via tsx/vitest) não precisa do postinstall: o binário vem do pacote opcional da plataforma.
+allowBuilds:
+  '@prisma/engines': true
+  prisma: true
+  esbuild: false

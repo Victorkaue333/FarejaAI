@@ -1,0 +1,48 @@
+{
+  "name": "@fareja/database",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Schema Prisma, migrations, seeds e cliente Prisma do Fareja.AI",
+  "license": "UNLICENSED",
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "prisma"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "validate": "prisma validate",
+    "generate": "prisma generate",
+    "build": "prisma generate && tsc -p tsconfig.build.json",
+    "typecheck": "prisma generate && tsc -p tsconfig.json",
+    "migrate:dev": "tsx scripts/prisma-local.ts migrate dev",
+    "migrate:deploy": "prisma migrate deploy",
+    "seed": "prisma generate && prisma db seed",
+    "test": "prisma generate && vitest run"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "@types/pg": "8.23.1",
+    "dotenv": "18.0.10",
+    "pg": "8.23.1",
+    "prisma": "7.10.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "vitest": "5.1.0"
+  }
+}
