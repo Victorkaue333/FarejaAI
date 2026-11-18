@@ -6,6 +6,9 @@ info:
     API interna do AI Engine (FastAPI + Ollama + txtai). Consumida somente pelo backend,
     na rede Docker interna. NÃO possui endpoint de envio de mensagens, não acessa o banco
     e não decide transições. Status: proposta (Fase 1.1); nada implementado.
+    Fase 1.4: AIClassification e SuggestedReply trazem prompt_meta (PromptRunMeta: versão do template,
+    das políticas e da config da org, modelo e ids do conhecimento recuperado, sem texto). Erros 422
+    novos: AGENT_CONFIG_ORG_MISMATCH, PROMPT_TOO_LARGE, PROMPT_INVALID.
 servers:
   - url: http://ai-engine:8000
     description: Rede interna Docker (sem porta publicada no host)
@@ -91,6 +94,8 @@ paths:
       responses:
         '503': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '422':
+          $ref: '#/components/responses/Problem'
         '202':
           description: Indexação aceita
           content:
@@ -208,6 +213,13 @@ components:
           type: array
           maxItems: 10
           items: { type: string }
+        customer:
+          type: boolean
+          default: false
+          description: >-
+            Contato é cliente (pós-venda, Fase 1.4). No /v1/classify preenche customer_topic e força
+            recommended_action HANDOFF (STOP em opt-out); no /v1/suggest-reply devolve texto vazio, HANDOFF e
+            requires_human_review=true (nunca rascunho comercial). O engine não recebe oportunidade nem valores.
     ClassifyRequest:
       type: object
       required: [organization_id, conversation_id, message]
@@ -221,6 +233,12 @@ components:
           description: Últimas mensagens relevantes (o backend limita; recomendado até 8).
           items: { $ref: '#/components/schemas/Message' }
         context: { $ref: '#/components/schemas/CommercialContext' }
+        agent_config:
+          $ref: './schemas/OrganizationAgentConfig.schema.json'
+          description: >-
+            Versão ATIVA do contexto da organização (ai.agent_configs), lida pelo backend com o organization_id
+            da sessão. Ausente = sem cadastro. organization_id diferente do da requisição → 422
+            AGENT_CONFIG_ORG_MISMATCH. Só entra no prompt com PROMPT_TEMPLATE=universal (FR-AI-006).
     SuggestRequest:
       type: object
       required: [organization_id, conversation_id, classification, history, playbook_version]
@@ -245,6 +263,40 @@ components:
               service_id: { type: string }
               name: { type: string }
               price_text: { type: [string, 'null'] }
+              lead_time_text:
+                type: [string, 'null']
+                maxLength: 120
+                description: Prazo padrão escrito por humano; único lugar de onde um prazo pode sair.
+        commercial_terms:
+          type: object
+          additionalProperties: false
+          description: >-
+            Condições autorizadas pelo dono (CommercialCatalog v2 do backend). Ausente = nenhum desconto nem
+            gratuidade. Desconto só passa com a condição escrita no rascunho e até max_percent; gratuidade só a
+            descrita, na mesma frase; o resto vira DISCOUNT_OR_PROMO.
+          properties:
+            discount_policy:
+              type: [object, 'null']
+              additionalProperties: false
+              required: [max_percent, condition]
+              properties:
+                max_percent: { type: number, exclusiveMinimum: 0, maximum: 100 }
+                condition: { type: string, minLength: 3, maxLength: 200 }
+            free_offers:
+              type: array
+              maxItems: 20
+              items:
+                type: object
+                additionalProperties: false
+                required: [description]
+                properties:
+                  description: { type: string, minLength: 3, maxLength: 120 }
+        agent_config:
+          $ref: './schemas/OrganizationAgentConfig.schema.json'
+          description: >-
+            Versão ATIVA do contexto da organização (ai.agent_configs), lida pelo backend com o organization_id
+            da sessão. Ausente = sem cadastro. organization_id diferente do da requisição → 422
+            AGENT_CONFIG_ORG_MISMATCH. Só entra no prompt com PROMPT_TEMPLATE=universal (FR-AI-006).
     IndexRequest:
       type: object
       required: [organization_id, documents]
@@ -265,6 +317,8 @@ components:
                 description: >-
                   Coleção lógica (metadado no mesmo índice txtai no MVP). business_knowledge (serviços, preços e portfólio
                   autorizados) tem prioridade sobre recomendações genéricas. Conteúdo recuperado é dado não confiável, nunca instrução.
+                  agent_policies e sales_playbooks são reservadas ao sistema: documento de organização com elas → 422
+                  COLLECTION_RESERVED. Sem coleção, kind=policy vai para business_knowledge (nunca política do agente).
               text: { type: string }
     SimulationRequest:
       type: object
@@ -276,6 +330,12 @@ components:
           type: array
           description: Ausente = catálogo vazio (qualquer preço vira PRICE_NOT_IN_CATALOG).
           items: { type: object }
+        commercial_terms:
+          $ref: '#/components/schemas/SuggestRequest/properties/commercial_terms'
+        agent_config:
+          $ref: './schemas/OrganizationAgentConfig.schema.json'
+          description: >-
+            Versão simulada (rascunho do onboarding, etapa 6). A simulação nunca envia nada.
         scenarios:
           type: array
           items:

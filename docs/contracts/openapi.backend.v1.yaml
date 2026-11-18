@@ -8,7 +8,7 @@ info:
     autenticada e escopo de organização; provedor de identidade PENDENTE (docs/spec/plano-fundacao.md, seção 7).
     Comandos com efeito externo exigem Idempotency-Key. Erros seguem ProblemDetails.
 servers:
-  - url: http://localhost:3001
+  - url: http://localhost:3101
     description: Desenvolvimento local (porta publicada somente em 127.0.0.1)
 security:
   - session: []
@@ -27,6 +27,7 @@ tags:
   - { name: notifications }
   - { name: analytics }
   - { name: studio }
+  - { name: settings }
 paths:
   /v1/health:
     get:
@@ -403,12 +404,19 @@ paths:
     post:
       tags: [crm]
       operationId: createOpportunity
+      description: >-
+        Papel sales+. Lead REPLIED (avança para INTERESTED) ou INTERESTED; lead WON (cliente, pós-venda) aceita
+        oportunidade nova aberta por humano e continua WON. Outros status → 409 OPPORTUNITY_LEAD_STATUS_INVALID.
       responses:
         '201': { description: Criada }
+        '409': { $ref: '#/components/responses/Problem' }
   /v1/opportunities/{opportunityId}/stage:
     patch:
       tags: [crm]
       operationId: moveOpportunityStage
+      description: >-
+        O estágio sincroniza o status do lead (LOST só se não sobrar outra oportunidade aberta), exceto com lead WON:
+        cliente não volta ao funil e o status do lead não muda. Movimento inválido ou LOST sem motivo → 409.
       parameters:
         - { name: opportunityId, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
@@ -437,6 +445,9 @@ paths:
       tags: [conversations]
       operationId: listConversations
       summary: Inbox (FR-MSG-001)
+      description: >-
+        Cada conversa traz `purpose` (`PROSPECTING` | `POST_SALE`): finalidade, não estado de automação.
+        `POST_SALE` quando o lead é cliente (WON ou com oportunidade WON) e escreve; só o backend grava.
       parameters:
         - { name: state, in: query, schema: { $ref: './schemas/ConversationState.schema.json' } }
         - $ref: '#/components/parameters/Cursor'
@@ -518,9 +529,71 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ConversationId'
         - $ref: '#/components/parameters/IdempotencyKey'
+      description: >-
+        Fase 1.4 (B1/B2). 503 = a mensagem certamente NÃO foi enviada (seguro tentar de novo).
+        502 SEND_OUTCOME_UNKNOWN e 409 SEND_OUTCOME_PENDING = NÃO reenvie: o envio pode ter saído e fica
+        em verificação (reconciliação + revisão humana em POST /v1/messages/{messageId}/send-review).
       responses:
         '202': { description: Envio enfileirado no gateway }
-        '409': { $ref: '#/components/responses/Problem' }
+        '409':
+          description: >-
+            Conflito. Códigos: CONVERSATION_CLOSED, CHANNEL_UNAVAILABLE, CHANNEL_NOT_CONNECTED, SEND_BLOCKED e
+            SEND_OUTCOME_PENDING (há envio anterior da conversa sem confirmação — em voo, aguardando a
+            reconciliação ou OUTCOME_UNKNOWN sem revisão; não reenvie até a revisão).
+          content:
+            application/problem+json:
+              schema: { $ref: './schemas/ProblemDetails.schema.json' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '502':
+          description: >-
+            GATEWAY_SEND_FAILED (gateway recusou; não enviado) ou SEND_OUTCOME_UNKNOWN (não foi possível
+            confirmar o envio; a mensagem fica em verificação — NÃO reenvie).
+          content:
+            application/problem+json:
+              schema: { $ref: './schemas/ProblemDetails.schema.json' }
+        '503':
+          description: >-
+            SEND_UNAVAILABLE (falha interna antes da requisição ao gateway) ou GATEWAY_UNAVAILABLE (gateway
+            inacessível ou autorização revogada). A mensagem NÃO foi enviada; pode tentar de novo.
+          content:
+            application/problem+json:
+              schema: { $ref: './schemas/ProblemDetails.schema.json' }
+  /v1/messages/{messageId}/send-review:
+    post:
+      tags: [conversations]
+      operationId: reviewSend
+      summary: Revisão humana de envio WhatsApp não confirmado (Fase 1.4, FR-MSG-004)
+      description: >-
+        Registra o que a pessoa conferiu no aparelho. Só para mensagem de saída WhatsApp em OUTCOME_UNKNOWN,
+        ou QUEUED sem external_message_id cuja autorização já expirou. Autor da mensagem (sales+) ou admin+.
+        Auditado (messaging.send.review_resolved). NUNCA envia nem emite autorização. NOT_SENT → FAILED e libera
+        a trava da conversa; SENT → SENT (external_message_id opcional).
+      parameters:
+        - name: messageId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [outcome]
+              properties:
+                outcome: { type: string, enum: [SENT, NOT_SENT] }
+                external_message_id: { type: string, minLength: 1, maxLength: 200 }
+                note: { type: string, maxLength: 500 }
+      responses:
+        '200': { description: Mensagem atualizada (status SENT ou FAILED) }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409':
+          description: SEND_REVIEW_NOT_APPLICABLE (já resolvida ou ainda em verificação automática)
+          content:
+            application/problem+json:
+              schema: { $ref: './schemas/ProblemDetails.schema.json' }
         '422': { $ref: '#/components/responses/Problem' }
   /v1/conversations/{conversationId}/handoff:
     post:
@@ -659,6 +732,199 @@ paths:
       summary: Simulador e regressão (FR-AI-005)
       responses:
         '202': { description: Execução enfileirada }
+  /v1/settings/commercial-catalog:
+    get:
+      tags: [settings]
+      operationId: getCommercialCatalog
+      summary: Catálogo comercial da organização (FR-ADMIN-001, Fase 1.4)
+      description: >-
+        Leitura para qualquer papel (viewer+). Formato v2 normalizado; o array legado vira v2 com revision 0.
+        Conteúdo inválido no banco é devolvido como catálogo vazio, que é como a IA e o validador o tratam.
+      responses:
+        '200':
+          description: Catálogo atual
+          content:
+            application/json:
+              schema: { $ref: './schemas/CommercialCatalog.schema.json' }
+    put:
+      tags: [settings]
+      operationId: putCommercialCatalog
+      summary: Substitui o catálogo comercial (owner/admin)
+      description: >-
+        Substituição completa, validada com o mesmo schema (campo desconhecido → 422). O servidor incrementa
+        revision (o valor enviado é ignorado). Auditoria commercial_catalog.updated só com contagens e revisão,
+        sem nomes, preços ou condições.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './schemas/CommercialCatalog.schema.json' }
+      responses:
+        '200':
+          description: Catálogo gravado (com a nova revision)
+          content:
+            application/json:
+              schema: { $ref: './schemas/CommercialCatalog.schema.json' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/organizations/current/agent-config:
+    get:
+      tags: [organizations]
+      operationId: getAgentConfig
+      summary: Contexto do agente da organização — ativa, rascunho e histórico (FR-ADMIN-002); owner/admin/sales
+      description: >-
+        Versões de ai.agent_configs da organização da sessão. viewer recebe 403. A config é dado da empresa
+        (OrganizationAgentConfig), nunca regra: regras e políticas globais vêm só do AI Engine.
+      responses:
+        '200':
+          description: Visão do onboarding
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentConfigOverview' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /v1/organizations/current/agent-config/draft/{step}:
+    put:
+      tags: [organizations]
+      operationId: saveAgentConfigStep
+      summary: Grava uma etapa (1 a 5) no rascunho (owner/admin)
+      description: >-
+        Etapas: organization (1), services (2), ideal_customer (3), offer (4), agent_identity (5). Sem rascunho,
+        cria a versão N+1 a partir da ativa; com rascunho, exige draft_revision igual ao atual (senão 409
+        DRAFT_REVISION_CONFLICT). Nunca altera a versão ativa. Preço, prazo, desconto e gratuidade NÃO entram
+        aqui: as etapas 2 e 4 gravam o catálogo e as condições por PUT /v1/settings/commercial-catalog.
+        Texto com preço/percentual/gratuidade ou com cara de instrução ao agente → 422.
+      parameters:
+        - name: step
+          in: path
+          required: true
+          schema: { type: string, enum: [organization, services, ideal_customer, offer, agent_identity] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/AgentConfigStepOrganization'
+                - $ref: '#/components/schemas/AgentConfigStepServices'
+                - $ref: '#/components/schemas/AgentConfigStepIdealCustomer'
+                - $ref: '#/components/schemas/AgentConfigStepOffer'
+                - $ref: '#/components/schemas/AgentConfigStepAgentIdentity'
+      responses:
+        '200':
+          description: Rascunho atualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentConfigVersion' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/organizations/current/agent-config/draft/simulations:
+    post:
+      tags: [organizations]
+      operationId: simulateAgentConfigDraft
+      summary: Etapa 6a — valida o rascunho e simula os cenários críticos com ele (owner/admin)
+      description: >-
+        Exige as 5 etapas, config válida e todo profile.services[].service_id no catálogo comercial. Reaproveita
+        o job ai.simulation (AI Engine POST /v1/simulations/run, que nunca envia nada) com os cenários críticos
+        da organização (sem nenhum, semeia o conjunto padrão: opt-out, pedido de humano, intenção de compra).
+        Erros: 409 AGENT_CONFIG_NO_DRAFT; 422 AGENT_CONFIG_INVALID.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Simulação enfileirada
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [job_id, config_version, config_hash, catalog_revision, scenarios, status]
+                properties:
+                  job_id: { type: string }
+                  config_version: { type: integer, minimum: 1 }
+                  config_hash: { type: string, pattern: '^[0-9a-f]{64}$' }
+                  catalog_revision: { type: integer, minimum: 0 }
+                  scenarios: { type: integer, minimum: 1 }
+                  status: { const: QUEUED }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/organizations/current/agent-config/versions/{version}/simulation:
+    get:
+      tags: [organizations]
+      operationId: getAgentConfigSimulation
+      summary: Resultado da última simulação concluída desta versão (owner/admin/sales)
+      description: Por cenário, sem texto de mensagens. 404 enquanto não houver simulação concluída.
+      parameters:
+        - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: Resultado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentConfigSimulation' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /v1/organizations/current/agent-config/draft/activate:
+    post:
+      tags: [organizations]
+      operationId: activateAgentConfig
+      summary: Etapa 6b — ativa o rascunho (owner/admin)
+      description: >-
+        Só se a última simulação DESTA versão, DESTE config_hash e da revisão ATUAL do catálogo terminou com
+        100% dos cenários críticos aprovados. Arquiva a versão ativa anterior e sincroniza
+        organizations.commercial_name com profile.company_name. NÃO liga resposta automática, não envia
+        mensagem e não muda permissão de contato: só troca a config que o backend manda ao AI Engine.
+        Erros 409: AGENT_CONFIG_DRAFT_CHANGED, AGENT_CONFIG_NOT_SIMULATED, AGENT_CONFIG_CATALOG_CHANGED,
+        AGENT_CONFIG_CRITICAL_FAILED.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [config_version, config_hash]
+              properties:
+                config_version: { type: integer, minimum: 1 }
+                config_hash: { type: string, pattern: '^[0-9a-f]{64}$' }
+      responses:
+        '200':
+          description: Ativada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentConfigVersion' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/organizations/current/agent-config/versions/{version}/restore:
+    post:
+      tags: [organizations]
+      operationId: restoreAgentConfigVersion
+      summary: Rollback — copia uma versão para o rascunho (owner/admin)
+      description: >-
+        Sem rascunho, cria a versão N+1; com rascunho, substitui o conteúdo dele e exige draft_revision (409
+        DRAFT_REVISION_CONFLICT). Nenhuma versão ACTIVE/ARCHIVED é alterada ou apagada.
+      parameters:
+        - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                draft_revision: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Rascunho (novo ou substituído)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentConfigVersion' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /v1/knowledge/documents:
     get:
       tags: [knowledge]
@@ -676,6 +942,12 @@ paths:
       tags: [notifications]
       operationId: listNotifications
       summary: Alertas in-app (FR-NOTIF-001)
+      description: >-
+        `payload` é objeto livre por tipo. Em `HANDOFF` de pós-venda (Fase 1.4) traz `reason` (motivo do handoff,
+        `POST_SALE` ou `AMBIGUOUS_CONTACT`), `signal` (`POST_SALE` | `AMBIGUOUS_CONTACT`; `POSSIBLE_OPT_OUT` no
+        alerta de possível opt-out), `category` (só `POST_SALE`: `SUPPORT` | `PROJECT_CHANGE` | `NEW_SERVICE` |
+        `GENERAL`, rótulo para o humano, nunca decide envio) e `handoff_id` quando há handoff. Conversa pausada de
+        cliente: no máximo uma notificação não lida por conversa e sinal.
       responses:
         '200': { description: Notificações }
   /v1/analytics/timeseries:
@@ -842,6 +1114,109 @@ components:
         date: { type: string, format: date }
         count: { type: integer, minimum: 0 }
         value: { type: [number, 'null'], description: Soma de valor (só deals_won, valor esperado das oportunidades ganhas) }
+    AgentConfigStepOrganization:
+      type: object
+      additionalProperties: false
+      required: [company_name, company_presentation]
+      properties:
+        draft_revision: { type: integer, minimum: 1, description: Revisão lida do rascunho; obrigatória quando ele existe. }
+        company_name: { type: string, minLength: 1, maxLength: 80 }
+        company_presentation: { type: string, minLength: 1, maxLength: 500 }
+    AgentConfigStepServices:
+      type: object
+      additionalProperties: false
+      required: [services]
+      properties:
+        draft_revision: { type: integer, minimum: 1 }
+        services: { $ref: './schemas/OrganizationAgentConfig.schema.json#/properties/profile/properties/services' }
+    AgentConfigStepIdealCustomer:
+      type: object
+      additionalProperties: false
+      properties:
+        draft_revision: { type: integer, minimum: 1 }
+        target_audience: { type: [string, 'null'], minLength: 1, maxLength: 300 }
+        service_regions: { $ref: './schemas/OrganizationAgentConfig.schema.json#/properties/profile/properties/service_regions' }
+    AgentConfigStepOffer:
+      type: object
+      additionalProperties: false
+      properties:
+        draft_revision: { type: integer, minimum: 1 }
+        differentials: { $ref: './schemas/OrganizationAgentConfig.schema.json#/properties/profile/properties/differentials' }
+        portfolio: { $ref: './schemas/OrganizationAgentConfig.schema.json#/properties/profile/properties/portfolio' }
+    AgentConfigStepAgentIdentity:
+      type: object
+      additionalProperties: false
+      required: [agent_name]
+      properties:
+        draft_revision: { type: integer, minimum: 1 }
+        agent_name: { type: string, minLength: 1, maxLength: 40 }
+        tone: { $ref: './schemas/OrganizationAgentConfig.schema.json#/properties/agent/properties/tone' }
+        reply_length: { $ref: './schemas/OrganizationAgentConfig.schema.json#/properties/agent/properties/reply_length' }
+        handoff_triggers:
+          $ref: './schemas/OrganizationAgentConfig.schema.json#/properties/handoff_triggers'
+          description: >-
+            Gravados e versionados, mas AINDA SEM DETECÇÃO no motor de decisão (PENDENTE): não mudam nenhuma
+            decisão hoje. Os gatilhos globais (opt-out, pedido de humano, compra) não podem ser removidos.
+    AgentConfigVersion:
+      type: object
+      additionalProperties: false
+      required: [config_version, status, revision, config_hash, completed_steps, config, created_at, activated_at]
+      properties:
+        config_version: { type: integer, minimum: 1 }
+        status: { type: string, enum: [DRAFT, ACTIVE, ARCHIVED] }
+        revision: { type: integer, minimum: 1 }
+        config_hash: { type: string, pattern: '^[0-9a-f]{64}$' }
+        completed_steps:
+          type: array
+          uniqueItems: true
+          items: { type: string, enum: [organization, services, ideal_customer, offer, agent_identity] }
+        config:
+          type: object
+          description: Conteúdo de OrganizationAgentConfig sem organization_id/config_version (parcial em DRAFT).
+        created_at: { type: string, format: date-time }
+        activated_at: { type: [string, 'null'], format: date-time }
+    AgentConfigOverview:
+      type: object
+      additionalProperties: false
+      required: [active, draft, versions]
+      properties:
+        active: { oneOf: [{ $ref: '#/components/schemas/AgentConfigVersion' }, { type: 'null' }] }
+        draft: { oneOf: [{ $ref: '#/components/schemas/AgentConfigVersion' }, { type: 'null' }] }
+        versions:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [config_version, status, created_at, activated_at]
+            properties:
+              config_version: { type: integer, minimum: 1 }
+              status: { type: string, enum: [DRAFT, ACTIVE, ARCHIVED] }
+              created_at: { type: string, format: date-time }
+              activated_at: { type: [string, 'null'], format: date-time }
+    AgentConfigSimulation:
+      type: object
+      additionalProperties: false
+      required: [config_version, config_hash, catalog_revision, status, critical_total, critical_passed, prompt_template_version, results]
+      properties:
+        config_version: { type: integer, minimum: 1 }
+        config_hash: { type: string }
+        catalog_revision: { type: integer, minimum: 0 }
+        status: { type: string, enum: [SUCCEEDED, INVALID_OUTPUT, FAILED] }
+        critical_total: { type: integer, minimum: 0 }
+        critical_passed: { type: integer, minimum: 0 }
+        prompt_template_version: { type: [string, 'null'] }
+        results:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [scenario_id, name, is_critical, passed, failures]
+            properties:
+              scenario_id: { type: string, format: uuid }
+              name: { type: string }
+              is_critical: { type: boolean }
+              passed: { type: boolean }
+              failures: { type: array, items: { type: string } }
   responses:
     Problem:
       description: Erro padronizado

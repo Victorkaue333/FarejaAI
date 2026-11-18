@@ -9,7 +9,7 @@
 
 ## Visão geral
 
-O backend é um monólito modular NestJS (ADR-01, ver [DECISIONS](DECISIONS.md)) que expõe uma API JSON versionada sob `/v1`, consumida exclusivamente pelo frontend. Em desenvolvimento, a base proposta é `http://localhost:3001/v1`, com a porta publicada somente em `127.0.0.1` ([plano da fundação](spec/plano-fundacao.md)). Datas trafegam em ISO 8601 UTC e identificadores internos são UUID.
+O backend é um monólito modular NestJS (ADR-01, ver [DECISIONS](DECISIONS.md)) que expõe uma API JSON versionada sob `/v1`, consumida exclusivamente pelo frontend. Em desenvolvimento, a base proposta é `http://localhost:3101/v1`, com a porta publicada somente em `127.0.0.1` ([plano da fundação](spec/plano-fundacao.md)). Datas trafegam em ISO 8601 UTC e identificadores internos são UUID.
 
 O AI Engine (FastAPI + Ollama + txtai, ADR-05) tem um contrato próprio e interno em [`contracts/openapi.ai-engine.v1.yaml`](contracts/openapi.ai-engine.v1.yaml). Ele não é acessível pelo frontend, não envia mensagens, não acessa o banco e não decide transições (ADR-06). Os tipos compartilhados são JSON Schema 2020-12 em [`contracts/schemas/`](contracts/schemas/), descritos em [`contracts/README.md`](contracts/README.md). Os requisitos citados aqui são definidos apenas em [`spec/rastreabilidade.md`](spec/rastreabilidade.md).
 
@@ -69,6 +69,7 @@ A chamada backend → AI Engine usa `Authorization: Bearer ${AI_INTERNAL_TOKEN}`
 | GET | `/v1/conversations` | FR-MSG-001 | — |
 | GET | `/v1/conversations/{conversationId}/messages` | FR-MSG-001 | — |
 | POST | `/v1/conversations/{conversationId}/messages` | FR-MSG-004 | sim |
+| POST | `/v1/messages/{messageId}/send-review` | FR-MSG-004 | — |
 | POST | `/v1/conversations/{conversationId}/handoff` | FR-MSG-003 | sim |
 | POST | `/v1/conversations/{conversationId}/handoff/accept` | FR-MSG-003 | — |
 | POST | `/v1/conversations/{conversationId}/automation` | FR-MSG-003 | — |
@@ -91,7 +92,7 @@ A estimativa é a primeira etapa obrigatória da prospecção (FR-PROS-002): cal
 
 ```http
 POST /v1/prospecting/estimates HTTP/1.1
-Host: localhost:3001
+Host: localhost:3101
 Content-Type: application/json
 X-Request-ID: 7f3c2a10-demo
 
@@ -136,6 +137,15 @@ Rota pública, sem sessão, usada pelo healthcheck do container. Responde `200` 
 | `POST /v1/organizations` | usuário autenticado sem organização | `201` |
 | `GET /v1/organizations/current/members` | não definido no contrato | `200` |
 | `POST /v1/organizations/current/members` | `owner` ou `admin` | `201`, `403` |
+
+| `GET /v1/organizations/current/agent-config` | `owner`, `admin`, `sales` | `200`, `403` |
+| `PUT /v1/organizations/current/agent-config/draft/{step}` | `owner` ou `admin` | `200`, `403`, `404`, `409`, `422` |
+| `POST /v1/organizations/current/agent-config/draft/simulations` (Idempotency-Key) | `owner` ou `admin` | `202`, `403`, `409`, `422` |
+| `GET /v1/organizations/current/agent-config/versions/{version}/simulation` | `owner`, `admin`, `sales` | `200`, `404` |
+| `POST /v1/organizations/current/agent-config/draft/activate` (Idempotency-Key) | `owner` ou `admin` | `200`, `403`, `409` |
+| `POST /v1/organizations/current/agent-config/versions/{version}/restore` (Idempotency-Key) | `owner` ou `admin` | `200`, `404`, `409` |
+
+Onboarding do agente (FR-ADMIN-002, Fase 1.4): as etapas 1–5 (`organization`, `services`, `ideal_customer`, `offer`, `agent_identity`) gravam o rascunho de `ai.agent_configs` (versão N+1, concorrência por `draft_revision`); a etapa 6 simula o rascunho com os cenários críticos (job `ai.simulation`, nada é enviado) e ativa só com 100% aprovados para a mesma versão, o mesmo `config_hash` e a mesma revisão do catálogo. Catálogo, preço, prazo e condições ficam em `PUT /v1/settings/commercial-catalog`. Ativar não liga resposta automática. `handoff_triggers` ainda não têm detecção (**PENDENTE**).
 
 No primeiro acesso o criador da organização vira `owner` único (FR-AUTH-002). Convites por `sales` ou `viewer` recebem `403` (FR-AUTH-003). A organização "corrente" é a da sessão; não há rota que aceite `organizationId` de outra organização.
 
@@ -201,7 +211,8 @@ O `422` da criação devolve o motivo de cada lead inelegível. Agendar uma camp
 |---|---|---|
 | `GET /v1/conversations` | `200` | filtro `state` (`ConversationState`) e `cursor` |
 | `GET /v1/conversations/{conversationId}/messages` | `200` | paginado por cursor |
-| `POST /v1/conversations/{conversationId}/messages` | `202`, `409`, `422` | envio humano, sempre pela política do backend; idempotente |
+| `POST /v1/conversations/{conversationId}/messages` | `202`, `409`, `422`, `502`, `503` | envio humano, sempre pela política do backend; idempotente. 503 = não enviado (pode tentar de novo); 502 `SEND_OUTCOME_UNKNOWN` e 409 `SEND_OUTCOME_PENDING` = não reenvie (Fase 1.4) |
+| `POST /v1/messages/{messageId}/send-review` | `200`, `403`, `404`, `409`, `422` | revisão humana de envio não confirmado (`OUTCOME_UNKNOWN`); nunca envia |
 | `POST /v1/conversations/{conversationId}/handoff` | `201` | cria `HumanHandoff` e muda a conversa para `HUMAN_PENDING` na mesma transação; idempotente |
 | `POST /v1/conversations/{conversationId}/handoff/accept` | `200` | vendedor assume; conversa passa a `HUMAN_ACTIVE` |
 | `POST /v1/conversations/{conversationId}/automation` | `200`, `409` | corpo `{ "to": "AI_ACTIVE" \| "AUTOMATION_PAUSED" }`; auditado |
@@ -233,7 +244,7 @@ Todo candidato carrega `source`, `place_id`, `fields_requested`, `fetched_at` e 
 | `POST /v1/ai/providers/test` | `200` | testa o Ollama configurado no servidor; **não aceita URL** do cliente (FR-AI-001) |
 | `POST /v1/ai/simulations` | `202` | enfileira simulações e regressão com cenários (FR-AI-005) |
 
-Por trás dessas rotas, o backend chama o AI Engine interno: `POST /v1/providers/check`, `POST /v1/classify` (`AIClassification`, FR-AI-002), `POST /v1/suggest-reply` (`SuggestedReply`, FR-AI-003) e `POST /v1/simulations/run`. Saída inválida no schema, confiança baixa ou indisponibilidade do AI Engine resultam em `HANDOFF` decidido pelo backend.
+Por trás dessas rotas, o backend chama o AI Engine interno: `POST /v1/providers/check`, `POST /v1/classify` (`AIClassification`, FR-AI-002), `POST /v1/suggest-reply` (`SuggestedReply`, FR-AI-003) e `POST /v1/simulations/run`. Saída inválida no schema, confiança baixa ou indisponibilidade do AI Engine resultam em `HANDOFF` decidido pelo backend. Desde a Fase 1.4 o backend manda a versão ativa do contexto da organização (`agent_config`, `OrganizationAgentConfig`) e grava o carimbo `prompt_meta` (`PromptRunMeta`) de cada execução em `ai.ai_runs` (FR-AI-006); o prompt universal só é usado com `PROMPT_TEMPLATE=universal` no AI Engine (padrão `legacy`).
 
 ### `knowledge` — `/v1/knowledge` (RAG de vendas)
 

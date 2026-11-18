@@ -29,6 +29,9 @@
 | `AIClassification` | [schema](schemas/AIClassification.schema.json) | AI Engine | backend | FR-AI-002 |
 | `SuggestedReply` | [schema](schemas/SuggestedReply.schema.json) | AI Engine | backend, frontend (inspeção) | FR-AI-003, FR-CAMP-002 |
 | `HumanHandoff` | [schema](schemas/HumanHandoff.schema.json) | backend `conversations` | frontend, notificações | FR-MSG-003, FR-NOTIF-001 |
+| `CommercialCatalog` | [schema](schemas/CommercialCatalog.schema.json) | backend `settings` (`PUT /v1/settings/commercial-catalog`) | backend (validador comercial, `catalog`/`commercial_terms` do AI Engine), frontend/onboarding | FR-ADMIN-001, FR-AI-003 |
+| `OrganizationAgentConfig` | [schema](schemas/OrganizationAgentConfig.schema.json) | backend `agent-config` (versão de `ai.agent_configs`) | AI Engine (`agent_config` em classify/suggest-reply/simulations, prompt universal) | FR-ADMIN-002, FR-AI-006 |
+| `PromptRunMeta` | [schema](schemas/PromptRunMeta.schema.json) | AI Engine (`prompt_meta` em `AIClassification`/`SuggestedReply`) | backend (`ai.ai_runs`) | FR-AI-006 |
 
 ## LeadStatus
 
@@ -50,17 +53,21 @@ Funil principal. `OPTED_OUT` é terminal e irreversível (FR-COMP-002).
 
 Toda transição grava `crm.stage_history` e `core.audit_log`. Transição fora da tabela retorna `409 LEAD_TRANSITION_INVALID`. A IA nunca dispara transição diretamente: sinais de IA viram eventos que o backend avalia.
 
+Lead `WON` (cliente) pode ter oportunidades novas abertas por usuário `sales`+ (pós-venda); o status do lead não muda, nem na criação nem nos movimentos de estágio dessas oportunidades (cliente não volta ao funil).
+
 ## ConversationState
 
 | De | Para | Gatilho |
 |---|---|---|
-| `AI_ACTIVE` | `HUMAN_PENDING` | sinal `requests_human`/`purchase_intent`, confiança abaixo do limiar, IA indisponível ou ação manual — **atômico com criação de `HumanHandoff`** |
+| `AI_ACTIVE` | `HUMAN_PENDING` | sinal `requests_human`/`purchase_intent`, confiança abaixo do limiar, IA indisponível, ação manual, **mensagem de cliente (pós-venda) ou de número associado a mais de um lead** — **atômico com criação de `HumanHandoff`** |
 | `AUTOMATION_PAUSED` | `HUMAN_PENDING` | handoff manual ou sinal de pedido de humano durante a pausa — atômico com `HumanHandoff` |
 | `HUMAN_PENDING` | `HUMAN_ACTIVE` | vendedor aceita o handoff |
 | `HUMAN_ACTIVE` | `AI_ACTIVE` | vendedor devolve explicitamente à IA (auditado) |
 | `AI_ACTIVE` | `AUTOMATION_PAUSED` | pausa manual ou falha repetida da fila |
 | `AUTOMATION_PAUSED` | `AI_ACTIVE` | retomada manual |
 | qualquer | `CLOSED` | encerramento manual, `WON`/`LOST` ou opt-out |
+
+Mensagem de cliente (pós-venda) em `AUTOMATION_PAUSED` não muda o estado (um humano pausou): gera no máximo uma notificação `HANDOFF` não lida por conversa. Contato com opt-out/supressão que escreve de novo não abre conversa ativa: a mensagem é registrada na última conversa `CLOSED` do lead naquele número (ou numa criada já `CLOSED`), sem notificação e sem IA.
 
 Somente `AI_ACTIVE` permite avaliar uma sugestão de IA. `HUMAN_PENDING`, `HUMAN_ACTIVE`, `AUTOMATION_PAUSED` e `CLOSED` bloqueiam envio automático (invariante de CLAUDE.md).
 
@@ -70,7 +77,7 @@ Avaliado para cada mensagem recebida, na ordem; a primeira regra verdadeira deci
 
 1. Contato suprimido ou `signals.opt_out` → `STOP` (+ transição para `OPTED_OUT`).
 2. Conversa fora de `AI_ACTIVE` → `WAIT` (nada é enviado).
-3. `signals.requests_human` ou `signals.purchase_intent` → `HANDOFF`.
+3. `signals.requests_human` ou `signals.purchase_intent` → `HANDOFF`. Também **lead cliente** (`WON` ou com oportunidade `WON`) **ou número associado a mais de um lead** → `HANDOFF` (motivo `POLICY_BLOCK`; a notificação leva `signal` `POST_SALE`/`AMBIGUOUS_CONTACT`), avaliado antes da regra 4: a IA nunca redige rascunho para cliente, nem com o AI Engine de volta após falha. Cliente não volta ao funil: nenhuma transição automática do lead nem da oportunidade.
 4. AI Engine indisponível, resposta inválida no schema ou `confidence` abaixo do limiar configurado → `HANDOFF` (motivo `AI_UNAVAILABLE`/`LOW_CONFIDENCE`).
 5. `guardrail_flags` não vazio ou `requires_human_review` → `WAIT` com rascunho para revisão humana.
 6. Política de canal, janela de horário ou limite de taxa não atendidos → `WAIT`.
