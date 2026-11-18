@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { motion } from 'motion/react';
 import { Building2, CheckCircle2, FlaskConical, Flame, Globe, Layers, Users } from 'lucide-react';
 import { DataTable } from '@/components/app/data-table';
+import { InitialsAvatar } from '@/components/app/initials-avatar';
 import { KpiCard } from '@/components/app/kpi-card';
 import { ActionIcon, ProgressStatus, TableSkeleton } from '@/components/app/loading';
 import { PageHeader } from '@/components/app/page-header';
@@ -41,16 +42,31 @@ import {
   useSearches,
 } from '@/features/prospeccao/hooks/use-prospecting';
 import { canContact } from '@/features/prospeccao/lib/eligibility';
-import { cityOf, isSimulatedPlace, nicheLabel } from '@/features/prospeccao/lib/display';
-import type { CandidateView, LeadCandidate, ProspectingRun } from '@/lib/api/contracts';
+import {
+  cityOf,
+  isSimulatedPlace,
+  nicheLabel,
+  POTENTIAL_SCORE,
+  SORT_ORDERS,
+  sortCandidates,
+  type SortOrder,
+} from '@/features/prospeccao/lib/display';
+import type {
+  CandidateView,
+  LeadCandidate,
+  ProspectingRun,
+  ProspectingSearchRequest,
+} from '@/lib/api/contracts';
 import { describeError } from '@/lib/api/errors';
 import { isMock } from '@/lib/env';
 import { formatNumber } from '@/lib/format';
 import { fadeIn } from '@/lib/motion';
-import { buildColumns } from './sections/columns';
+import { buildColumns, RowActionsProvider } from './sections/columns';
+import { Pagination } from './sections/pagination';
 import { hasMapsKey, MapArea } from './sections/MapArea';
 
 const ALL = '__all__';
+const PAGE_SIZE = 10;
 
 const runStatusText: Record<ProspectingRun['status'], string> = {
   QUEUED: 'Busca na fila…',
@@ -65,6 +81,8 @@ export function ProspeccaoPage() {
   const router = useRouter();
   const searches = useSearches();
   const [startedRunId, setStartedRunId] = useState<string | null>(null);
+  // Pedido da busca iniciada nesta sessão; o run do contrato não traz cidade nem raio.
+  const [request, setRequest] = useState<ProspectingSearchRequest | null>(null);
   const runId = startedRunId ?? searches.data?.[0]?.id ?? null;
   const run = useRun(runId);
   const completed = run.data?.status === 'COMPLETED' || run.data?.status === 'BUDGET_EXCEEDED';
@@ -74,8 +92,13 @@ export function ProspeccaoPage() {
   const candidates = useCandidates(runId, view, completed);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [openId, setOpenId] = useState<string | null>(null);
-  const [city, setCity] = useState(ALL);
-  const [niche, setNiche] = useState(ALL);
+  const [city, setCityState] = useState(ALL);
+  const [niche, setNicheState] = useState(ALL);
+  const [order, setOrderState] = useState<SortOrder>('score_desc');
+  const [page, setPage] = useState(1);
+  const setCity = (v: string) => (setCityState(v), setPage(1));
+  const setNiche = (v: string) => (setNicheState(v), setPage(1));
+  const setOrder = (v: SortOrder) => (setOrderState(v), setPage(1));
   const [notice, setNotice] = useState<{
     kind: 'ok' | 'error';
     text: string;
@@ -94,6 +117,10 @@ export function ProspeccaoPage() {
       ),
     [items, city, niche],
   );
+  const sorted = useMemo(() => sortCandidates(filtered, order), [filtered, order]);
+  const pageCount = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount); // a lista pode encolher (importação, revisão)
+  const pageItems = sorted.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
   const cities = useMemo(() => [...new Set(items.map(cityOf))].sort(), [items]);
   const niches = useMemo(() => [...new Set(items.map(nicheLabel))].sort(), [items]);
   const openCandidate = items.find((c) => c.place_id === openId) ?? null;
@@ -105,8 +132,9 @@ export function ProspeccaoPage() {
   const changeView = (next: CandidateView) => {
     setView(next);
     setSelected(new Set());
-    setCity(ALL);
-    setNiche(ALL);
+    setCityState(ALL);
+    setNicheState(ALL);
+    setPage(1);
   };
 
   const doImport = async (placeIds: string[]) => {
@@ -143,62 +171,75 @@ export function ProspeccaoPage() {
     }
   };
 
-  const columns = useMemo(
-    () =>
-      buildColumns(view, {
-        selected,
-        toggle: (id) =>
-          setSelected((prev) => {
-            const next = new Set(prev);
-            if (next.has(id)) next.delete(id);
-            else next.add(id);
-            return next;
-          }),
-        open: (c) => setOpenId(c.place_id),
-        importOne: (c) => void doImport([c.place_id]),
-        converse: (c) => void converse(c),
-        resolve: (c, decision) =>
-          resolve.mutate(
-            { placeId: c.place_id, decision },
-            {
-              onSuccess: () =>
-                setNotice({
-                  kind: 'ok',
-                  text:
-                    decision === 'SAME'
-                      ? `${c.display_name} foi unificada com a empresa existente e saiu da lista de novas.`
-                      : `${c.display_name} foi marcada como empresa diferente e voltou para Novas.`,
-                }),
-              onError: (error) => setNotice({ kind: 'error', text: describeError(error) }),
-            },
-          ),
-        busy: importMutation.isPending || resolve.isPending,
+  const columns = useMemo(() => buildColumns(view), [view]);
+  const rowActions = {
+    selected,
+    toggle: (id: string) =>
+      setSelected((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
       }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- handlers leem estado atual via closures recriadas abaixo
-    [view, selected, importMutation.isPending, resolve.isPending, runId],
-  );
+    open: (c: LeadCandidate) => setOpenId(c.place_id),
+    importOne: (c: LeadCandidate) => void doImport([c.place_id]),
+    converse: (c: LeadCandidate) => void converse(c),
+    resolve: (c: LeadCandidate, decision: 'SAME' | 'DIFFERENT') =>
+      resolve.mutate(
+        { placeId: c.place_id, decision },
+        {
+          onSuccess: () =>
+            setNotice({
+              kind: 'ok',
+              text:
+                decision === 'SAME'
+                  ? `${c.display_name} foi unificada com a empresa existente e saiu da lista de novas.`
+                  : `${c.display_name} foi marcada como empresa diferente e voltou para Novas.`,
+            }),
+          onError: (error) => setNotice({ kind: 'error', text: describeError(error) }),
+        },
+      ),
+    busy: importMutation.isPending || resolve.isPending,
+  };
 
   const counts = candidates.data?.counts;
   const newItems = view === 'new' ? items : [];
+
+  const resultsDescription = !run.data
+    ? 'Faça uma busca para ver empresas'
+    : request && startedRunId === run.data.id
+      ? `${formatNumber(run.data.candidates_count)} empresas em ${request.city} (raio de ${formatNumber(request.radius_m / 1000)} km)`
+      : `${formatNumber(run.data.candidates_count)} empresas nesta execução`;
 
   return (
     <>
       <PageHeader
         title="Prospecção"
-        description="Encontre empresas, analise a presença digital e envie para o CRM ou Conversas"
+        description="Encontre empresas, analise presença digital e envie para CRM ou Conversas"
       />
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <div className="xl:col-span-4">
           <SearchPanel
             simulated={simulated}
-            onRunStarted={(r) => {
+            onRunStarted={(r, req) => {
               setStartedRunId(r.id);
+              setRequest(req);
               changeView('new');
             }}
           />
         </div>
-        <div className="flex min-w-0 flex-col gap-3 xl:col-span-8">
+        <div className="flex min-w-0 xl:col-span-8">
+          <MapArea
+            candidates={placesBlocked ? [] : filtered}
+            selectedId={openId}
+            onSelect={setOpenId}
+          />
+        </div>
+      </div>
+
+      {(run.data || simulated) && (
+        <div className="flex flex-col gap-3">
           {run.data && (
             // Sem total conhecido de antemão: status e contadores reais do run, sem porcentagem.
             <ProgressStatus
@@ -231,16 +272,10 @@ export function ProspeccaoPage() {
               </span>
             </p>
           )}
-          <div className="min-h-72 flex-1">
-            <MapArea
-              candidates={placesBlocked ? [] : filtered}
-              selectedId={openId}
-              onSelect={setOpenId}
-            />
-          </div>
         </div>
-      </div>
+      )}
 
+      {/* Sem delta "vs. última busca": o run não traz o pedido (cidade, raio), então não há como saber se a anterior é comparável. */}
       {run.data && completed && (
         <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
           <KpiCard
@@ -257,8 +292,8 @@ export function ProspeccaoPage() {
             fictitious={isMock()}
           />
           <KpiCard
-            label="Com potencial (score 70+)"
-            value={formatNumber(newItems.filter((c) => c.score >= 70).length)}
+            label={`Com potencial (score ${POTENTIAL_SCORE}+)`}
+            value={formatNumber(newItems.filter((c) => c.score >= POTENTIAL_SCORE).length)}
             icon={Flame}
             tone="attention"
             fictitious={isMock()}
@@ -275,11 +310,7 @@ export function ProspeccaoPage() {
 
       <SectionCard
         title="Resultados da busca"
-        description={
-          run.data
-            ? `${formatNumber(run.data.candidates_count)} empresas nesta execução`
-            : 'Faça uma busca para ver empresas'
-        }
+        description={resultsDescription}
         icon={Building2}
         bodyClassName="flex flex-col gap-3 px-0 pb-0"
       >
@@ -301,10 +332,10 @@ export function ProspeccaoPage() {
             </p>
           )}
           <div className="flex flex-wrap items-end gap-3">
-            <div className="flex flex-col gap-1">
+            <div className="flex w-full flex-col gap-1 sm:w-44">
               <Label htmlFor="filter-city">Cidade</Label>
               <Select value={city} onValueChange={setCity}>
-                <SelectTrigger id="filter-city" className="w-48">
+                <SelectTrigger id="filter-city" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -317,10 +348,10 @@ export function ProspeccaoPage() {
                 </SelectContent>
               </Select>
             </div>
-            <div className="flex flex-col gap-1">
+            <div className="flex w-full flex-col gap-1 sm:w-44">
               <Label htmlFor="filter-niche">Nicho</Label>
               <Select value={niche} onValueChange={setNiche}>
-                <SelectTrigger id="filter-niche" className="w-48">
+                <SelectTrigger id="filter-niche" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -333,13 +364,28 @@ export function ProspeccaoPage() {
                 </SelectContent>
               </Select>
             </div>
+            <div className="flex w-full flex-col gap-1 sm:w-44">
+              <Label htmlFor="sort-order">Ordenar por</Label>
+              <Select value={order} onValueChange={(v) => setOrder(v as SortOrder)}>
+                <SelectTrigger id="sort-order" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(Object.keys(SORT_ORDERS) as SortOrder[]).map((o) => (
+                    <SelectItem key={o} value={o}>
+                      {SORT_ORDERS[o]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             {view === 'new' && (
               <Button
-                className="ml-auto"
+                className="w-full sm:ml-auto sm:w-auto"
                 disabled={selected.size === 0 || importMutation.isPending}
                 onClick={() => void doImport([...selected])}
               >
-                <ActionIcon icon={Layers} busy={importMutation.isPending} /> Enviar{' '}
+                <ActionIcon icon={Layers} busy={importMutation.isPending} /> Mover{' '}
                 {selected.size || ''} para o CRM
               </Button>
             )}
@@ -403,13 +449,21 @@ export function ProspeccaoPage() {
           />
         ) : (
           <motion.div key={view} {...fadeIn}>
-            <DataTable
-              columns={columns}
-              data={filtered}
-              caption={`Empresas — ${view === 'new' ? 'novas' : view === 'previous' ? 'já prospectadas' : 'para revisar'}`}
-              getRowId={(c) => c.place_id}
-              isRowSelected={(c) => selected.has(c.place_id) || c.place_id === openId}
-              minWidth={view === 'new' ? 'min-w-[880px]' : 'min-w-[720px]'}
+            <RowActionsProvider value={rowActions}>
+              <DataTable
+                columns={columns}
+                data={pageItems}
+                caption={`Empresas — ${view === 'new' ? 'novas' : view === 'previous' ? 'já prospectadas' : 'para revisar'}`}
+                getRowId={(c) => c.place_id}
+                isRowSelected={(c) => selected.has(c.place_id) || c.place_id === openId}
+                minWidth={view === 'new' ? 'min-w-[840px]' : 'min-w-[720px]'}
+              />
+            </RowActionsProvider>
+            <Pagination
+              page={currentPage}
+              pageSize={PAGE_SIZE}
+              total={sorted.length}
+              onChange={setPage}
             />
           </motion.div>
         )}
@@ -419,13 +473,16 @@ export function ProspeccaoPage() {
         <SheetContent className="w-full overflow-y-auto sm:max-w-md">
           {openCandidate && (
             <>
-              <SheetHeader>
-                <SheetTitle className="font-heading text-lg">
-                  {openCandidate.display_name}
-                </SheetTitle>
-                <SheetDescription>
-                  {nicheLabel(openCandidate)} · {cityOf(openCandidate)}
-                </SheetDescription>
+              <SheetHeader className="flex-row items-center gap-3 pr-10">
+                <InitialsAvatar name={openCandidate.display_name} className="size-11 rounded-lg" />
+                <div className="min-w-0">
+                  <SheetTitle className="font-heading text-lg leading-tight">
+                    {openCandidate.display_name}
+                  </SheetTitle>
+                  <SheetDescription>
+                    {nicheLabel(openCandidate)} · {cityOf(openCandidate)}
+                  </SheetDescription>
+                </div>
               </SheetHeader>
               <div className="px-4 pb-6">
                 <CompanyPanel

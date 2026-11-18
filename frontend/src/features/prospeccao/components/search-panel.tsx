@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Calculator, Filter, Play, RotateCcw } from 'lucide-react';
+import { Calculator, Filter, Play, RotateCcw, Search } from 'lucide-react';
 import { AnimatedIcon } from '@/components/app/animated-icon';
 import { ActionIcon } from '@/components/app/loading';
 import { SectionCard } from '@/components/app/section-card';
@@ -17,7 +17,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import type { ProspectingEstimate, ProspectingRun } from '@/lib/api/contracts';
+import type {
+  ProspectingEstimate,
+  ProspectingRun,
+  ProspectingSearchRequest,
+} from '@/lib/api/contracts';
 import { describeError } from '@/lib/api/errors';
 import { isMock } from '@/lib/env';
 import { formatDateTime, formatNumber } from '@/lib/format';
@@ -69,7 +73,8 @@ export function SearchPanel({
   onRunStarted,
   simulated = false,
 }: {
-  onRunStarted: (run: ProspectingRun) => void;
+  /** Recebe também o pedido da estimativa (cidade, raio) — o run do contrato não o traz. */
+  onRunStarted: (run: ProspectingRun, request: ProspectingSearchRequest) => void;
   /** A última execução veio da Places simulada do backend (empresas fictícias, sem custo). */
   simulated?: boolean;
 }) {
@@ -105,9 +110,10 @@ export function SearchPanel({
 
   const onConfirm = () => {
     if (!estimate.data || !runKey) return;
+    const { request } = estimate.data;
     runSearch.mutate(
       { estimateId: estimate.data.estimate_id, key: runKey },
-      { onSuccess: onRunStarted },
+      { onSuccess: (run) => onRunStarted(run, request) },
     );
   };
 
@@ -176,12 +182,17 @@ export function SearchPanel({
         </div>
         <Button
           type="submit"
+          size="lg"
           variant={estimate.data ? 'outline' : 'default'}
           disabled={estimate.isPending}
+          aria-describedby="search-hint"
         >
-          <ActionIcon icon={Calculator} busy={estimate.isPending} />
-          {estimate.data ? 'Refazer estimativa' : 'Estimar busca'}
+          <ActionIcon icon={estimate.data ? Calculator : Search} busy={estimate.isPending} />
+          {estimate.data ? 'Refazer estimativa' : 'Buscar empresas'}
         </Button>
+        <p id="search-hint" className="text-xs text-muted-foreground">
+          Antes de executar, mostramos a estimativa de chamadas e custo para você confirmar.
+        </p>
       </form>
 
       <div aria-live="polite" className="mt-4 flex flex-col gap-3">

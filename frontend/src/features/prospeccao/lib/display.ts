@@ -1,6 +1,7 @@
 import { AtSign, Globe, HelpCircle, TriangleAlert, XCircle, type LucideIcon } from 'lucide-react';
 import type { Tone } from '@/components/app/status-badge';
 import type { LeadCandidate } from '@/lib/api/contracts';
+import { candidateView } from './eligibility';
 
 const NICHES: Record<string, string> = {
   barber_shop: 'Barbearia',
@@ -46,12 +47,82 @@ export const isScoreProvisional = (c: Pick<LeadCandidate, 'score_is_provisional'
   c.score_is_provisional === true || c.details == null;
 
 /** Situação do site a partir de `signals` (null = Place Details ainda não consultado). */
-export function siteStatus(c: LeadCandidate): { label: string; tone: Tone; icon: LucideIcon } {
+export function siteStatus(c: LeadCandidate): {
+  label: string;
+  tone: Tone;
+  icon: LucideIcon;
+  detail: string;
+} {
   const s = c.signals;
-  if (s.has_website === null) return { label: 'Não verificado', tone: 'muted', icon: HelpCircle };
-  if (!s.has_website) return { label: 'Sem site', tone: 'attention', icon: XCircle };
-  if (s.website_is_social_only) return { label: 'Só rede social', tone: 'progress', icon: AtSign };
+  if (s.has_website === null)
+    return {
+      label: 'Não verificado',
+      tone: 'muted',
+      icon: HelpCircle,
+      detail: 'Ainda não verificado: depende da consulta de detalhes (Place Details).',
+    };
+  if (!s.has_website)
+    return {
+      label: 'Sem site',
+      tone: 'attention',
+      icon: XCircle,
+      detail: 'A empresa não possui site identificado.',
+    };
+  if (s.website_is_social_only)
+    return {
+      label: 'Só rede social',
+      tone: 'progress',
+      icon: AtSign,
+      detail: 'O endereço informado é só um perfil de rede social.',
+    };
   if (s.website_reachable === false)
-    return { label: 'Site fora do ar', tone: 'attention', icon: TriangleAlert };
-  return { label: 'Tem site', tone: 'neutral', icon: Globe };
+    return {
+      label: 'Site fora do ar',
+      tone: 'attention',
+      icon: TriangleAlert,
+      detail: 'O site informado não respondeu na nossa verificação.',
+    };
+  return { label: 'Tem site', tone: 'neutral', icon: Globe, detail: 'A empresa tem site próprio.' };
+}
+
+/** Corte de "com potencial" usado no KPI, na legenda do mapa e nos pinos. */
+export const POTENTIAL_SCORE = 70;
+
+export type MapMarkerKind = 'previous' | 'no_site' | 'potential' | 'other';
+
+/** Categoria do pino e da legenda "Empresas no mapa" (prioridade: já prospectada > sem site > potencial). */
+export function mapMarkerKind(c: LeadCandidate): MapMarkerKind {
+  if (candidateView(c) === 'previous') return 'previous';
+  if (c.signals.has_website === false) return 'no_site';
+  if (c.score >= POTENTIAL_SCORE) return 'potential';
+  return 'other';
+}
+
+/** Cor do pino por categoria; a mesma tabela alimenta a legenda "Empresas no mapa". */
+export const MARKER_STYLE: Record<MapMarkerKind, { label: string; className: string }> = {
+  potential: { label: 'Com potencial', className: 'bg-primary text-primary-foreground' },
+  no_site: { label: 'Sem site', className: 'bg-highlight text-highlight-foreground' },
+  previous: { label: 'Já prospectada', className: 'bg-subtle text-foreground' },
+  other: { label: 'Outras', className: 'bg-card text-foreground' },
+};
+
+export const SORT_ORDERS = {
+  score_desc: 'Maior potencial',
+  score_asc: 'Menor potencial',
+  name: 'Nome (A–Z)',
+} as const;
+export type SortOrder = keyof typeof SORT_ORDERS;
+
+/** Ordenação da lista de resultados (não altera o array recebido). */
+export function sortCandidates<T extends Pick<LeadCandidate, 'score' | 'display_name'>>(
+  list: T[],
+  order: SortOrder,
+): T[] {
+  return [...list].sort((a, b) =>
+    order === 'name'
+      ? a.display_name.localeCompare(b.display_name, 'pt-BR')
+      : order === 'score_asc'
+        ? a.score - b.score
+        : b.score - a.score,
+  );
 }

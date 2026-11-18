@@ -12,7 +12,7 @@ import { MarkerClusterer, type Marker } from '@googlemaps/markerclusterer';
 import type { LeadCandidate } from '@/lib/api/contracts';
 import { GOOGLE_MAPS_API_KEY, GOOGLE_MAPS_MAP_ID } from '@/lib/env';
 import { cn } from '@/lib/utils';
-import { scoreTone } from '@/components/app/score-badge';
+import { MARKER_STYLE, mapMarkerKind } from '../lib/display';
 
 /**
  * Mapa Google (FR-PROS-004). Carregado por import dinâmico só nesta rota e só quando
@@ -96,13 +96,13 @@ function ClusteredMarkers({
           key={c.place_id}
           ref={refs[c.place_id]}
           position={c.location!}
-          title={`${c.display_name} — score ${c.score}`}
+          title={`${c.display_name} — ${MARKER_STYLE[mapMarkerKind(c)].label}, score ${c.score}`}
           onClick={() => onSelect(c.place_id)}
         >
           <span
             className={cn(
               'tabular flex h-7 min-w-9 items-center justify-center rounded-full border-2 border-card px-1.5 text-xs font-semibold shadow-card',
-              scoreTone(c.score),
+              MARKER_STYLE[mapMarkerKind(c)].className,
               selectedId === c.place_id && 'ring-2 ring-ring ring-offset-2',
             )}
           >

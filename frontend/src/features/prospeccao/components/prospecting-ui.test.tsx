@@ -73,21 +73,21 @@ describe('painel da empresa', () => {
 
   it('DO_NOT_CONTACT desabilita todo contato e explica o motivo', () => {
     renderPanel('DO_NOT_CONTACT');
-    expect(screen.getByRole('button', { name: /Enviar para CRM/ })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /Abrir conversa/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Mover para CRM/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Enviar para Conversas/ })).toBeDisabled();
     expect(screen.getByTestId('contact-blocked')).toHaveTextContent(/não ser contatada/);
     expect(screen.getByText('Não contatar')).toBeInTheDocument();
   });
 
   it('empresa já prospectada (cliente) só pode ser consultada', () => {
     renderPanel('CLIENT');
-    expect(screen.getByRole('button', { name: /Abrir conversa/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Enviar para Conversas/ })).toBeDisabled();
     expect(screen.getByRole('link', { name: /Ver histórico no CRM/ })).toBeInTheDocument();
   });
 
-  it('empresa nova permite enviar para o CRM', async () => {
+  it('empresa nova permite mover para o CRM', async () => {
     const handlers = renderPanel('NEW');
-    const button = screen.getByRole('button', { name: /Enviar para CRM/ });
+    const button = screen.getByRole('button', { name: /Mover para CRM/ });
     expect(button).toBeEnabled();
     await userEvent.click(button);
     expect(handlers.onImport).toHaveBeenCalled();

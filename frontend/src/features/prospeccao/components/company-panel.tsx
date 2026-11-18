@@ -3,13 +3,14 @@
 import Link from 'next/link';
 import {
   Ban,
+  BarChart3,
   ExternalLink,
   Globe,
   Info,
+  Layers,
   MapPin,
   MessageCircle,
   Phone,
-  Send,
   Star,
 } from 'lucide-react';
 import {
@@ -20,6 +21,7 @@ import {
 import { ActionIcon, Spinner } from '@/components/app/loading';
 import { ExclusionReasonBadge, Pill } from '@/components/app/status-badge';
 import { Button } from '@/components/ui/button';
+import { Progress } from '@/components/ui/progress';
 import type { LeadCandidate } from '@/lib/api/contracts';
 import { formatDateTime } from '@/lib/format';
 import { matchConfidenceLabel, matchMethodLabel, prospectingStatusLabel } from '@/lib/labels';
@@ -69,8 +71,8 @@ export function CompanyPanel({
 
       <section aria-labelledby="score-title" className="rounded-lg border border-border p-3">
         <div className="flex items-center justify-between gap-2">
-          <h3 id="score-title" className="text-sm font-semibold">
-            Score de presença digital
+          <h3 id="score-title" className="flex items-center gap-1.5 text-sm font-semibold">
+            <BarChart3 className="size-4" aria-hidden="true" /> Score de presença digital
           </h3>
           <span
             className={cn(
@@ -81,6 +83,11 @@ export function CompanyPanel({
             {candidate.score}/100
           </span>
         </div>
+        <Progress
+          value={candidate.score}
+          aria-label={`Score de presença digital: ${candidate.score} de 100`}
+          className="mt-2.5 bg-subtle"
+        />
         {provisional && (
           <p className="mt-2 flex items-start gap-1.5 rounded-md bg-tint-info p-2 text-xs">
             <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
@@ -98,29 +105,34 @@ export function CompanyPanel({
       </section>
 
       <section aria-labelledby="presence-title" className="rounded-lg border border-border p-3">
-        <h3 id="presence-title" className="text-sm font-semibold">
-          Presença digital
-        </h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 id="presence-title" className="flex items-center gap-1.5 text-sm font-semibold">
+            <Globe className="size-4" aria-hidden="true" /> Status do site
+          </h3>
+          <Pill tone={site.tone} icon={site.icon}>
+            {site.label}
+          </Pill>
+        </div>
+        <p className="mt-1.5 text-sm text-muted-foreground">{site.detail}</p>
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
-          <dt className="flex items-center gap-1.5 text-muted-foreground">
-            <Globe className="size-4" aria-hidden="true" /> Site
-          </dt>
-          <dd>
-            <Pill tone={site.tone} icon={site.icon}>
-              {site.label}
-            </Pill>
-            {candidate.details?.website_uri && (
-              <a
-                href={candidate.details.website_uri}
-                target="_blank"
-                rel="noreferrer noopener"
-                className="ml-2 inline-flex items-center gap-1 text-link underline underline-offset-2"
-              >
-                abrir <ExternalLink className="size-3" aria-hidden="true" />
-                <span className="sr-only">(abre em nova aba)</span>
-              </a>
-            )}
-          </dd>
+          {candidate.details?.website_uri && (
+            <>
+              <dt className="flex items-center gap-1.5 text-muted-foreground">
+                <ExternalLink className="size-4" aria-hidden="true" /> Site
+              </dt>
+              <dd className="min-w-0">
+                <a
+                  href={candidate.details.website_uri}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="block truncate text-link underline underline-offset-2"
+                >
+                  {candidate.details.website_uri.replace(/^https?:\/\//, '')}
+                  <span className="sr-only"> (abre em nova aba)</span>
+                </a>
+              </dd>
+            </>
+          )}
           <dt className="flex items-center gap-1.5 text-muted-foreground">
             <Phone className="size-4" aria-hidden="true" /> Telefone
           </dt>
@@ -197,16 +209,18 @@ export function CompanyPanel({
       )}
 
       <div className="flex flex-col gap-2">
-        <Button onClick={onImport} disabled={!eligibility.allowed || imported || importing}>
-          <ActionIcon icon={Send} busy={importing} />
-          {imported ? 'Já enviada para o CRM' : 'Enviar para CRM'}
+        <Button size="lg" onClick={onOpenConversation} disabled={!eligibility.allowed || importing}>
+          <MessageCircle aria-hidden="true" /> Enviar para Conversas
         </Button>
         <Button
-          variant="outline"
-          onClick={onOpenConversation}
-          disabled={!eligibility.allowed || importing}
+          size="lg"
+          onClick={onImport}
+          disabled={!eligibility.allowed || imported || importing}
+          // âmbar da marca com texto carbono (contraste ~10:1 nos dois temas)
+          className="bg-highlight text-highlight-foreground hover:bg-highlight/85"
         >
-          <MessageCircle aria-hidden="true" /> Abrir conversa
+          <ActionIcon icon={Layers} busy={importing} />
+          {imported ? 'Já está no CRM' : 'Mover para CRM'}
         </Button>
         {eligibility.allowed && (
           <p className="text-xs text-muted-foreground">
