@@ -1,6 +1,8 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSession } from '@/features/auth/hooks/use-session';
+import type { Role } from '@/lib/api/provisional';
 import {
   getAiStatus,
   getEvaluationTrend,
@@ -11,6 +13,7 @@ import {
   testAiProvider,
   uploadKnowledgeDocument,
 } from '../api/agente';
+import { permissionHint } from '../lib/permissions';
 
 export const agenteKeys = {
   status: ['agente', 'status'] as const,
@@ -52,3 +55,10 @@ export function useUploadKnowledgeDocument() {
 }
 
 export const useRunSimulation = () => useMutation({ mutationFn: runSimulation });
+
+/** Papel mínimo para uma ação: `hint` explica por que está bloqueada (null = liberada). */
+export function usePermission(min: Role) {
+  const session = useSession();
+  const hint = permissionHint(session.data?.role, min, session.isError);
+  return { allowed: hint === null, hint };
+}

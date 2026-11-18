@@ -5,6 +5,7 @@ import {
   CircleMinus,
   Clock,
   FlaskConical,
+  Lock,
   XCircle,
   type LucideIcon,
 } from 'lucide-react';
@@ -65,6 +66,32 @@ export function FictitiousNote({
     <p className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
       <FlaskConical className="size-3.5" aria-hidden="true" />
       {children}
+    </p>
+  );
+}
+
+/**
+ * Métrica sem fonte no contrato: mesmo texto do ErrorState com ROUTE_NOT_IN_CONTRACT, em tamanho
+ * de cartão. Nunca um número inventado, nem no modo demonstração.
+ */
+export function Unavailable({ reason }: { reason: string }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <p className="inline-flex items-center gap-1.5 text-sm font-semibold">
+        <Clock className="size-4 shrink-0" aria-hidden="true" /> Ainda não disponível
+      </p>
+      <p className="text-xs text-muted-foreground">{reason}</p>
+    </div>
+  );
+}
+
+/** Motivo visível (não só tooltip) de uma ação bloqueada pelo papel. */
+export function PermissionNote({ id, hint }: { id: string; hint: string | null }) {
+  if (!hint) return null;
+  return (
+    <p id={id} className="inline-flex items-start gap-1.5 text-xs text-muted-foreground">
+      <Lock className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+      {hint}
     </p>
   );
 }

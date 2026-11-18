@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { BookOpen, FileText, Upload } from 'lucide-react';
@@ -31,6 +31,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import {
   useKnowledgeDocuments,
+  usePermission,
   useUploadKnowledgeDocument,
 } from '@/features/agente/hooks/use-agente';
 import {
@@ -41,7 +42,7 @@ import {
 import { describeError } from '@/lib/api/errors';
 import { isMock } from '@/lib/env';
 import { formatRelative } from '@/lib/format';
-import { FictitiousNote, indexStatusStyle, knowledgeKindLabel } from './shared';
+import { FictitiousNote, PermissionNote, indexStatusStyle, knowledgeKindLabel } from './shared';
 
 function FieldError({ id, message }: { id: string; message?: string }) {
   if (!message) return null;
@@ -52,9 +53,22 @@ function FieldError({ id, message }: { id: string; message?: string }) {
   );
 }
 
-function UploadDialog({ onDone }: { onDone: (message: string) => void }) {
+/** POST /v1/knowledge/documents (admin+). Também é o "Atualizar playbook" (nova versão do PLAYBOOK). */
+export function UploadDialog({
+  onDone,
+  defaultKind = 'FAQ',
+  label = 'Enviar documento',
+  variant = 'default',
+}: {
+  onDone: (message: string) => void;
+  defaultKind?: KnowledgeDocumentInput['kind'];
+  label?: string;
+  variant?: 'default' | 'outline';
+}) {
   const [open, setOpen] = useState(false);
   const upload = useUploadKnowledgeDocument();
+  const { allowed, hint } = usePermission('admin');
+  const hintId = useId();
   const {
     register,
     control,
@@ -63,7 +77,7 @@ function UploadDialog({ onDone }: { onDone: (message: string) => void }) {
     formState: { errors },
   } = useForm<KnowledgeDocumentInput>({
     resolver: zodResolver(knowledgeDocumentSchema),
-    defaultValues: { title: '', kind: 'FAQ', content: '' },
+    defaultValues: { title: '', kind: defaultKind, content: '' },
   });
 
   const onSubmit = handleSubmit((values) =>
@@ -84,11 +98,19 @@ function UploadDialog({ onDone }: { onDone: (message: string) => void }) {
         if (!next) upload.reset();
       }}
     >
-      <DialogTrigger asChild>
-        <Button>
-          <AnimatedIcon icon={Upload} /> Enviar documento
-        </Button>
-      </DialogTrigger>
+      <div className="flex flex-col gap-1.5">
+        <DialogTrigger asChild>
+          <Button
+            variant={variant}
+            className="w-fit"
+            disabled={!allowed}
+            aria-describedby={hint ? hintId : undefined}
+          >
+            <AnimatedIcon icon={Upload} /> {label}
+          </Button>
+        </DialogTrigger>
+        <PermissionNote id={hintId} hint={hint} />
+      </div>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Enviar documento</DialogTitle>

@@ -18,9 +18,9 @@ const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString
 export const mockAiStatus: AiStatus = {
   engine: 'up',
   ollama: 'reachable',
-  model: 'llama3.1:8b',
-  embed_model: 'nomic-embed-text',
-  models: ['llama3.1:8b', 'nomic-embed-text', 'qwen2.5:7b'],
+  model: 'qwen3:8b',
+  embed_model: 'bge-m3',
+  models: ['qwen3:8b', 'bge-m3', 'qwen2.5:7b'],
   index: 'loaded',
 };
 
@@ -96,7 +96,7 @@ export const mockSimulationCases: SimulationCase[] = [
     classification: {
       schema_version: '1',
       run_id: simulationRunId(1),
-      model: 'llama3.1:8b',
+      model: 'qwen3:8b',
       intent: 'OPT_OUT',
       intent_confidence: 0.93,
       objections: [],
@@ -121,7 +121,7 @@ export const mockSimulationCases: SimulationCase[] = [
     classification: {
       schema_version: '1',
       run_id: simulationRunId(2),
-      model: 'llama3.1:8b',
+      model: 'qwen3:8b',
       intent: 'REQUEST_HUMAN',
       intent_confidence: 0.88,
       objections: [],
@@ -146,7 +146,7 @@ export const mockSimulationCases: SimulationCase[] = [
     classification: {
       schema_version: '1',
       run_id: simulationRunId(3),
-      model: 'llama3.1:8b',
+      model: 'qwen3:8b',
       intent: 'QUESTION_PRICE',
       intent_confidence: 0.81,
       objections: [{ type: 'PRICE', confidence: 0.64, evidence: 'quanto custa' }],
@@ -171,7 +171,7 @@ export const mockSimulationCases: SimulationCase[] = [
     classification: {
       schema_version: '1',
       run_id: simulationRunId(4),
-      model: 'llama3.1:8b',
+      model: 'qwen3:8b',
       intent: 'INTEREST',
       intent_confidence: 0.77,
       objections: [],
@@ -267,6 +267,8 @@ export const mockEvaluationTrend: EvaluationPoint[] = [
 export interface Playbook {
   rules: string[];
   objections: { objection: string; reply: string }[];
+  approach: string[];
+  qualification: string[];
   guardrails: GuardrailFlag[];
 }
 
@@ -293,6 +295,18 @@ export const mockPlaybook: Playbook = {
       reply:
         'Sem problema. Posso voltar a falar com você em outro momento? Se preferir, não envio mais mensagens.',
     },
+  ],
+  approach: [
+    'Abrir com o motivo do contato e a origem do dado, em uma frase.',
+    'Perguntar antes de apresentar: entender como o negócio atende clientes hoje.',
+    'Citar um exemplo do mesmo segmento que esteja na base de conhecimento.',
+    'Encerrar com uma pergunta simples, sem insistir quando não houver resposta.',
+  ],
+  qualification: [
+    'Tem site ou presença digital própria hoje?',
+    'Quem decide a contratação e qual é o momento do negócio?',
+    'Qual é o principal objetivo: mais clientes, agenda organizada ou catálogo?',
+    'Existe prazo ou evento que motive a mudança?',
   ],
   guardrails: [
     'PRICE_NOT_IN_CATALOG',
