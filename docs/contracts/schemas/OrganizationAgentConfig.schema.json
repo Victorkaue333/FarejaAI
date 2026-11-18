@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fareja.ai/contracts/v1/OrganizationAgentConfig.schema.json",
+  "title": "OrganizationAgentConfig",
+  "description": "Versão imutável do contexto da organização para o prompt universal (FR-AI-006/FR-ADMIN-002, Fase 1.4). Só dados da empresa: não há campo de regra, permissão, ferramenta, preço, desconto ou formato de saída. Preço, prazo e condições comerciais vêm só do CommercialCatalog. organization_id é sempre o da sessão (backend) e tem de ser igual ao da requisição ao AI Engine (senão 422 AGENT_CONFIG_ORG_MISMATCH). Espelhos: ai_engine/src/fareja_ai/prompting/org_config.py e backend/src/modules/agent-config/agent-config.schema.ts, que também aplicam a checagem léxica (preço/percentual/gratuidade e texto com cara de instrução) e o teto de 6000 caracteres somados.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "organization_id",
+    "config_version",
+    "profile",
+    "agent"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1"
+    },
+    "organization_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "config_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "company_name",
+        "company_presentation",
+        "services"
+      ],
+      "properties": {
+        "company_name": {
+          "$ref": "#/$defs/text80"
+        },
+        "company_presentation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "services": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 15,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Descrição para o agente de um serviço do catálogo. Nome, preço e prazo ficam só no CommercialCatalog (Agente C); aqui não há segundo formato de catálogo.",
+            "required": [
+              "service_id",
+              "description"
+            ],
+            "properties": {
+              "service_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "description": "Mesmo service_id do catálogo comercial v2 (CommercialCatalog, Agente C); o backend exige que exista no catálogo ao validar a versão."
+              },
+              "description": {
+                "$ref": "#/$defs/text200"
+              }
+            }
+          }
+        },
+        "target_audience": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "service_regions": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          }
+        },
+        "differentials": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "portfolio": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "title"
+            ],
+            "properties": {
+              "title": {
+                "$ref": "#/$defs/text80"
+              },
+              "description": {
+                "$ref": "#/$defs/text200"
+              }
+            }
+          }
+        }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent_name"
+      ],
+      "properties": {
+        "agent_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "tone": {
+          "type": "string",
+          "enum": [
+            "FORMAL",
+            "CORDIAL",
+            "DIRECT",
+            "CASUAL"
+          ],
+          "default": "CORDIAL"
+        },
+        "reply_length": {
+          "type": "string",
+          "enum": [
+            "SHORT",
+            "MEDIUM"
+          ],
+          "default": "SHORT"
+        },
+        "language": {
+          "const": "pt-BR",
+          "default": "pt-BR"
+        }
+      }
+    },
+    "handoff_triggers": {
+      "type": "array",
+      "description": "Gatilhos EXTRAS de transferência humana, aplicados pelo backend. Só acrescentam: opt-out, pedido de humano e intenção de compra são globais e não podem ser removidos.",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "DISCOUNT_REQUEST",
+          "CONTRACT_OR_PAYMENT",
+          "COMPLAINT",
+          "SCHEDULING",
+          "OUT_OF_CATALOG_SERVICE",
+          "TECHNICAL_OR_REGULATED"
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "text80": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "text200": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    }
+  }
+}

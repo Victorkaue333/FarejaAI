@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fareja.ai/contracts/v1/PromptRunMeta.schema.json",
+  "title": "PromptRunMeta",
+  "description": "Carimbo de versão de uma execução do AI Engine (FR-AI-006, Fase 1.4). Só metadados: nunca o texto do prompt, das mensagens ou das fontes. O backend grava em ai.ai_runs.prompt_meta (e prompt_template_version/org_config_version em colunas). Com prompt_sha256 + template_sha256 + org_config_version é possível reconstruir e conferir o prompt de sistema sem guardá-lo.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "model", "prompt_template_version", "template_sha256", "prompt_sha256", "knowledge"],
+  "properties": {
+    "run_id": { "type": "string", "format": "uuid", "description": "Igual ao run_id da resposta." },
+    "model": { "type": "string", "description": "Modelo do Ollama usado; \"none\" quando a resposta é texto fixo do sistema (STOP, HANDOFF, cliente)." },
+    "prompt_template_version": {
+      "type": "string",
+      "description": "universal@<N> (PROMPT_TEMPLATE=universal), responder-legacy@<sha12>, classifier-legacy@<sha12>, classifier-universal@<sha12> ou fixed-{stop,handoff,customer}@<sha12>."
+    },
+    "template_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "policies_version": { "type": ["string", "null"], "description": "ids@versões das agent_policies no prompt (ex.: politicas-agente@3); nulo no classificador." },
+    "org_config_version": { "type": ["integer", "null"], "minimum": 1, "description": "Versão de ai.agent_configs usada NO PROMPT (nula no modo legacy ou sem config)." },
+    "prompt_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Hash do prompt de sistema montado (sem mensagens do contato)." },
+    "playbook_version": { "type": ["string", "null"] },
+    "knowledge": {
+      "type": "array",
+      "description": "Todo o conhecimento recuperado que entrou no prompt (ids e versões, sem texto).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["document_id", "document_version", "chunk_id"],
+        "properties": {
+          "document_id": { "type": "string" },
+          "document_version": { "type": "integer", "minimum": 1 },
+          "chunk_id": { "type": "string" }
+        }
+      }
+    }
+  }
+}

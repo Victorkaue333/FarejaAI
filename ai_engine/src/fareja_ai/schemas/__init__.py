@@ -10,6 +10,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from fareja_ai.prompting.org_config import OrganizationAgentConfig
+
 Score = Annotated[float, Field(ge=0, le=1)]
 
 
@@ -68,6 +70,16 @@ class GuardrailFlag(StrEnum):
     PERSONAL_DATA = "PERSONAL_DATA"
     OFF_TOPIC = "OFF_TOPIC"
     LOW_CONFIDENCE = "LOW_CONFIDENCE"
+    DISCOUNT_OR_PROMO = "DISCOUNT_OR_PROMO"
+
+
+class CustomerTopic(StrEnum):
+    """Assunto de mensagem de cliente (pós-venda, Fase 1.4). Só com `context.customer`."""
+
+    SUPPORT = "SUPPORT"
+    PROJECT_CHANGE = "PROJECT_CHANGE"
+    NEW_SERVICE = "NEW_SERVICE"
+    GENERAL = "GENERAL"
 
 
 class Collection(StrEnum):
@@ -83,6 +95,27 @@ class Collection(StrEnum):
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+# ---- Carimbo de versão por execução (só metadados; vai para ai.ai_runs.prompt_meta) ----
+
+
+class KnowledgeRef(Strict):
+    document_id: str
+    document_version: int = Field(ge=1)
+    chunk_id: str
+
+
+class PromptRunMeta(Strict):
+    run_id: UUID
+    model: str
+    prompt_template_version: str  # "universal@1", "responder-legacy@<sha12>", "classifier-…", "fixed-…"
+    template_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    policies_version: str | None = None  # ids@versões das agent_policies usadas
+    org_config_version: int | None = Field(default=None, ge=1)  # config da org usada no prompt
+    prompt_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    playbook_version: str | None = None
+    knowledge: list[KnowledgeRef]  # tudo que foi recuperado e entrou no prompt
 
 
 # ---- AIClassification ----
@@ -113,6 +146,8 @@ class AIClassification(Strict):
     rationale: str | None = Field(default=None, max_length=500)
     language: str
     latency_ms: int | None = Field(default=None, ge=0)
+    customer_topic: CustomerTopic | None = None
+    prompt_meta: PromptRunMeta | None = None
 
 
 # ---- SuggestedReply ----
@@ -135,6 +170,7 @@ class SuggestedReply(Strict):
     citations: list[Citation]
     guardrail_flags: list[GuardrailFlag]
     requires_human_review: bool
+    prompt_meta: PromptRunMeta | None = None
 
 
 # ---- Requests (openapi.ai-engine.v1.yaml) ----
@@ -151,6 +187,7 @@ class CommercialContext(BaseModel):
     niche: str | None = Field(default=None, max_length=80)  # prioriza niche_arguments na recuperação
     conversation_summary: str | None = Field(default=None, max_length=1500)
     known_objections: list[str] = Field(default_factory=list, max_length=10)
+    customer: bool = False  # cliente (pós-venda): nunca rascunho comercial
 
 
 class ClassifyRequest(BaseModel):
@@ -159,12 +196,32 @@ class ClassifyRequest(BaseModel):
     message: Message
     history: list[Message] = Field(default_factory=list, max_length=20)
     context: CommercialContext | None = None
+    agent_config: OrganizationAgentConfig | None = (
+        None  # versão ativa da org (backend); ausente = sem cadastro
+    )
 
 
 class CatalogItem(BaseModel):
     service_id: str
     name: str
     price_text: str | None = None
+    lead_time_text: str | None = Field(default=None, max_length=120)  # único lugar de onde sai prazo
+
+
+class DiscountPolicy(Strict):
+    max_percent: float = Field(gt=0, le=100)
+    condition: str = Field(min_length=3, max_length=200)
+
+
+class FreeOffer(Strict):
+    description: str = Field(min_length=3, max_length=120)
+
+
+class CommercialTerms(Strict):
+    """Condições autorizadas pelo dono (app_settings.service_catalog v2). Ausente = nenhuma."""
+
+    discount_policy: DiscountPolicy | None = None
+    free_offers: list[FreeOffer] = Field(default_factory=list, max_length=20)
 
 
 class SuggestRequest(BaseModel):
@@ -175,6 +232,8 @@ class SuggestRequest(BaseModel):
     playbook_version: str
     context: CommercialContext | None = None
     catalog: list[CatalogItem] = Field(default_factory=list)
+    commercial_terms: CommercialTerms | None = None
+    agent_config: OrganizationAgentConfig | None = None
 
 
 class IndexDocument(BaseModel):
@@ -220,6 +279,8 @@ class SimulationRequest(BaseModel):
     organization_id: UUID
     playbook_version: str | None = None  # ausente = versão mais recente
     catalog: list[CatalogItem] = Field(default_factory=list)  # ausente = vazio (preço vira flag)
+    commercial_terms: CommercialTerms | None = None
+    agent_config: OrganizationAgentConfig | None = None  # versão simulada (rascunho, no onboarding)
     scenarios: list[Scenario]
 
 

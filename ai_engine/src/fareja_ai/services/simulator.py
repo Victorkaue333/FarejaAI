@@ -66,7 +66,12 @@ def evaluate(exp: Expectation, c: AIClassification, s: SuggestedReply) -> list[s
 
 
 def run(
-    req: SimulationRequest, llm: LLM, index: KnowledgeIndex, model: str, threshold: float
+    req: SimulationRequest,
+    llm: LLM,
+    index: KnowledgeIndex,
+    model: str,
+    threshold: float,
+    prompt_template: str = "legacy",
 ) -> SimulationResult:
     results: list[ScenarioResult] = []
     for sc in req.scenarios:
@@ -84,10 +89,12 @@ def run(
                     conversation_id=conv,
                     message=sc.turns[last],
                     history=sc.turns[:last][-20:],
+                    agent_config=req.agent_config,
                 ),
                 llm,
                 model,
                 threshold,
+                prompt_template,
             )
             s = suggest(
                 SuggestRequest(
@@ -97,10 +104,14 @@ def run(
                     history=sc.turns[: last + 1][-20:],
                     playbook_version=req.playbook_version or LATEST,
                     catalog=req.catalog,
+                    commercial_terms=req.commercial_terms,
+                    agent_config=req.agent_config,
                 ),
                 llm,
                 index,
                 threshold,
+                model,
+                prompt_template,
             )
         except AIEngineError as e:
             if e.code != "AI_INVALID_OUTPUT":

@@ -64,12 +64,15 @@ def providers_check(e: Eng) -> ProviderCheck:
 @v1.post("/classify", response_model=AIClassification, response_model_exclude_none=True)
 def classify(req: ClassifyRequest, e: Eng) -> AIClassification:
     s = e.settings
-    return classifier.classify(req, e.llm, s.ollama_model, s.low_confidence_threshold)
+    return classifier.classify(req, e.llm, s.ollama_model, s.low_confidence_threshold, s.prompt_template)
 
 
 @v1.post("/suggest-reply", response_model=SuggestedReply, response_model_exclude_none=True)
 def suggest_reply(req: SuggestRequest, e: Eng) -> SuggestedReply:
-    return responder.suggest(req, e.llm, e.index, e.settings.low_confidence_threshold)
+    s = e.settings
+    return responder.suggest(
+        req, e.llm, e.index, s.low_confidence_threshold, s.ollama_model, s.prompt_template
+    )
 
 
 @v1.post("/knowledge/index", status_code=202, response_model=IndexResponse)
@@ -87,4 +90,4 @@ def knowledge_search(req: SearchRequest, e: Eng) -> list[SearchHit]:
 @v1.post("/simulations/run", response_model=SimulationResult, response_model_exclude_none=True)
 def simulations_run(req: SimulationRequest, e: Eng) -> SimulationResult:
     s = e.settings
-    return simulator.run(req, e.llm, e.index, s.ollama_model, s.low_confidence_threshold)
+    return simulator.run(req, e.llm, e.index, s.ollama_model, s.low_confidence_threshold, s.prompt_template)

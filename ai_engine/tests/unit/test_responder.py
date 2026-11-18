@@ -76,9 +76,11 @@ def test_respond_with_playbook_citation(client: TestClient, llm: FakeLLM) -> Non
     assert not body["requires_human_review"]
     price_book = next(b for b in load_set("1") if b.id == "objecao-preco")
     assert [c["document_id"] for c in body["citations"]] == [price_book.document_id]  # fonte 99 ignorada
-    _, user = llm.calls[0]
-    assert "objecao-instagram" not in user  # só o playbook da objeção detectada (+ políticas)
-    assert "Playbook politicas-agente" in user
+    system, user = llm.calls[0]
+    assert "objecao-instagram" not in user  # só o playbook da objeção detectada
+    # Políticas vêm do arquivo versionado no prompt do sistema, nunca como FONTE recuperada (S3).
+    assert "Playbook politicas-agente" not in user and "agent_policies" not in user
+    assert "POLÍTICAS OBRIGATÓRIAS (politicas-agente v3)" in system
 
 
 def test_invented_price_is_flagged_and_downgraded(client: TestClient, llm: FakeLLM) -> None:
