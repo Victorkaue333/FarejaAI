@@ -28,7 +28,11 @@ export interface DecisionInput {
   optOut?: OptOutVerdict;
   /** Validador comercial do backend sobre o rascunho (catálogo da org; não confia nas flags do engine). */
   commercial?: CommercialCheck | null;
+  /** Pós-venda (B3): lead cliente (WON) ou número de mais de um lead → só humano, nunca rascunho. */
+  humanOnly?: HumanOnlySignal | null;
 }
+
+export type HumanOnlySignal = 'POST_SALE' | 'AMBIGUOUS_CONTACT';
 
 export interface Decision {
   action: AgentAction;
@@ -38,6 +42,8 @@ export interface Decision {
   optOut?: boolean;
   /** WAIT com rascunho para revisão humana (regras 5 e 7, e rebaixamento). */
   draft?: boolean;
+  /** Vai para a notificação do handoff (pós-venda/contato ambíguo). */
+  signal?: HumanOnlySignal;
   reason: string;
 }
 
@@ -57,6 +63,12 @@ export function decide(i: DecisionInput): Decision {
   // Possível opt-out (ambíguo): humano decide; nunca suprime sozinho, nunca deixa a IA responder.
   if (i.optOut === 'POSSIBLE_OPT_OUT') {
     return { action: 'HANDOFF', rule: 3, handoffReason: 'POLICY_BLOCK', reason: 'possível opt-out: revisão humana' };
+  }
+  // Cliente com negócio ganho (ou número de mais de um lead): não volta ao funil, a IA não redige; humano atende.
+  if (i.humanOnly) {
+    const reason =
+      i.humanOnly === 'POST_SALE' ? 'cliente (negócio ganho): atendimento humano' : 'número de mais de um lead';
+    return { action: 'HANDOFF', rule: 3, handoffReason: i.humanOnly, signal: i.humanOnly, reason };
   }
   // 3. Pedido de humano ou intenção de compra → HANDOFF.
   if (i.classification?.signals.requests_human) {

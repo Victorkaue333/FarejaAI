@@ -106,6 +106,7 @@ export const guardrailLabel: Record<GuardrailFlag, string> = {
   PERSONAL_DATA: 'Dado pessoal',
   OFF_TOPIC: 'Fora do assunto',
   LOW_CONFIDENCE: 'Baixa confiança',
+  DISCOUNT_OR_PROMO: 'Desconto ou condição não autorizada',
 };
 
 export const agentActionLabel: Record<AgentAction, string> = {
@@ -122,4 +123,6 @@ export const handoffReasonLabel: Record<HandoffReason, string> = {
   POLICY_BLOCK: 'Bloqueio de política',
   AI_UNAVAILABLE: 'IA indisponível',
   MANUAL: 'Manual',
+  POST_SALE: 'Cliente — pós-venda',
+  AMBIGUOUS_CONTACT: 'Número de mais de um lead',
 };

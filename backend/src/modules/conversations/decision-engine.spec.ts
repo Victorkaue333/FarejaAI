@@ -171,3 +171,29 @@ describe('motor de decisão AgentAction', () => {
     expect(decide(base({ conversationState: 'AUTOMATION_PAUSED', aiFailed: true, classification: null })).rule).toBe(2);
   });
 });
+
+describe('pós-venda (B3): cliente WON ou número de mais de um lead', () => {
+  it.each(['POST_SALE', 'AMBIGUOUS_CONTACT'] as const)(
+    '%s → HANDOFF com motivo próprio (regra 3), nunca rascunho',
+    (h) => {
+      // Mesmo com IA saudável e tudo favorável a RESPOND.
+      const d = decide(base({ humanOnly: h }));
+      expect(d).toMatchObject({ action: 'HANDOFF', rule: 3, handoffReason: h, signal: h });
+      expect(d.draft).toBeUndefined();
+      // Antes da regra 4: IA fora não vira AI_UNAVAILABLE nem pede rascunho.
+      expect(decide(base({ humanOnly: h, classification: null, suggestion: null, aiFailed: true }))).toMatchObject({
+        rule: 3,
+        handoffReason: h,
+      });
+    },
+  );
+  it('opt-out vence o pós-venda; conversa fora de AI_ACTIVE continua regra 2', () => {
+    expect(decide(base({ humanOnly: 'POST_SALE', optOut: 'OPT_OUT' }))).toMatchObject({ action: 'STOP', rule: 1 });
+    expect(decide(base({ humanOnly: 'POST_SALE', classification: signals({ opt_out: true }) })).action).toBe('STOP');
+    expect(decide(base({ humanOnly: 'POST_SALE', suppressed: true })).rule).toBe(1);
+    expect(decide(base({ humanOnly: 'POST_SALE', conversationState: 'HUMAN_ACTIVE' }))).toMatchObject({
+      action: 'WAIT',
+      rule: 2,
+    });
+  });
+});

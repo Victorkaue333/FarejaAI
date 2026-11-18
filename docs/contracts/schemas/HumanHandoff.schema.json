@@ -13,7 +13,8 @@
     "lead_id": { "type": "string", "format": "uuid" },
     "reason": {
       "type": "string",
-      "enum": ["REQUESTED_BY_CONTACT", "PURCHASE_INTENT", "LOW_CONFIDENCE", "POLICY_BLOCK", "AI_UNAVAILABLE", "MANUAL"]
+      "enum": ["REQUESTED_BY_CONTACT", "PURCHASE_INTENT", "LOW_CONFIDENCE", "POLICY_BLOCK", "AI_UNAVAILABLE", "MANUAL", "POST_SALE", "AMBIGUOUS_CONTACT"],
+      "description": "POST_SALE: cliente (lead WON ou oportunidade WON) escreveu, atendimento humano pós-venda. AMBIGUOUS_CONTACT: número associado a mais de um lead, humano confirma a empresa."
     },
     "triggered_by": {
       "type": "object",

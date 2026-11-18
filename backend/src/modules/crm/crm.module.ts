@@ -118,16 +118,19 @@ export class CrmService {
     return { items, counts, next_cursor: rows.length > q.limit ? (items.at(-1)?.id ?? null) : null };
   }
 
-  /** Abre oportunidade para lead REPLIED (avança para INTERESTED pela FSM) ou INTERESTED. */
+  /**
+   * Abre oportunidade para lead REPLIED (avança para INTERESTED pela FSM) ou INTERESTED. Cliente (lead WON):
+   * oportunidade nova por humano sales+ (pós-venda, B3); o lead continua WON, fora do funil.
+   */
   async create(actor: Actor, b: z.infer<typeof CreateBody>) {
     return this.db.$transaction(async (tx) => {
       const lead = await tx.lead.findFirst({ where: { id: b.lead_id, organizationId: actor.organizationId } });
       if (!lead) throw notFound('Lead');
-      if (lead.status !== 'REPLIED' && lead.status !== 'INTERESTED') {
+      if (lead.status !== 'REPLIED' && lead.status !== 'INTERESTED' && lead.status !== 'WON') {
         throw new AppError(
           409,
           'OPPORTUNITY_LEAD_STATUS_INVALID',
-          `Oportunidade exige lead REPLIED ou INTERESTED (atual: ${lead.status}).`,
+          `Oportunidade exige lead REPLIED, INTERESTED ou WON (atual: ${lead.status}).`,
         );
       }
       if (lead.status === 'REPLIED') {
@@ -168,7 +171,7 @@ export class CrmService {
         action: 'opportunity.created',
         targetType: 'opportunity',
         targetId: o.id,
-        payload: { lead_id: lead.id },
+        payload: { lead_id: lead.id, for_client: lead.status === 'WON' },
       });
       return oppView(o);
     });
@@ -199,7 +202,8 @@ export class CrmService {
             stage: { notIn: ['WON', 'LOST'] },
           },
         })) > 0;
-      if (o.lead.status !== target && !otherOpen) {
+      // Cliente (lead WON) não volta ao funil: estágios de outras oportunidades não mexem no lead.
+      if (o.lead.status !== target && !otherOpen && o.lead.status !== 'WON') {
         await this.leads.transition(
           {
             organizationId: actor.organizationId,
