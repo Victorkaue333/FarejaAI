@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fareja.ai/contracts/v1/AIClassification.schema.json",
+  "title": "AIClassification",
+  "description": "Resultado da classificação de uma mensagem recebida pelo AI Engine. É sugestão: o backend registra em ai.ai_runs e decide a ação.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "run_id", "model", "intent", "intent_confidence", "objections", "signals", "language"],
+  "properties": {
+    "schema_version": { "const": "1" },
+    "run_id": { "type": "string", "format": "uuid" },
+    "model": { "type": "string", "description": "Identificador do modelo Ollama usado, ex.: valor de OLLAMA_MODEL." },
+    "intent": {
+      "type": "string",
+      "enum": [
+        "GREETING",
+        "QUESTION_SERVICE",
+        "QUESTION_PRICE",
+        "INTEREST",
+        "OBJECTION",
+        "REQUEST_HUMAN",
+        "PURCHASE_INTENT",
+        "OPT_OUT",
+        "NOT_INTERESTED",
+        "OUT_OF_SCOPE",
+        "UNKNOWN"
+      ]
+    },
+    "intent_confidence": { "type": "number", "minimum": 0, "maximum": 1, "description": "Confiança declarada pelo modelo; NÃO é probabilidade calibrada." },
+    "objections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "confidence"],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["PRICE", "NO_BUDGET", "TIMING", "TRUST", "ALREADY_HAS_SITE", "ALREADY_HAS_SOCIAL", "ALREADY_HAS_PROVIDER", "NO_NEED", "DECISION_MAKER", "OTHER"]
+          },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+          "evidence": { "type": "string", "maxLength": 280, "description": "Trecho literal da mensagem que sustenta a objeção." }
+        }
+      }
+    },
+    "signals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requests_human", "opt_out", "purchase_intent"],
+      "properties": {
+        "requests_human": { "type": "boolean" },
+        "opt_out": { "type": "boolean" },
+        "purchase_intent": { "type": "boolean" }
+      }
+    },
+    "suggested_stage": {
+      "anyOf": [{ "$ref": "LeadStatus.schema.json" }, { "type": "null" }],
+      "description": "Estágio que a conversa sugere. Apenas sugestão: transições são do backend."
+    },
+    "recommended_action": { "$ref": "AgentAction.schema.json", "description": "Recomendação (HANDOFF para contratação/pedido de humano, STOP para não contato). O backend decide." },
+    "rationale": { "type": "string", "maxLength": 500, "description": "Justificativa operacional curta, sem dados pessoais." },
+    "language": { "type": "string", "description": "BCP 47, esperado pt-BR." },
+    "latency_ms": { "type": "integer", "minimum": 0 }
+  }
+}

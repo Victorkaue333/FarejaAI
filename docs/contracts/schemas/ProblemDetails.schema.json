@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fareja.ai/contracts/v1/ProblemDetails.schema.json",
+  "title": "ProblemDetails",
+  "description": "Erro padronizado (RFC 9457, sucessora da RFC 7807). Nunca contém PII, segredos ou stack trace.",
+  "type": "object",
+  "required": ["type", "title", "status", "code", "requestId"],
+  "properties": {
+    "type": { "type": "string", "format": "uri-reference" },
+    "title": { "type": "string" },
+    "status": { "type": "integer", "minimum": 400, "maximum": 599 },
+    "detail": { "type": "string" },
+    "code": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]+$", "description": "Código estável, ex.: LEAD_TRANSITION_INVALID." },
+    "requestId": { "type": "string" },
+    "details": { "type": "array", "items": { "type": "object" } }
+  }
+}

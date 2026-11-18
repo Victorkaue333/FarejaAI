@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fareja.ai/contracts/v1/ProspectingSearch.schema.json",
+  "title": "ProspectingSearch",
+  "description": "Busca de prospecção em duas etapas: estimativa (sem chamada ao Google) e execução confirmada em job. Valores monetários vêm da tabela de preços configurada pelo admin a partir da tabela oficial; o contrato não fixa preços.",
+  "$defs": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["segment", "city", "radius_m", "max_calls"],
+      "properties": {
+        "segment": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "radius_m": { "type": "integer", "minimum": 500, "maximum": 50000 },
+        "max_calls": { "type": "integer", "minimum": 1, "maximum": 21, "description": "Teto de chamadas searchText (grade de 7 pontos × 3 páginas no máximo)." }
+      }
+    },
+    "estimate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["estimate_id", "request", "calls_planned", "sku", "field_mask", "expires_at"],
+      "properties": {
+        "estimate_id": { "type": "string", "format": "uuid" },
+        "request": { "$ref": "#/$defs/request" },
+        "calls_planned": { "type": "integer", "minimum": 1 },
+        "sku": { "type": "string", "description": "SKU da Places API correspondente à field mask (ex.: Text Search Pro). Confirmar na tabela oficial vigente." },
+        "field_mask": { "type": "array", "items": { "type": "string" } },
+        "estimated_cost": {
+          "type": ["object", "null"],
+          "description": "null quando a organização não configurou tabela de preços.",
+          "additionalProperties": false,
+          "required": ["amount", "currency", "price_table_version"],
+          "properties": {
+            "amount": { "type": "number", "minimum": 0 },
+            "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+            "price_table_version": { "type": "string" }
+          }
+        },
+        "daily_budget_remaining_calls": { "type": ["integer", "null"], "minimum": 0 },
+        "simulated": { "type": "boolean", "description": "true quando a busca usará a Places simulada (sem chave): sem chamada real e sem custo." },
+        "expires_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "estimate_id", "status", "calls_made", "candidates_count", "created_at"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "estimate_id": { "type": "string", "format": "uuid" },
+        "status": { "type": "string", "enum": ["QUEUED", "RUNNING", "COMPLETED", "FAILED", "CANCELLED", "BUDGET_EXCEEDED"] },
+        "calls_made": { "type": "integer", "minimum": 0 },
+        "candidates_count": { "type": "integer", "minimum": 0 },
+        "new_count": { "type": "integer", "minimum": 0, "description": "Empresas nunca trabalhadas pela organização (FR-LEAD-005)." },
+        "filtered_count": { "type": "integer", "minimum": 0, "description": "Empresas já prospectadas, removidas da lista padrão." },
+        "uncertain_count": { "type": "integer", "minimum": 0, "description": "Possíveis duplicatas aguardando revisão humana." },
+        "simulated": { "type": "boolean", "description": "true quando a execução usou a Places simulada." },
+        "filtered_by_reason": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0 },
+          "description": "Contagem por exclusion_reason de LeadCandidate."
+        },
+        "error": { "type": ["string", "null"] },
+        "created_at": { "type": "string", "format": "date-time" },
+        "finished_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    }
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/estimate" },
+    { "$ref": "#/$defs/run" }
+  ]
+}

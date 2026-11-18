@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fareja.ai/contracts/v1/LeadStatus.schema.json",
+  "title": "LeadStatus",
+  "description": "Estado do lead no funil comercial. Transições são validadas exclusivamente pelo backend (ver docs/contracts/README.md#leadstatus). OPTED_OUT é terminal e irreversível.",
+  "type": "string",
+  "enum": [
+    "NEW",
+    "RESEARCHED",
+    "QUALIFIED",
+    "CONTACT_ALLOWED",
+    "CONTACTED",
+    "REPLIED",
+    "INTERESTED",
+    "PROPOSAL",
+    "WON",
+    "LOST",
+    "OPTED_OUT"
+  ]
+}

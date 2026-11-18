@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fareja.ai/contracts/v1/ConversationState.schema.json",
+  "title": "ConversationState",
+  "description": "Estado de automação de uma conversa. Somente AI_ACTIVE permite que o backend avalie uma sugestão do agente; todos os demais estados bloqueiam envio automático.",
+  "type": "string",
+  "enum": [
+    "AI_ACTIVE",
+    "AUTOMATION_PAUSED",
+    "HUMAN_PENDING",
+    "HUMAN_ACTIVE",
+    "CLOSED"
+  ]
+}

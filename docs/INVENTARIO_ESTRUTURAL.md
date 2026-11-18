@@ -1,0 +1,863 @@
+# Inventário estrutural dos documentos recebidos
+
+Esta relação preserva **todos os títulos na ordem e nível originais**, incluindo os que não têm correspondência direta com a atividade da Fareja.AI. A versão original completa de cada documento está em `templates_originais/`.
+
+## PROJECT_CONTEXT.md
+- Origem: `PROJECT_CONTEXT(6).md`
+- Títulos no original: 9
+- Títulos na adaptação: 9
+- Ordem e hierarquia preservadas: sim
+
+- `# PROJECT_CONTEXT — Glipy Travel`
+- `## Problema`
+- `## Para quem`
+- `## Proposta de valor`
+- `## Objetivos de negócio`
+- `## Hipóteses a validar`
+- `## Métricas de sucesso`
+- `## Escopo`
+- `## Riscos e dependências`
+
+## README.md
+- Origem: `README(10).md`
+- Títulos no original: 26
+- Títulos na adaptação: 26
+- Ordem e hierarquia preservadas: sim
+
+- `#  Glipy Travel - O app de viagens que conecta pessoas pelo mesmo destino e datas, com segurança ativa e roteiros por IA`
+- `## 🧭 Visão geral:`
+- `## ✅ Pré-requisitos:`
+- `## 🏗️ Arquitetura:`
+- `### Diagramas:`
+- `## Stack do Projeto:`
+- `## 📂 Estrutura de pastas:`
+- `## ⚙️ Setup local detalhado:`
+- `### 0️⃣ Pré-requisitos`
+- `### 1️⃣ Clone`
+- `### 2️⃣ Instalação`
+- `### 3️⃣ Variáveis de ambiente (são 3 arquivos)`
+- `### 4️⃣ Containers (Postgres + Redis + Mailhog)`
+- `### 5️⃣ Banco de dados (Prisma)`
+- `### 6️⃣ Build dos packages compartilhados`
+- `### 7️⃣ Rodar`
+- `### 8️⃣ Verificação`
+- `## 📋 Comandos úteis:`
+- `### Raiz (orquestração Turborepo)`
+- `### API (\`apps/backend\`) — \`pnpm --filter backend <script>\``
+- `### IA (\`apps/ai_engine\`) — Python, comandos via \`uv\``
+- `### Web (\`apps/frontend\`) — \`pnpm --filter frontend <script>\``
+- `### Database (\`database\`) — \`pnpm --filter @glipy/database <script>\``
+- `### Docker`
+- `## 📖 Documentação:`
+- `### Ordem de leitura (aprofundamento)`
+
+## docs/AGENTS.md
+- Origem: `AGENTS(6).md`
+- Títulos no original: 10
+- Títulos na adaptação: 10
+- Ordem e hierarquia preservadas: sim
+
+- `# AGENTS.md — Glipy Travel`
+- `## 1. Antes de agir`
+- `## 2. Mapa do repositório`
+- `## 3. Comandos`
+- `## 4. Regras inegociáveis`
+- `## 5. Orquestração (subagentes)`
+- `## 6. Git`
+- `## 7. Armadilhas do ambiente`
+- `## 8. Skills e hooks versionados`
+- `## 9. Ao terminar`
+
+## CLAUDE.md
+- Origem: `CLAUDE(6).md`
+- Títulos no original: 16
+- Títulos na adaptação: 16
+- Ordem e hierarquia preservadas: sim
+
+- `# CLAUDE.md — Glipy Travel`
+- `## Mapa do código (graphify) — consulte ANTES de ler o repositório`
+- `## Identidade do projeto`
+- `## Estado atual`
+- `## Stack`
+- `## Comandos essenciais`
+- `## Estrutura`
+- `## Decisões fixas (não rediscutir sem aval Victor + Jhonata)`
+- `## Convenções`
+- `## Feature nova — comece SEMPRE por aqui`
+- `## Documentação de referência`
+- `## Orquestração de agentes (IA)`
+- `### Distribuição de modelos`
+- `### Delegação`
+- `## Nunca faça (guardrails)`
+- `## Ao terminar trabalho relevante`
+
+## docs/API.md
+- Origem: `API(6).md`
+- Títulos no original: 32
+- Títulos na adaptação: 32
+- Ordem e hierarquia preservadas: sim
+
+- `# API — Glipy Travel`
+- `## Visão geral`
+- `## Autenticação`
+- `## Convenções`
+- `## Endpoints`
+- `### \`auth\` — \`/v1/auth\``
+- `#### Exemplo detalhado — POST \`/v1/auth/register\``
+- `### \`health\` — \`/v1/health\``
+- `### \`users\` — \`/v1/users\``
+- `### \`trust\` — \`/v1/trust\``
+- `### \`match\` — \`/v1/match\` — **Silver+**`
+- `### \`travel\` — intents, checklist, wishlist, summary`
+- `### \`forums\` — \`/v1/forums\``
+- `### \`social\` — posts, comentários, votos, denúncias, feed`
+- `### \`groups\` — \`/v1/groups\``
+- `### \`events\` — \`/v1/events\``
+- `### \`messaging\` — \`/v1/conversations\``
+- `### \`notifications\` — \`/v1/notifications\``
+- `### \`discover\` · \`search\` · \`map\` · \`geo\` · \`listings\``
+- `### \`stories\` — \`/v1/stories\``
+- `### \`ai\` — \`/v1/ai\``
+- `### \`translation\` — \`/v1/translation\` (tradução contextual · RAG)`
+- `### \`content-translation\` — \`/v1/content\` (M38 · [ADR-43](DECISIONS.md#adr-43))`
+- `### \`miles\` — \`/v1/miles\``
+- `### \`safety\` — \`/v1/safety\``
+- `### \`legal\` — \`/v1/legal\` (M83 · [ADR-61](DECISIONS.md#adr-61))`
+- `### \`admin\` — \`/v1/admin\` (guard \`Admin\`, \`Mod\` onde indicado)`
+- `### WebSocket — chat em tempo real`
+- `### Exemplos de uso`
+- `## Erros`
+- `### 429 — contrato de rate limit`
+- `## Planejado (SDD §7) × implementado`
+
+## docs/ARCHITECTURE.md
+- Origem: `ARCHITECTURE(6).md`
+- Títulos no original: 9
+- Títulos na adaptação: 9
+- Ordem e hierarquia preservadas: sim
+
+- `# ARCHITECTURE — Glipy Travel`
+- `## Visão geral`
+- `## Diagrama de componentes`
+- `## Camadas e responsabilidades`
+- `### Canais de distribuição`
+- `## Integrações externas`
+- `## Decisões-chave`
+- `## Estratégia de escala`
+- `### Evolução planejada: M88 → M89 → M90 (15/set/2026)`
+
+## docs/CHANGELOG.md
+- Origem: `CHANGELOG(6).md`
+- Títulos no original: 33
+- Títulos na adaptação: 33
+- Ordem e hierarquia preservadas: sim
+
+- `# Changelog — Glipy Travel`
+- `## [Não publicado][Não publicado]`
+- `### Adicionado`
+- `### Alterado`
+- `### Removido`
+- `### Corrigido`
+- `### Depreciado`
+- `### Corrigido`
+- `### Segurança`
+- `### Adicionado`
+- `### Corrigido`
+- `### Adicionado`
+- `### Alterado`
+- `### Adicionado`
+- `### Alterado`
+- `### Corrigido`
+- `### Removido`
+- `### Segurança`
+- `### Corrigido`
+- `### Alterado`
+- `### Corrigido`
+- `### Adicionado`
+- `### Segurança`
+- `### Alterado`
+- `### Segurança`
+- `### Corrigido`
+- `### Alterado`
+- `### Removido`
+- `## [0.1.0][0.1.0] - 2026-07-09`
+- `### Adicionado`
+- `### Alterado`
+- `### Removido`
+- `## Convenções`
+
+## docs/DATABASE.md
+- Origem: `DATABASE(6).md`
+- Títulos no original: 14
+- Títulos na adaptação: 14
+- Ordem e hierarquia preservadas: sim
+
+- `# DATABASE — Glipy Travel`
+- `## Visão geral`
+- `## Diagrama entidade-relacionamento`
+- `### Schema \`core\``
+- `### Schema \`travel\` (visão por domínio)`
+- `### Schemas \`pay\` e \`business\``
+- `## Tabelas`
+- `### core.users`
+- `### pay.miles_ledger`
+- `### travel.travel_intents`
+- `## Relações`
+- `## Índices`
+- `## Migrações`
+- `## Políticas de acesso (RLS)`
+
+## docs/DECISIONS.md
+- Origem: `DECISIONS(6).md`
+- Títulos no original: 405
+- Títulos na adaptação: 405
+- Ordem e hierarquia preservadas: sim
+
+- `# DECISIONS — Glipy Travel`
+- `## Índice`
+- `## ADR-01 — Monolito modular NestJS (não microservices)`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-02 — Supabase Auth como provider de identidade`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-03 — PostgreSQL único com schemas por produto`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-04 — Busca via Postgres FTS neste ciclo`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-05 — Socket.io com adapter Redis`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-06 — Web mobile-first + PWA; React Native pós-ciclo`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-07 — Providers críticos atrás de interfaces`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-08 — Infra mínima do beta: Supabase + Railway + Vercel`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-09 — Login por identificador (email OU username)`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-10 — Design system derivado do brand sheet`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-11 — Next.js 14 Pages Router (migração de App Router)`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-12 — Acesso walled-garden (toda rota exige auth)`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-13 — Superfícies dark em grafite neutro`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-14 — Mapa de Viajantes + Roteiros com IA aprovados para MVP de demo`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-15 — Identidade do ecossistema: projeto Supabase único + claims JWT`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-16 — Milhas: ledger append-only em \`pay.miles_ledger\``
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-17 — Deploy da API migra de Railway para Coolify`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-18 — Mapa: provider Google Maps Platform + catálogo geo estático`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-19 — Idade mínima 18+ no beta`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-20 — IA de roteiros com dois providers e fallback automático`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-21 — Filtrar por campo privado exige opt-in explícito (Mapa: gênero/orientação)`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-22 — \`@next/bundle-analyzer\` como devDependency opcional`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-23 — SMS do SOS migra de Twilio para Bird (ex-MessageBird)`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-24 — Foto do contato de emergência vai para bucket privado, nunca público`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-25 — Front sai da Vercel; todo o stack roda na Coolify`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-26 — Recuperação de 2FA desliga o fator, não eleva a sessão; SMS não recupera conta`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-27 — Contato de emergência deixa de exigir 2FA no MVP`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-28 — Anexo de mensagem é uma coluna tipada; áudio e documento vão para bucket privado`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-29 — Presença online é visível só para quem já conversa com você, e tem opt-out`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-30 — Mensagem de estranho vai para Solicitações (revisa o FR-MSG-03)`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-31 — Serviço Python \`ai_engine\` para cargas de IA, sempre atrás do NestJS`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-32 — RAG com pgvector no Postgres: retrieval no NestJS, rerank e geração no Python`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-33 — O login continua no front (ADR-02), com CAPTCHA nas rotas que são nossas`
+- `### Contexto`
+- `### Opções`
+- `### Decisão provisória (o que o M28 já entregou)`
+- `### Consequências`
+- `## ADR-34 — Regras de visto vêm da Travel Buddy (agregador), servidas do nosso Postgres, com a fonte declarada na tela`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-35 — \`ai_engine\` vira o core da IA e lê o Postgres por role read-only, com o filtro de permissão dentro de função no banco`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-36 — Google Places server-side como fonte de grounding do roteiro`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-37 — Custo da viagem é faixa com procedência por linha, somada em código; passagem fica de fora`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-38 — O canal de saída é Web Push (VAPID) + e-mail, com preferência por categoria e sem rota pública de desinscrição`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `## ADR-39 — Comportamento do usuário vira dado persistido e ranqueável, com retenção declarada e sem sair por API`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas consideradas`
+- `## ADR-40 — Horário de funcionamento vem do Places Details, depois da geração, como ficha do lugar — nunca do modelo`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas descartadas`
+- `## ADR-41 — A interface fala os mesmos 12 idiomas que o tradutor, com catálogo gerado a partir do pt-BR`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas descartadas`
+- `## ADR-42 — O estado da viagem é derivado das datas que o usuário declarou, e o fim da viagem é um gatilho de conteúdo`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas descartadas`
+- `## ADR-43 — Tradução de conteúdo é sob demanda, autorizada antes de traduzida, e cacheada no Postgres por (conteúdo, idioma)`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas descartadas`
+- `## ADR-44 — O que fica offline vive em IndexedDB com escopo por usuário, e o cartão de emergência é pré-traduzido no seed`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas descartadas`
+- `## ADR-45 — Enviar publicação é anexo tipado com fan-out no servidor, e só post público é enviável`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas descartadas`
+- `## ADR-46 — O roteiro em arquivo é lido no navegador, e o documento não sai do aparelho`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-47 — Compartilhar grupo e convidar são DUAS coisas: link público pelo slug, convite por token de que só o hash é gravado`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-48 — Emoji expressivo da interface é Twemoji; ícone funcional continua Lucide, e o dado continua Unicode`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-49 — A agenda da cidade mora no MESMO acervo dos eventos, marcada por \`source\`; a fonte é determinística e roda em cron`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-50 — A fonte que pode ERRAR entra no mesmo acervo, mas só passa por duas travas e uma fila humana`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-51 — O picker de emoji é nosso, o catálogo Unicode é de terceiro, e o que sai dele continua sendo o caractere`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-52 — O clima entra por um provider trocável, roda server-side, e a tela diz o TIPO da fonte — nunca a marca`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas descartadas`
+- `### Consequências`
+- `## ADR-53 — Report de clima grava coordenada arredondada, valida por Trust Tier, e o Travis propõe sem tocar no roteiro`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas descartadas`
+- `### Consequências`
+- `## ADR-49 — Moderação de imagem roda no \`ai_engine\`, não no Sightengine`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-50 — O produto lê palavra-chave em mensagem privada, e não guarda o que leu`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-51 — O React que o agente escreve passa a ser auditado por ferramenta, não por leitura`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `## ADR-52 — Clima no mapa vem de provider externo atrás de interface, e o que a comunidade reporta é outra fonte, declarada como tal`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-54 — A marca tem uma CONTA no produto, ela segue e é seguida por toda a base, e o follow institucional não concede leitura`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas consideradas`
+- `### Consequências`
+- `### Pendência declarada`
+- `## ADR-55 — O chat do Travis responde SÓ com o acervo da comunidade, sem ferramenta e sem memória`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `### Estendida pela M70 (06/set)`
+- `### Emendada pela Onda 3 (11/nov/2026)`
+- `## ADR-56 — O usuário pode disparar uma busca de eventos paga, e o que ela acha entra no acervo sem revisão`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-57 — O canal oficial é um TIPO de conversa, a escrita é recusada pelo servidor, e o aviso é entidade traduzida na publicação`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas descartadas`
+- `## ADR-58 — O admin vira \`apps/admin-glipy\`, um app próprio preparado para sair do repositório; o backend NÃO vai junto`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas descartadas`
+- `## ADR-59 — O contexto da cidade vem do Wikidata em runtime; a imagem do hero é curada por nós`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-60 — A agenda da cidade tenta duas fontes gratuitas antes da IA, e a cota só conta quando a IA é chamada`
+- `### Contexto`
+- `### O que foi medido antes de decidir`
+- `### Decisão`
+- `### Consequências`
+- `### O que esta decisão NÃO resolve, e fica registrado`
+- `### Alternativas recusadas`
+- `## ADR-61 — O consentimento de cookie precede a conta, e por isso abre a primeira exceção ao walled-garden`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-62 — Cidade sem data no catálogo ganha o aniversário por busca na web, com fonte e sem fila`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-63 — O Match lê identidade conferida, gravada na aprovação do KYC; \`bg_check_status\` volta a ser só o B3, e aprovar só promove`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-64 — O Android chega pela Play como Trusted Web Activity do mesmo site; o projeto vive no repo sem ser pacote, a chave vive fora dele, e o app se atualiza pelo deploy web`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-65 — A marca troca o roxo pelo azul: paleta nova nos tokens, nomes de token mantidos, fundos congelados`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-66 — A resposta do Travis chega por streaming (SSE), a citação é validada no evento final e a confiança é decidida no fim`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-67 — A avaliação 👍/👎 de cada resposta do Travis é dado pessoal persistido sem o texto da conversa, com retenção de 90 dias e purga por job do Nest`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-68 — O Travis lembra os últimos turnos que o próprio aparelho envia, só para buscar e como contexto, e o servidor não guarda nada`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-69 — O acervo do Travis inclui eventos públicos e comentários públicos de fórum, com visibilidade por ausência de caminho e teto mensal de embedding`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-70 — O Travis consulta dados da própria conta, acionado só pela pergunta da pessoa, lido pelo service dono e sem passar pelo \`ai_engine\``
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-71 — A narração do onboarding é conteúdo estático pré-gerado por TTS num script, com uma voz só para os 13 locales e sem TTS em runtime`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-72 — O walled-garden do front sai do GSSP de cada página e vai para um \`middleware.ts\` único, com lista de exceções`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `### Alternativas recusadas`
+- `## ADR-73 — Perfil público por link, visível a anônimo, com opt-in por conta e atrás de flag`
+- `### Contexto`
+- `### Decisão`
+- `### Consequências`
+- `## ADR-74 — Web Vitals reais (LCP, INP, CLS) e erros do front vão para o Sentry, com o SDK só no client e fora do bundle sem DSN`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas rejeitadas`
+- `### Consequências`
+- `## ADR-75 — Ícones animados do lucide-animated copiados como componentes próprios, adaptados ao \`framer-motion\`, sem dependência nova`
+- `### Contexto`
+- `### Decisão`
+- `### Alternativas rejeitadas`
+- `### Consequências`
+- `## ADR-76 — Botão "Curtir" do push age sem sessão, com credencial assinada por mensagem`
+- `### Contexto`
+- `### Decisão`
+- `### Por que não fere o walled-garden`
+- `### Consequências`
+
+## docs/DEPLOY.md
+- Origem: `DEPLOY(6).md`
+- Títulos no original: 10
+- Títulos na adaptação: 10
+- Ordem e hierarquia preservadas: sim
+
+- `# DEPLOY — Glipy Travel`
+- `## Visão geral`
+- `## Ambientes`
+- `## Pipeline`
+- `## Configuração no Coolify (m7 — stack \`.cloud\`)`
+- `### Serviço \`ai-engine\` (M26 — Python/FastAPI, interno)`
+- `## App Android (TWA) — M96/ADR-64`
+- `## Push no celular — M97`
+- `## Rollback`
+- `## Checklist antes de publicar`
+
+## docs/DESIGN.md
+- Origem: `DESIGN(6).md`
+- Títulos no original: 24
+- Títulos na adaptação: 24
+- Ordem e hierarquia preservadas: sim
+
+- `# DESIGN.md — Glipy Travel`
+- `## 1. Princípios`
+- `## 2. Fontes da verdade`
+- `## 3. Cor`
+- `### Paleta da marca`
+- `### Superfície, borda e texto`
+- `### Semântica, ícone e tier`
+- `## 4. Tipografia`
+- `## 5. Forma, sombra e motion`
+- `## 6. Componentes`
+- `### Design system (\`@glipy/ui\`, em \`packages/ui/src\`)`
+- `### Componentes do app (\`apps/frontend/src/components/ui\`)`
+- `### Superfícies (\`SURFACE\`)`
+- `### \`cn\` não faz merge`
+- `## 7. Layout e responsividade`
+- `## 8. RTL e i18n na interface`
+- `## 9. Ícone e emoji`
+- `## 10. Tema claro/escuro`
+- `## 11. Acessibilidade`
+- `## 12. Mapa`
+- `## 13. Marca e assets`
+- `## 14. Admin (\`apps/admin-glipy\`)`
+- `## 15. Nunca faça`
+- `## 16. Divergências conhecidas`
+
+## docs/ENVIRONMENT.md
+- Origem: `ENVIRONMENT(5).md`
+- Títulos no original: 19
+- Títulos na adaptação: 19
+- Ordem e hierarquia preservadas: sim
+
+- `# ENVIRONMENT — Glipy Travel`
+- `## Visão geral`
+- `## Variáveis`
+- `### Toolchain AIOX (raiz \`.env\` — framework de dev, não é o app)`
+- `### App — \`apps/frontend\` (Coolify · público)`
+- `### App — \`apps/backend\` (Coolify)`
+- `### App — \`apps/ai_engine\` (Coolify · serviço Python interno)`
+- `### Runbook — usuário de banco do \`ai_engine\` (uma vez por ambiente)`
+- `### CI / E2E (GitHub Actions)`
+- `### Testes de integração (\`pnpm --filter backend test:itest\` · só local)`
+- `### Seed de administrador (\`pnpm seed:admin\` · manual — nunca em produção)`
+- `### Seeds de demonstração (\`seed:demo:community\` · \`demo:stories\` · \`demo:activate --identity\` · nunca em produção)`
+- `### Seed da conta institucional e do canal (\`pnpm seed:official\` · M66 + M68)`
+- `## Por ambiente`
+- `## Rate limit na borda (Cloudflare) — configuração fora do código`
+- `## Rate limit e lockout do Supabase Auth (configuração fora do código)`
+- `## Clima e Travis no mapa (M62 · [ADR-52](DECISIONS.md))`
+- `## Consentimento de cookies (M83 · [ADR-61](DECISIONS.md))`
+- `## Checklist ao mexer em variáveis`
+
+## docs/PRD.md
+- Origem: `PRD(6).md`
+- Títulos no original: 14
+- Títulos na adaptação: 14
+- Ordem e hierarquia preservadas: sim
+
+- `# PRD — Glipy Travel`
+- `## Visão`
+- `## Personas`
+- `### Atores e acesso (walled-garden)`
+- `## Requisitos funcionais`
+- `## Requisitos não-funcionais`
+- `## Fluxos principais`
+- `### Onboarding (5 telas, < 3 min até o feed)`
+- `### Loop de fórum`
+- `### Loop de grupo`
+- `### Loop de match`
+- `### SOS`
+- `## Critérios de aceite`
+- `## Fora de escopo`
+
+## docs/spec/spec-driven-development.md
+- Origem: `spec-driven-development(3).md`
+- Títulos no original: 140
+- Títulos na adaptação: 140
+- Ordem e hierarquia preservadas: sim
+
+- `# Spec-Driven Development — Glipy Travel`
+- `## Índice`
+- `## 1. Visão e Contexto do Produto`
+- `### 1.1. O que é`
+- `### 1.2. Ecossistema de 3 produtos`
+- `### 1.3. Objetivo do ciclo (GP)`
+- `### 1.4. Personas (BRF §1)`
+- `### 1.5. Princípios (BRF §2 — guiam toda decisão)`
+- `### 1.6. Metas do MVP (6 meses pós-lançamento, BRF §1)`
+- `## 2. Atores e Permissões (RBAC × Trust Tier)`
+- `### 2.1. Atores`
+- `### 2.2. Matriz de permissões por Trust Tier (BRF §10 + TIER page)`
+- `### 2.3. Transições de tier (detalhe em §10.2)`
+- `### 2.4. Fora do RBAC deste ciclo`
+- `## 3. Requisitos Funcionais (FR-*)`
+- `### 3.1. Autenticação (\`auth\`)`
+- `### 3.2. Usuários e Perfis (\`users\`)`
+- `### 3.3. Trust Tiers e KYC (\`trust\`)`
+- `### 3.4. Fóruns (\`forums\`)`
+- `### 3.5. Feed e Descoberta (\`social\`, \`search\`)`
+- `### 3.6. Grupos (\`groups\`)`
+- `### 3.7. Match (\`match\`, \`travel\`)`
+- `### 3.8. Mensagens (\`messaging\`)`
+- `### 3.9. Notificações (\`notifications\`)`
+- `### 3.10. Segurança Ativa (\`safety\`)`
+- `### 3.11. IA de Roteiros (\`ai\`)`
+- `### 3.12. Milhas (\`miles\` — stub GlipPay)`
+- `### 3.13. Admin (\`admin\`)`
+- `### 3.14. Ecossistema (\`ecosystem\`)`
+- `### 3.15. Eventos (\`events\`)`
+- `### 3.16. Mapa de Viajantes (\`map\`)`
+- `### 3.16. Clima (\`weather\`)`
+- `## 4. Requisitos Não-Funcionais (NFR-01..09)`
+- `## 5. Arquitetura de Alto Nível`
+- `### 5.1. Visão macro`
+- `### 5.2. Decisões estruturais (detalhe nos ADRs, §15)`
+- `## 6. Modelo de Dados`
+- `### 6.1. ENUMs globais (schema \`core\`)`
+- `### 6.2. \`core.users\` — perfil canônico (1 pessoa = 1 linha no ecossistema)`
+- `### 6.3. \`core.consents\` — LGPD versionado (NFR-05)`
+- `### 6.4. \`core.domain_events\` — outbox (TODA comunicação cross-produto)`
+- `### 6.5. \`core.webhook_endpoints\` — integrações futuras (FR-ECO-04)`
+- `### 6.6. \`travel.profiles\` — extensão de perfil do Travel`
+- `### 6.7. \`travel.travel_intents\` — intenção de viagem (FR-MATCH-01)`
+- `### 6.8. \`travel.groups\` (FR-GROUP-01)`
+- `### 6.9. \`travel.group_members\` (FR-GROUP-03)`
+- `### 6.10. \`travel.group_posts\` (FR-GROUP-04)`
+- `### 6.11. \`travel.forums\` (FR-FORUM-01)`
+- `### 6.12. \`travel.forum_posts\` (FR-FORUM-02/03, busca ADR-04)`
+- `### 6.13. \`travel.comments\` — polimórficos (FR-FORUM-03)`
+- `### 6.14. \`travel.votes\` (FR-FORUM-03)`
+- `### 6.15. \`travel.reports\` — denúncias (FR-FORUM-04)`
+- `### 6.16. \`travel.blocks\` (FR-USER-05)`
+- `### 6.17. \`travel.matches\` (FR-MATCH-02/05)`
+- `### 6.18. \`travel.match_actions\` — like/pass (FR-MATCH-03)`
+- `### 6.19. \`travel.conversations\` (FR-MSG-01)`
+- `### 6.20. \`travel.conversation_members\``
+- `### 6.21. \`travel.messages\` (FR-MSG-01/02)`
+- `### 6.22. \`travel.notifications\` (FR-NOTIF-01)`
+- `### 6.23. \`travel.push_tokens\` (FR-NOTIF-02)`
+- `### 6.24. \`travel.safety_contacts\` (FR-SAFE-01)`
+- `### 6.25. \`travel.sos_events\` (FR-SAFE-02/03/04)`
+- `### 6.26. \`travel.kyc_submissions\` (FR-TRUST-03/04)`
+- `### 6.27. \`travel.itineraries\` (FR-AI-01)`
+- `### 6.28. \`travel.listing_cards\` — materialização Business→Travel (FR-ECO-03)`
+- `### 6.29. \`travel.bookings\` — referência de reserva (FR-ECO-02)`
+- `### 6.30. \`travel.admin_audit_log\` (FR-ADMIN-07)`
+- `### 6.31. \`pay.wallets\` (FR-MILES-01)`
+- `### 6.32. \`pay.miles_ledger\` — append-only (FR-MILES-02)`
+- `### 6.33. \`business.merchants\` (mínimo — dono futuro: Business)`
+- `### 6.34. \`business.listings\` (mínimo)`
+- `### 6.35. Migrations, seeds e convenções Prisma`
+- `### 6.36. \`travel.role_grants\` — espelho auditável de roles (FR-ADMIN-06/08)`
+- `### 6.37. \`travel.admin_settings\` — config global (singleton, FR-ADMIN-08)`
+- `## 7. Catálogo de Endpoints`
+- `### 7.1. Auth (\`auth\`)`
+- `### 7.2. Usuários (\`users\`, \`media\`)`
+- `### 7.3. Trust e KYC (\`trust\`)`
+- `### 7.4. Match e Intents (\`match\`, \`travel\`)`
+- `### 7.5. Grupos (\`groups\`)`
+- `### 7.6. Fóruns (\`forums\`, \`social\`)`
+- `### 7.7. Mensagens (\`messaging\`) — REST + WebSocket`
+- `### 7.8. Segurança (\`safety\`)`
+- `### 7.9. Notificações (\`notifications\`)`
+- `### 7.10. Busca e Feed (\`search\`, \`social\`)`
+- `### 7.11. IA (\`ai\`)`
+- `### 7.12. Milhas (\`miles\`)`
+- `### 7.13. Admin (\`admin\`) — prefixo \`/v1/admin\`, guard \`Admin\` (Mod onde indicado)`
+- `### 7.14. Eventos (\`events\`)`
+- `### 7.15. Clima (\`weather\`)`
+- `## 8. Fluxos de Navegação e Rotas`
+- `### 8.1. Route map — \`apps/frontend\` (Next.js 14 Pages Router)`
+- `### 8.2. Guards de rota (front)`
+- `### 8.3. Navegação principal (bottom nav — protótipo)`
+- `## 9. Catálogo de Telas`
+- `### 9.1. Entrada e Onboarding (7 + 4 KYC em §9.10)`
+- `### 9.2. Navegação principal (3)`
+- `### 9.3. Fóruns (14)`
+- `### 9.4. Continentes (5)`
+- `### 9.5. Grupos (14)`
+- `### 9.6. Match (7)`
+- `### 9.7. Quero Viajar + Roteiros (10)`
+- `### 9.8. Mensagens (1)`
+- `### 9.9. Milhas (3)`
+- `### 9.10. Trust, KYC e Segurança (7)`
+- `### 9.11. Perfil e Configurações (6)`
+- `### 9.12. Admin (17 seções — \`grilpy-travel-admin.html\`)`
+- `### 9.13. Modais globais (overlays do protótipo)`
+- `## 10. Regras de Negócio Críticas`
+- `### 10.1. Scoring do match v1 (FR-MATCH-02, BRF §8.2)`
+- `### 10.2. Transições de Trust Tier (FR-TRUST-01/05, BRF §10)`
+- `### 10.3. Pipeline SOS (FR-SAFE-02/03, BRF §8.3 — "não pode falhar")`
+- `### 10.4. Tabela de earn de milhas (FR-MILES-04, integracao §4 — valores a validar com Jhonata até 19/jun)`
+- `### 10.5. Contrato escrow GlipPay (FR-ECO-02 — publicar, não implementar)`
+- `### 10.6. Outbox (ADR-03)`
+- `### 10.7. Moderação (BRF §10)`
+- `## 11. User Stories Consolidadas`
+- `## 12. Plano de Verificação`
+- `### 12.1. Pirâmide`
+- `### 12.2. Critérios de aceite do ciclo (SPEC §6 — Definition of Done do "80%")`
+- `### 12.3. Gates`
+- `## 13. Divisão de Trabalho (Equipe)`
+- `## 14. Riscos e Mitigações`
+- `## 15. ADRs (resumo — íntegra em [arquitetura-sistema.md](../docs/architecture/arquitetura-sistema.md) §2)`
+- `## 16. CI/CD e Ambientes`
+- `## 17. Variáveis de Ambiente`
+- `## 18. Observabilidade`
+- `## 19. Diagramas de Sequência`
+- `### 19.1. Onboarding (FR-USER-01)`
+- `### 19.2. Match → conversa (FR-MATCH-03)`
+- `### 19.3. SOS (FR-SAFE-02)`
+- `### 19.4. KYC → Silver (FR-TRUST-03/04/05)`
+- `### 19.5. Milhas via outbox (FR-MILES-04)`
+- `## 20. Roadmap Pós-Ciclo (Backlog)`
+- `## 21. Onboarding de Desenvolvedores`
+- `## 22. Estrutura do Projeto`
+- `### 22.1. Monorepo (código — nasce na fundação)`
+- `### 22.2. Planejamento (este repositório, hoje)`
+- `### 22.3. Política de camadas`
+- `### 22.4. Convenção de nomes dos planos`
+

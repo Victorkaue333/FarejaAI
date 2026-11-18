@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fareja.ai/contracts/v1/AgentAction.schema.json",
+  "title": "AgentAction",
+  "description": "Ação sobre uma mensagem recebida. O AI Engine apenas RECOMENDA (SuggestedReply.recommended_action); a decisão final é do motor determinístico do backend, que pode rebaixar RESPOND para WAIT/HANDOFF/STOP, nunca o contrário.",
+  "type": "string",
+  "enum": ["RESPOND", "WAIT", "HANDOFF", "STOP"]
+}

@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fareja.ai/contracts/v1/LeadCandidate.schema.json",
+  "title": "LeadCandidate",
+  "description": "Empresa candidata retornada por uma execução de prospecção, antes de virar lead. Conteúdo do Google tem expires_at (retenção a confirmar nos termos vigentes da Places API — ADR-04). Ausência de site é sinal, nunca filtro.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["source", "place_id", "display_name", "fetched_at", "expires_at", "fields_requested", "signals", "score", "score_breakdown", "rules_version", "prospecting_status", "exclusion_reason", "match"],
+  "properties": {
+    "source": { "const": "google_places" },
+    "place_id": { "type": "string", "minLength": 1, "description": "Identificador estável da Places API; chave de deduplicação por organização." },
+    "display_name": { "type": "string" },
+    "formatted_address": { "type": ["string", "null"] },
+    "location": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["lat", "lng"],
+      "properties": {
+        "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+        "lng": { "type": "number", "minimum": -180, "maximum": 180 }
+      }
+    },
+    "types": { "type": "array", "items": { "type": "string" } },
+    "business_status": { "type": ["string", "null"] },
+    "fetched_at": { "type": "string", "format": "date-time" },
+    "expires_at": { "type": "string", "format": "date-time" },
+    "fields_requested": {
+      "type": "array",
+      "description": "Field mask exata usada na chamada que produziu os dados (auditoria de custo).",
+      "items": { "type": "string" }
+    },
+    "details": {
+      "type": ["object", "null"],
+      "description": "Preenchido somente após Place Details sob demanda (FR-PROS-005).",
+      "additionalProperties": false,
+      "properties": {
+        "website_uri": { "type": ["string", "null"], "format": "uri" },
+        "national_phone_number": { "type": ["string", "null"] },
+        "rating": { "type": ["number", "null"], "minimum": 0, "maximum": 5 },
+        "user_rating_count": { "type": ["integer", "null"], "minimum": 0 },
+        "photo_count": { "type": ["integer", "null"], "minimum": 0, "description": "Quantidade de fotos retornada; usada pela regra de score de fotos." }
+      }
+    },
+    "signals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["has_website", "website_is_social_only", "has_phone", "website_reachable"],
+      "properties": {
+        "has_website": { "type": ["boolean", "null"], "description": "null enquanto Place Details não foi consultado." },
+        "website_is_social_only": { "type": ["boolean", "null"] },
+        "has_phone": { "type": ["boolean", "null"] },
+        "website_reachable": { "type": ["boolean", "null"], "description": "Resultado da verificação HTTP própria; null se não verificado." }
+      }
+    },
+    "score": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "score_breakdown": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rule", "points", "reason"],
+        "properties": {
+          "rule": { "type": "string" },
+          "points": { "type": "integer" },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "rules_version": { "type": "string", "description": "Versão do conjunto de regras de score aplicado." },
+    "simulated": { "type": "boolean", "description": "true quando o candidato veio da Places simulada (FakePlacesClient); a UI deve rotular como fictício." },
+    "score_is_provisional": { "type": "boolean", "description": "true enquanto o score depender de dados ainda não consultados no Place Details (avaliações, nota, fotos, telefone). A UI deve rotular como provisório." },
+    "duplicate_of_lead_id": { "type": ["string", "null"], "format": "uuid" },
+    "company_id": { "type": ["string", "null"], "format": "uuid", "description": "Empresa canônica da organização (FR-LEAD-005)." },
+    "prospecting_status": {
+      "type": "string",
+      "description": "Situação comercial da empresa na organização, válida para qualquer nicho, cidade ou campanha (FR-LEAD-005).",
+      "enum": ["NEW", "LEAD_SAVED", "CONTACTED", "IN_NEGOTIATION", "PROPOSAL_REJECTED", "CLIENT", "DO_NOT_CONTACT"]
+    },
+    "exclusion_reason": {
+      "type": ["string", "null"],
+      "description": "Motivo de exclusão da lista padrão de resultados novos; null quando a empresa é nova.",
+      "enum": ["ALREADY_LEAD", "ALREADY_CONTACTED", "IN_NEGOTIATION", "PROPOSAL_REJECTED", "CLIENT", "DO_NOT_CONTACT", null]
+    },
+    "match": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "confidence"],
+      "description": "Como a identidade foi resolvida. Confiança LOW nunca unifica automaticamente: o candidato fica em revisão (view=uncertain).",
+      "properties": {
+        "method": { "type": "string", "enum": ["PLACE_ID", "CNPJ", "DOMAIN_PHONE", "NAME_ADDRESS", "NONE"] },
+        "confidence": { "type": "string", "enum": ["HIGH", "MEDIUM", "LOW", "NONE"] },
+        "matched_company_id": { "type": ["string", "null"], "format": "uuid" }
+      }
+    }
+  }
+}

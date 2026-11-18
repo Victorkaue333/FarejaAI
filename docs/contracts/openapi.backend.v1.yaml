@@ -1,0 +1,851 @@
+openapi: 3.1.0
+info:
+  title: Fareja.AI — Backend API
+  version: 1.0.0-proposta
+  description: >-
+    API pública do monólito modular NestJS, consumida pelo frontend. Status: proposta
+    (Fase 1.1); nenhuma rota implementada. Toda rota (exceto /v1/health) exige sessão
+    autenticada e escopo de organização; provedor de identidade PENDENTE (docs/spec/plano-fundacao.md, seção 7).
+    Comandos com efeito externo exigem Idempotency-Key. Erros seguem ProblemDetails.
+servers:
+  - url: http://localhost:3001
+    description: Desenvolvimento local (porta publicada somente em 127.0.0.1)
+security:
+  - session: []
+tags:
+  - { name: health }
+  - { name: auth }
+  - { name: organizations }
+  - { name: prospecting }
+  - { name: leads }
+  - { name: compliance }
+  - { name: campaigns }
+  - { name: crm }
+  - { name: conversations }
+  - { name: ai }
+  - { name: knowledge }
+  - { name: notifications }
+  - { name: analytics }
+  - { name: studio }
+paths:
+  /v1/health:
+    get:
+      tags: [health]
+      operationId: health
+      security: []
+      responses:
+        '200':
+          description: Saúde do backend, banco, Redis e AI Engine
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, checks]
+                properties:
+                  status: { type: string, enum: [ok, degraded, down] }
+                  checks:
+                    type: object
+                    additionalProperties: { type: string, enum: [up, down] }
+  /v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      security: []
+      summary: Login com e-mail e senha; cria sessão em cookie httpOnly (FR-AUTH-001)
+      description: Decisão provisória da Fase 1.2 (sessão própria no Nest); provedor definitivo continua pendente.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8, maxLength: 200 }
+      responses:
+        '204': { description: Sessão criada (cookie fareja_session) }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+  /v1/auth/dev-login:
+    post:
+      tags: [auth]
+      operationId: devLogin
+      security: []
+      summary: Somente desenvolvimento — entra como o dono fictício sem senha (FR-AUTH-001)
+      description: Existe apenas com o backend em NODE_ENV=development e DEV_OWNER_EMAIL definido; caso contrário responde 404. Uso local de um único dono.
+      responses:
+        '204': { description: Sessão criada (cookie fareja_session) }
+        '404': { $ref: '#/components/responses/Problem' }
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: Encerra a sessão atual (FR-AUTH-001)
+      responses:
+        '204': { description: Sessão encerrada }
+  /v1/auth/session:
+    get:
+      tags: [auth]
+      operationId: getSession
+      summary: Usuário, organização ativa e papel (FR-AUTH-001, FR-ACCESS-001)
+      responses:
+        '200': { description: Sessão atual }
+        '401': { $ref: '#/components/responses/Problem' }
+  /v1/organizations:
+    post:
+      tags: [organizations]
+      operationId: createOrganization
+      summary: Cria organização no primeiro acesso (FR-AUTH-002)
+      responses:
+        '201': { description: Criada }
+  /v1/organizations/current/members:
+    get:
+      tags: [organizations]
+      operationId: listMembers
+      responses:
+        '200': { description: Membros e papéis }
+    post:
+      tags: [organizations]
+      operationId: inviteMember
+      summary: Convida membro com papel (FR-AUTH-003); somente owner/admin
+      responses:
+        '201': { description: Convite criado }
+        '403': { $ref: '#/components/responses/Problem' }
+  /v1/prospecting/estimates:
+    post:
+      tags: [prospecting]
+      operationId: estimateSearch
+      summary: Estima chamadas e custo sem chamar o Google (FR-PROS-002)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './schemas/ProspectingSearch.schema.json#/$defs/request'
+      responses:
+        '200':
+          description: Estimativa válida por tempo limitado
+          content:
+            application/json:
+              schema:
+                $ref: './schemas/ProspectingSearch.schema.json#/$defs/estimate'
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/prospecting/searches:
+    post:
+      tags: [prospecting]
+      operationId: runSearch
+      summary: Executa busca confirmada a partir de uma estimativa (FR-PROS-001)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [estimate_id]
+              properties:
+                estimate_id: { type: string, format: uuid }
+      responses:
+        '202':
+          description: Job enfileirado
+          content:
+            application/json:
+              schema:
+                $ref: './schemas/ProspectingSearch.schema.json#/$defs/run'
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+    get:
+      tags: [prospecting]
+      operationId: listSearches
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200': { description: Execuções da organização }
+  /v1/prospecting/searches/{runId}:
+    get:
+      tags: [prospecting]
+      operationId: getSearch
+      parameters:
+        - { name: runId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Estado da execução
+          content:
+            application/json:
+              schema:
+                $ref: './schemas/ProspectingSearch.schema.json#/$defs/run'
+  /v1/prospecting/searches/{runId}/candidates:
+    get:
+      tags: [prospecting]
+      operationId: listCandidates
+      summary: Candidatos para mapa e lista (FR-PROS-004, FR-LEAD-005)
+      description: Por padrão retorna só empresas novas. view=previous lista as já prospectadas com exclusion_reason; view=uncertain lista possíveis duplicatas para revisão. Ver uma empresa antiga não autoriza novo contato.
+      parameters:
+        - { name: runId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: view, in: query, schema: { type: string, enum: [new, previous, uncertain], default: new } }
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Página de candidatos
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, counts]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: './schemas/LeadCandidate.schema.json' }
+                  counts:
+                    type: object
+                    required: [new, previous, uncertain]
+                    properties:
+                      new: { type: integer }
+                      previous: { type: integer }
+                      uncertain: { type: integer }
+                      previous_by_reason:
+                        type: object
+                        additionalProperties: { type: integer }
+                  next_cursor: { type: [string, 'null'] }
+  /v1/prospecting/candidates/{placeId}/details:
+    post:
+      tags: [prospecting]
+      operationId: fetchCandidateDetails
+      summary: Place Details sob demanda + verificação HTTP do site (FR-PROS-005)
+      parameters:
+        - { name: placeId, in: path, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Candidato com details e signals atualizados
+          content:
+            application/json:
+              schema: { $ref: './schemas/LeadCandidate.schema.json' }
+        '429': { $ref: '#/components/responses/Problem' }
+  /v1/prospecting/searches/{runId}/import:
+    post:
+      tags: [prospecting]
+      operationId: importCandidates
+      summary: Importa candidatos selecionados como leads, deduplicando por place_id (FR-LEAD-001)
+      parameters:
+        - { name: runId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [place_ids]
+              properties:
+                place_ids: { type: array, items: { type: string }, minItems: 1, maxItems: 200 }
+      responses:
+        '200':
+          description: Resultado da importação
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [created, duplicates]
+                properties:
+                  created: { type: integer }
+                  duplicates: { type: integer }
+  /v1/leads:
+    get:
+      tags: [leads]
+      operationId: listLeads
+      summary: Tabela de leads com filtros (FR-LEAD-003)
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - { name: status, in: query, schema: { $ref: './schemas/LeadStatus.schema.json' } }
+        - { name: tag, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Página de leads }
+  /v1/leads/{leadId}:
+    get:
+      tags: [leads]
+      operationId: getLead
+      parameters:
+        - $ref: '#/components/parameters/LeadId'
+      responses:
+        '200': { description: Lead com score_breakdown e histórico }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [leads]
+      operationId: updateLead
+      summary: Tags e notas; status NÃO é alterado por aqui
+      parameters:
+        - $ref: '#/components/parameters/LeadId'
+      responses:
+        '200': { description: Atualizado }
+  /v1/leads/{leadId}/name:
+    patch:
+      tags: [leads]
+      operationId: confirmLeadName
+      summary: Nome do lead confirmado por humano (ADR-04, complemento 2) — vira o nome oficial do CRM
+      parameters:
+        - $ref: '#/components/parameters/LeadId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 120 }
+      responses:
+        '200': { description: Lead atualizado (confirmed_name, identity_source=confirmed, name_review_required=false) }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/leads/{leadId}/name/dismiss-review:
+    post:
+      tags: [leads]
+      operationId: dismissLeadNameReview
+      summary: Mantém a identidade atual e limpa o alerta "nome a confirmar"
+      parameters:
+        - $ref: '#/components/parameters/LeadId'
+      responses:
+        '200': { description: Lead atualizado }
+        '404': { $ref: '#/components/responses/Problem' }
+  /v1/leads/{leadId}/transitions:
+    post:
+      tags: [leads]
+      operationId: transitionLead
+      summary: Transição de LeadStatus validada pela FSM (FR-LEAD-004)
+      parameters:
+        - $ref: '#/components/parameters/LeadId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to: { $ref: './schemas/LeadStatus.schema.json' }
+                reason: { type: string, maxLength: 500 }
+      responses:
+        '200': { description: Transição aplicada e registrada em stage_history }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/compliance/permissions:
+    post:
+      tags: [compliance]
+      operationId: recordContactPermission
+      summary: Registra autorização de contato com evidência e base legal (FR-COMP-001)
+      responses:
+        '201': { description: Registrada }
+  /v1/compliance/suppressions:
+    get:
+      tags: [compliance]
+      operationId: listSuppressions
+      responses:
+        '200': { description: Supressões da organização }
+    post:
+      tags: [compliance]
+      operationId: createSuppression
+      summary: Opt-out permanente (FR-COMP-002); não existe DELETE
+      responses:
+        '201': { description: Supressão criada }
+  /v1/campaigns:
+    get:
+      tags: [campaigns]
+      operationId: listCampaigns
+      responses:
+        '200': { description: Campanhas }
+    post:
+      tags: [campaigns]
+      operationId: createCampaign
+      summary: Cria campanha só com leads CONTACT_ALLOWED sem supressão (FR-CAMP-001)
+      responses:
+        '201': { description: Criada }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/campaigns/{campaignId}/drafts:
+    post:
+      tags: [campaigns]
+      operationId: generateDrafts
+      summary: Gera rascunhos com IA local para revisão humana (FR-CAMP-002)
+      parameters:
+        - $ref: '#/components/parameters/CampaignId'
+      responses:
+        '202': { description: Geração enfileirada }
+  /v1/campaigns/{campaignId}/approval:
+    post:
+      tags: [campaigns]
+      operationId: approveCampaign
+      summary: Aprovação humana obrigatória dos rascunhos (FR-CAMP-002)
+      parameters:
+        - $ref: '#/components/parameters/CampaignId'
+      responses:
+        '200': { description: Aprovada }
+  /v1/campaigns/{campaignId}/schedule:
+    post:
+      tags: [campaigns]
+      operationId: scheduleCampaign
+      summary: Agenda dentro de limites de taxa e janela do canal (FR-CAMP-003)
+      parameters:
+        - $ref: '#/components/parameters/CampaignId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202': { description: Agendada }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/opportunities:
+    get:
+      tags: [crm]
+      operationId: listOpportunities
+      summary: Funil kanban (FR-CRM-001)
+      responses:
+        '200': { description: Oportunidades por estágio }
+    post:
+      tags: [crm]
+      operationId: createOpportunity
+      responses:
+        '201': { description: Criada }
+  /v1/opportunities/{opportunityId}/stage:
+    patch:
+      tags: [crm]
+      operationId: moveOpportunityStage
+      parameters:
+        - { name: opportunityId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Estágio alterado }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/opportunities/{opportunityId}/activities:
+    post:
+      tags: [crm]
+      operationId: addActivity
+      summary: Atividades e notas (FR-CRM-002)
+      parameters:
+        - { name: opportunityId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201': { description: Registrada }
+  /v1/opportunities/{opportunityId}/proposals:
+    post:
+      tags: [crm]
+      operationId: createProposal
+      summary: Proposta com valores informados por humano (FR-CRM-003)
+      parameters:
+        - { name: opportunityId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201': { description: Criada }
+  /v1/conversations:
+    get:
+      tags: [conversations]
+      operationId: listConversations
+      summary: Inbox (FR-MSG-001)
+      parameters:
+        - { name: state, in: query, schema: { $ref: './schemas/ConversationState.schema.json' } }
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200': { description: Conversas }
+    post:
+      tags: [conversations]
+      operationId: openConversation
+      summary: Abre (ou retorna) a conversa de um lead; canal simulado até ADR-07 (FR-MSG-001)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lead_id]
+              properties:
+                lead_id: { type: string, format: uuid }
+      responses:
+        '200': { description: Conversa existente }
+        '201': { description: Conversa criada em AI_ACTIVE com canal SIMULATED }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{conversationId}/suggestions:
+    post:
+      tags: [conversations]
+      operationId: requestSuggestion
+      summary: Pede ao AI Engine classificação e rascunho para a última mensagem recebida; nada é enviado (FR-AI-002, FR-AI-003)
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: Sugestão e decisão do motor do backend
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [decision]
+                properties:
+                  classification: { $ref: './schemas/AIClassification.schema.json' }
+                  suggestion: { $ref: './schemas/SuggestedReply.schema.json' }
+                  decision: { $ref: './schemas/AgentAction.schema.json' }
+                  ai_available: { type: boolean }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{conversationId}/simulated-inbound:
+    post:
+      tags: [conversations]
+      operationId: simulateInbound
+      summary: Somente desenvolvimento — injeta mensagem fictícia do contato para testar o fluxo (FR-AI-005)
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, maxLength: 2000 }
+      responses:
+        '201': { description: Mensagem registrada como SIMULATED }
+        '404': { description: Rota desabilitada fora de desenvolvimento }
+  /v1/conversations/{conversationId}/messages:
+    get:
+      tags: [conversations]
+      operationId: listMessages
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200': { description: Mensagens }
+    post:
+      tags: [conversations]
+      operationId: sendHumanMessage
+      summary: Envio por humano, sempre via política do backend (FR-MSG-004)
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202': { description: Envio enfileirado no gateway }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{conversationId}/handoff:
+    post:
+      tags: [conversations]
+      operationId: requestHandoff
+      summary: Handoff manual; transição atômica para HUMAN_PENDING (FR-MSG-003)
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Handoff criado
+          content:
+            application/json:
+              schema: { $ref: './schemas/HumanHandoff.schema.json' }
+  /v1/conversations/{conversationId}/handoff/accept:
+    post:
+      tags: [conversations]
+      operationId: acceptHandoff
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: HUMAN_ACTIVE
+          content:
+            application/json:
+              schema: { $ref: './schemas/HumanHandoff.schema.json' }
+  /v1/conversations/{conversationId}/automation:
+    post:
+      tags: [conversations]
+      operationId: setAutomation
+      summary: Pausar, retomar ou devolver à IA (auditado)
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to: { type: string, enum: [AI_ACTIVE, AUTOMATION_PAUSED] }
+      responses:
+        '200': { description: Estado alterado }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/messaging/status:
+    get:
+      tags: [conversations]
+      operationId: messagingStatus
+      summary: Estado real do canal de mensagens para a tela de Conversas (FR-INT-001)
+      description: Somente leitura. Não permite parear nem habilitar envio real; isso exige aprovação explícita e configuração no servidor.
+      responses:
+        '200':
+          description: Estado observado (nunca inventado)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [provider, real_sending_enabled, connection]
+                properties:
+                  provider: { type: string, enum: [simulated, whatsapp_gateway] }
+                  gateway_mode: { type: [string, 'null'], enum: [simulated, baileys, null] }
+                  real_sending_enabled: { type: boolean }
+                  connection:
+                    type: string
+                    enum: [not_applicable, connected, connecting, pairing, disconnected, logged_out, auth_failed, unreachable]
+                  session_id: { type: [string, 'null'] }
+                  checked_at: { type: string, format: date-time }
+  /v1/ai/status:
+    get:
+      tags: [ai]
+      operationId: aiStatus
+      summary: Estado real do AI Engine e do Ollama, modelos disponíveis e índice (FR-AI-001)
+      responses:
+        '200':
+          description: Estado observado; nunca valores fictícios
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [engine, ollama]
+                properties:
+                  engine: { type: string, enum: [up, down] }
+                  ollama: { type: string, enum: [reachable, unreachable, unknown] }
+                  model: { type: [string, 'null'] }
+                  embed_model: { type: [string, 'null'] }
+                  models: { type: array, items: { type: string } }
+                  index: { type: string, enum: [loaded, empty, error, unknown] }
+  /v1/studio/templates:
+    get:
+      tags: [studio]
+      operationId: listStudioTemplates
+      summary: Catálogo de templates próprios/licenciados (FR-STUDIO-002)
+      parameters:
+        - { name: niche, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Templates }
+  /v1/studio/projects:
+    get:
+      tags: [studio]
+      operationId: listStudioProjects
+      responses:
+        '200': { description: Projetos de site por cliente }
+    post:
+      tags: [studio]
+      operationId: createStudioProject
+      summary: Associa oportunidade (WON) a um template, criando o projeto do cliente; editor é Pós-MVP (FR-STUDIO-002)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [opportunity_id, template_id]
+              properties:
+                opportunity_id: { type: string, format: uuid }
+                template_id: { type: string }
+                company_name: { type: string }
+      responses:
+        '201': { description: Projeto criado }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/ai/providers/test:
+    post:
+      tags: [ai]
+      operationId: testAiProvider
+      summary: Testa o Ollama configurado no servidor (FR-AI-001); não aceita URL
+      responses:
+        '200': { description: Resultado do teste }
+  /v1/ai/simulations:
+    post:
+      tags: [ai]
+      operationId: runSimulations
+      summary: Simulador e regressão (FR-AI-005)
+      responses:
+        '202': { description: Execução enfileirada }
+  /v1/knowledge/documents:
+    get:
+      tags: [knowledge]
+      operationId: listKnowledgeDocuments
+      responses:
+        '200': { description: Documentos e versões }
+    post:
+      tags: [knowledge]
+      operationId: uploadKnowledgeDocument
+      summary: Documento autorizado ou playbook versionado (FR-AI-004)
+      responses:
+        '201': { description: Criado e enviado para indexação }
+  /v1/notifications:
+    get:
+      tags: [notifications]
+      operationId: listNotifications
+      summary: Alertas in-app (FR-NOTIF-001)
+      responses:
+        '200': { description: Notificações }
+  /v1/analytics/timeseries:
+    get:
+      tags: [analytics]
+      operationId: analyticsTimeseries
+      summary: Séries por dia de eventos reais do período (FR-ANALYTICS-001)
+      description: Cada série conta um tipo de evento diferente; não somar séries como se fossem a mesma entidade. Agregação no servidor, isolada por organização.
+      parameters:
+        - $ref: '#/components/parameters/Period'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Séries diárias (fuso America/Sao_Paulo)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [period, series]
+                properties:
+                  period: { $ref: '#/components/schemas/PeriodRange' }
+                  series:
+                    type: object
+                    required: [leads_created, conversations_started, deals_won]
+                    properties:
+                      leads_created: { type: array, items: { $ref: '#/components/schemas/DailyPoint' } }
+                      conversations_started: { type: array, items: { $ref: '#/components/schemas/DailyPoint' } }
+                      deals_won: { type: array, items: { $ref: '#/components/schemas/DailyPoint' } }
+  /v1/analytics/funnel:
+    get:
+      tags: [analytics]
+      operationId: analyticsFunnel
+      summary: Funil — estoque atual por etapa e conversão histórica do período (FR-ANALYTICS-001)
+      description: current_stock é foto do momento (não muda com o período); conversions vem de crm.stage_history dentro do período. Nunca calcular taxa histórica a partir do estoque atual.
+      parameters:
+        - $ref: '#/components/parameters/Period'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Funil
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [period, current_stock, conversions]
+                properties:
+                  period: { $ref: '#/components/schemas/PeriodRange' }
+                  current_stock:
+                    type: array
+                    items:
+                      type: object
+                      required: [status, count]
+                      properties:
+                        status: { $ref: './schemas/LeadStatus.schema.json' }
+                        count: { type: integer, minimum: 0 }
+                  conversions:
+                    type: array
+                    items:
+                      type: object
+                      required: [from_status, to_status, entered, advanced]
+                      properties:
+                        from_status: { $ref: './schemas/LeadStatus.schema.json' }
+                        to_status: { $ref: './schemas/LeadStatus.schema.json' }
+                        entered: { type: integer, minimum: 0, description: Leads que entraram em from_status no período }
+                        advanced: { type: integer, minimum: 0, description: Desses, quantos chegaram a to_status no período }
+                        rate: { type: [number, 'null'], description: advanced/entered; null quando entered = 0 }
+  /v1/analytics/breakdowns:
+    get:
+      tags: [analytics]
+      operationId: analyticsBreakdowns
+      summary: Distribuições para gráficos (leads por status, oportunidades por nicho, valor de propostas por etapa)
+      parameters:
+        - $ref: '#/components/parameters/Period'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Distribuições
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [period, leads_by_status, opportunities_by_niche, proposal_value_by_stage]
+                properties:
+                  period: { $ref: '#/components/schemas/PeriodRange' }
+                  leads_by_status:
+                    type: array
+                    description: Estoque atual (independe do período)
+                    items: { type: object, required: [status, count], properties: { status: { $ref: './schemas/LeadStatus.schema.json' }, count: { type: integer } } }
+                  opportunities_by_niche:
+                    type: array
+                    items: { type: object, required: [niche, count], properties: { niche: { type: [string, 'null'] }, count: { type: integer } } }
+                  proposal_value_by_stage:
+                    type: array
+                    items: { type: object, required: [stage, amount, currency], properties: { stage: { type: string }, amount: { type: number }, currency: { type: string } } }
+  /v1/analytics/summary:
+    get:
+      tags: [analytics]
+      operationId: analyticsSummary
+      summary: Métricas derivadas de eventos reais (FR-ANALYTICS-001)
+      responses:
+        '200': { description: Indicadores }
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: fareja_session
+      description: Sessão própria (cookie httpOnly, SameSite=Lax, Secure fora de localhost) — decisão provisória da Fase 1.2; provedor definitivo pendente.
+  parameters:
+    Period:
+      name: period
+      in: query
+      schema: { type: string, enum: [today, 7d, 30d, custom], default: 7d }
+    From:
+      name: from
+      in: query
+      description: Obrigatório com period=custom (data ISO, inclusive)
+      schema: { type: string, format: date }
+    To:
+      name: to
+      in: query
+      description: Obrigatório com period=custom (data ISO, inclusive; máximo 366 dias)
+      schema: { type: string, format: date }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 8, maxLength: 128 }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+    LeadId:
+      name: leadId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    CampaignId:
+      name: campaignId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ConversationId:
+      name: conversationId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  schemas:
+    PeriodRange:
+      type: object
+      required: [period, from, to, timezone]
+      properties:
+        period: { type: string, enum: [today, 7d, 30d, custom] }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        timezone: { type: string, const: America/Sao_Paulo }
+    DailyPoint:
+      type: object
+      required: [date, count]
+      properties:
+        date: { type: string, format: date }
+        count: { type: integer, minimum: 0 }
+        value: { type: [number, 'null'], description: Soma de valor (só deals_won, valor esperado das oportunidades ganhas) }
+  responses:
+    Problem:
+      description: Erro padronizado
+      content:
+        application/problem+json:
+          schema:
+            $ref: './schemas/ProblemDetails.schema.json'

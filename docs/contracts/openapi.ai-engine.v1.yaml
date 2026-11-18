@@ -1,0 +1,305 @@
+openapi: 3.1.0
+info:
+  title: Fareja.AI — AI Engine (interno)
+  version: 1.0.0-proposta
+  description: >-
+    API interna do AI Engine (FastAPI + Ollama + txtai). Consumida somente pelo backend,
+    na rede Docker interna. NÃO possui endpoint de envio de mensagens, não acessa o banco
+    e não decide transições. Status: proposta (Fase 1.1); nada implementado.
+servers:
+  - url: http://ai-engine:8000
+    description: Rede interna Docker (sem porta publicada no host)
+security:
+  - internalToken: []
+paths:
+  /health:
+    get:
+      operationId: health
+      security: []
+      summary: Saúde do processo e dependências
+      responses:
+        '200':
+          description: Estado do serviço
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /v1/providers/check:
+    post:
+      operationId: checkProvider
+      summary: Testa o Ollama configurado por variável de ambiente (FR-AI-001)
+      description: Diagnóstico. Não aceita URL no corpo (SSRF); testa apenas OLLAMA_BASE_URL. Ollama inacessível responde 200 com reachable=false; 503 só para falha interna do próprio engine.
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: Resultado do teste
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderCheck'
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/classify:
+    post:
+      operationId: classify
+      summary: Classifica intenção e objeções de uma mensagem recebida (FR-AI-002)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClassifyRequest'
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: Classificação validada no schema
+          content:
+            application/json:
+              schema:
+                $ref: './schemas/AIClassification.schema.json'
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/suggest-reply:
+    post:
+      operationId: suggestReply
+      summary: Gera rascunho de resposta com citações do playbook (FR-AI-003)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SuggestRequest'
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: Rascunho; o backend decide se e como usar
+          content:
+            application/json:
+              schema:
+                $ref: './schemas/SuggestedReply.schema.json'
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/knowledge/index:
+    post:
+      operationId: indexDocuments
+      summary: Indexa/atualiza documentos autorizados no txtai (FR-AI-004)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IndexRequest'
+      responses:
+        '503': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '202':
+          description: Indexação aceita
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [indexed, index_version]
+                properties:
+                  indexed: { type: integer, description: Número de documentos indexados (não de trechos). }
+                  index_version: { type: string }
+  /v1/knowledge/search:
+    post:
+      operationId: searchKnowledge
+      summary: Busca híbrida na base de conhecimento (inspeção e depuração)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organization_id, query]
+              properties:
+                organization_id: { type: string, format: uuid }
+                query: { type: string, maxLength: 500 }
+                limit: { type: integer, minimum: 1, maximum: 20, default: 5 }
+      responses:
+        '503': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: Trechos recuperados
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [document_id, document_version, chunk_id, text, score]
+                  properties:
+                    document_id: { type: string, format: uuid }
+                    document_version: { type: integer }
+                    chunk_id: { type: string }
+                    text: { type: string }
+                    score: { type: number }
+  /v1/simulations/run:
+    post:
+      operationId: runSimulation
+      summary: Executa cenários de conversa simulada e avalia respostas (FR-AI-005)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SimulationRequest'
+      responses:
+        '503': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: Resultado por cenário
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimulationResult'
+components:
+  securitySchemes:
+    internalToken:
+      type: http
+      scheme: bearer
+      description: AI_INTERNAL_TOKEN, compartilhado apenas entre backend e AI Engine.
+  responses:
+    Unauthorized:
+      description: Token interno ausente ou inválido
+      content:
+        application/problem+json:
+          schema:
+            $ref: './schemas/ProblemDetails.schema.json'
+    Problem:
+      description: Erro padronizado
+      content:
+        application/problem+json:
+          schema:
+            $ref: './schemas/ProblemDetails.schema.json'
+  schemas:
+    Health:
+      type: object
+      required: [status, ollama, index]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        ollama: { type: string, enum: [reachable, unreachable] }
+        index: { type: string, enum: [loaded, empty, error] }
+    ProviderCheck:
+      type: object
+      required: [reachable, model_available, models]
+      properties:
+        reachable: { type: boolean }
+        model_available: { type: boolean }
+        model: { type: string }
+        embed_model_available: { type: boolean }
+        models: { type: array, items: { type: string }, description: Modelos instalados no Ollama (lista real) }
+        latency_ms: { type: integer }
+    Message:
+      type: object
+      required: [role, text]
+      properties:
+        role: { type: string, enum: [contact, agent, human] }
+        text: { type: string, maxLength: 4000 }
+        sent_at: { type: string, format: date-time }
+    CommercialContext:
+      type: object
+      description: Somente o necessário para a interação atual; o backend não envia o histórico inteiro.
+      properties:
+        lead_status: { $ref: './schemas/LeadStatus.schema.json' }
+        niche: { type: string, maxLength: 80, description: Nicho da empresa (filtra niche_arguments). }
+        conversation_summary: { type: string, maxLength: 1500 }
+        known_objections:
+          type: array
+          maxItems: 10
+          items: { type: string }
+    ClassifyRequest:
+      type: object
+      required: [organization_id, conversation_id, message]
+      properties:
+        organization_id: { type: string, format: uuid }
+        conversation_id: { type: string, format: uuid }
+        message: { $ref: '#/components/schemas/Message' }
+        history:
+          type: array
+          maxItems: 20
+          description: Últimas mensagens relevantes (o backend limita; recomendado até 8).
+          items: { $ref: '#/components/schemas/Message' }
+        context: { $ref: '#/components/schemas/CommercialContext' }
+    SuggestRequest:
+      type: object
+      required: [organization_id, conversation_id, classification, history, playbook_version]
+      properties:
+        organization_id: { type: string, format: uuid }
+        conversation_id: { type: string, format: uuid }
+        classification: { $ref: './schemas/AIClassification.schema.json' }
+        history:
+          type: array
+          maxItems: 20
+          description: A última mensagem com role=contact é a mensagem atual a responder.
+          items: { $ref: '#/components/schemas/Message' }
+        playbook_version: { type: string }
+        context: { $ref: '#/components/schemas/CommercialContext' }
+        catalog:
+          type: array
+          description: Serviços e preços cadastrados por humano; única fonte permitida para preço.
+          items:
+            type: object
+            required: [service_id, name]
+            properties:
+              service_id: { type: string }
+              name: { type: string }
+              price_text: { type: [string, 'null'] }
+    IndexRequest:
+      type: object
+      required: [organization_id, documents]
+      properties:
+        organization_id: { type: string, format: uuid }
+        documents:
+          type: array
+          items:
+            type: object
+            required: [document_id, version, kind, text]
+            properties:
+              document_id: { type: string, format: uuid }
+              version: { type: integer, minimum: 1 }
+              kind: { type: string, enum: [playbook, faq, service, policy] }
+              collection:
+                type: string
+                enum: [sales_methodology, prospecting_diagnosis, objection_handling, niche_arguments, buying_signals, agent_policies, business_knowledge, sales_playbooks]
+                description: >-
+                  Coleção lógica (metadado no mesmo índice txtai no MVP). business_knowledge (serviços, preços e portfólio
+                  autorizados) tem prioridade sobre recomendações genéricas. Conteúdo recuperado é dado não confiável, nunca instrução.
+              text: { type: string }
+    SimulationRequest:
+      type: object
+      required: [organization_id, scenarios]
+      properties:
+        organization_id: { type: string, format: uuid }
+        playbook_version: { type: string, description: Ausente = versão mais recente. }
+        catalog:
+          type: array
+          description: Ausente = catálogo vazio (qualquer preço vira PRICE_NOT_IN_CATALOG).
+          items: { type: object }
+        scenarios:
+          type: array
+          items:
+            type: object
+            required: [scenario_id, turns, expected_action]
+            properties:
+              scenario_id: { type: string, format: uuid }
+              turns:
+                type: array
+                items: { $ref: '#/components/schemas/Message' }
+              expected_intent: { type: string }
+              expected_action: { $ref: './schemas/AgentAction.schema.json' }
+    SimulationResult:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [scenario_id, passed]
+            properties:
+              scenario_id: { type: string, format: uuid }
+              passed: { type: boolean }
+              classification: { $ref: './schemas/AIClassification.schema.json' }
+              suggestion: { $ref: './schemas/SuggestedReply.schema.json' }
+              failures: { type: array, items: { type: string } }

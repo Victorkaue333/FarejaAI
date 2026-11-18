@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fareja.ai/contracts/v1/HumanHandoff.schema.json",
+  "title": "HumanHandoff",
+  "description": "Transferência IA→humano. A criação é atômica com a mudança da conversa para HUMAN_PENDING; após isso nenhuma resposta automática é permitida.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "organization_id", "conversation_id", "lead_id", "reason", "triggered_by", "summary", "state", "created_at"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid" },
+    "organization_id": { "type": "string", "format": "uuid" },
+    "conversation_id": { "type": "string", "format": "uuid" },
+    "lead_id": { "type": "string", "format": "uuid" },
+    "reason": {
+      "type": "string",
+      "enum": ["REQUESTED_BY_CONTACT", "PURCHASE_INTENT", "LOW_CONFIDENCE", "POLICY_BLOCK", "AI_UNAVAILABLE", "MANUAL"]
+    },
+    "triggered_by": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["SYSTEM", "USER"] },
+        "user_id": { "type": ["string", "null"], "format": "uuid" }
+      }
+    },
+    "summary": { "type": "string", "maxLength": 1000, "description": "Resumo para o vendedor; pode ser gerado por IA, marcado como tal." },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "last_message_ids": { "type": "array", "items": { "type": "string", "format": "uuid" }, "maxItems": 20 },
+        "classification_run_id": { "type": ["string", "null"], "format": "uuid" }
+      }
+    },
+    "assignee_user_id": { "type": ["string", "null"], "format": "uuid" },
+    "state": { "type": "string", "enum": ["PENDING", "ACCEPTED", "RETURNED_TO_AI", "CANCELLED"] },
+    "created_at": { "type": "string", "format": "date-time" },
+    "accepted_at": { "type": ["string", "null"], "format": "date-time" },
+    "closed_at": { "type": ["string", "null"], "format": "date-time" }
+  }
+}
