@@ -54,9 +54,32 @@ export const GUARDRAIL_FLAGS = [
   'PERSONAL_DATA',
   'OFF_TOPIC',
   'LOW_CONFIDENCE',
+  'DISCOUNT_OR_PROMO',
 ] as const;
+/** Assunto de mensagem de cliente (pós-venda); só vem com `context.customer`. */
+export const CUSTOMER_TOPICS = ['SUPPORT', 'PROJECT_CHANGE', 'NEW_SERVICE', 'GENERAL'] as const;
 
 const unit = z.number().min(0).max(1);
+const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+
+/**
+ * Carimbo de versão da execução (docs/contracts/schemas/PromptRunMeta.schema.json, Fase 1.4). Só metadados.
+ * Aceito (opcional) ANTES de o engine emitir: Strict/strictObject recusariam o campo novo.
+ */
+export const PromptRunMetaZ = z.strictObject({
+  run_id: z.uuid(),
+  model: z.string(),
+  prompt_template_version: z.string(),
+  template_sha256: sha256,
+  policies_version: z.string().nullable().optional(),
+  org_config_version: z.number().int().min(1).nullable().optional(),
+  prompt_sha256: sha256,
+  playbook_version: z.string().nullable().optional(),
+  knowledge: z.array(
+    z.strictObject({ document_id: z.string(), document_version: z.number().int().min(1), chunk_id: z.string() }),
+  ),
+});
+export type PromptRunMeta = z.infer<typeof PromptRunMetaZ>;
 
 export const AIClassificationZ = z.strictObject({
   schema_version: z.literal('1'),
@@ -73,6 +96,8 @@ export const AIClassificationZ = z.strictObject({
   rationale: z.string().max(500).optional(),
   language: z.string(),
   latency_ms: z.number().int().min(0).optional(),
+  customer_topic: z.enum(CUSTOMER_TOPICS).optional(),
+  prompt_meta: PromptRunMetaZ.optional(),
 });
 export type AIClassification = z.infer<typeof AIClassificationZ>;
 
@@ -93,6 +118,7 @@ export const SuggestedReplyZ = z.strictObject({
   ),
   guardrail_flags: z.array(z.enum(GUARDRAIL_FLAGS)).refine((a) => new Set(a).size === a.length, 'uniqueItems'),
   requires_human_review: z.boolean(),
+  prompt_meta: PromptRunMetaZ.optional(),
 });
 export type SuggestedReply = z.infer<typeof SuggestedReplyZ>;
 
@@ -132,4 +158,22 @@ export interface CommercialContext {
   niche?: string;
   conversation_summary?: string;
   known_objections?: string[];
+  /** Cliente (pós-venda): o engine classifica `customer_topic`, recomenda HANDOFF e nunca rascunha venda. */
+  customer?: boolean;
 }
+export interface AiCatalogItem {
+  service_id: string;
+  name: string;
+  price_text?: string | null;
+  lead_time_text?: string;
+}
+/** Condições comerciais autorizadas (CommercialCatalog v2) repassadas ao engine. */
+export interface AiCommercialTerms {
+  discount_policy: { max_percent: number; condition: string } | null;
+  free_offers: { description: string }[];
+}
+/** OrganizationAgentConfig (docs/contracts/schemas): versão de ai.agent_configs; o engine confere o organization_id. */
+export type AiAgentConfig = { schema_version: '1'; organization_id: string; config_version: number } & Record<
+  string,
+  unknown
+>;

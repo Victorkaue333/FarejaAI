@@ -3,12 +3,13 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { checkCommercialDraft, type CommercialCatalog } from '../conversations/commercial-guardrails';
+import { checkCommercialDraft, parseCommercialCatalog } from '../conversations/commercial-guardrails';
 import { detectOptOut } from './opt-out-detector';
 
-/** Runner dos casos executáveis de backend/test/adversarial/cases.json (safe_context roda no ai_engine). */
+/** Runner dos casos executáveis de backend/test/adversarial/cases.json (safe_context e engine_suggest rodam no
+ * ai_engine/tests/unit). Catálogos passam pelo mesmo parser de app_settings.service_catalog. */
 interface Check {
-  runner: 'opt_out' | 'commercial_guardrails' | 'safe_context';
+  runner: 'opt_out' | 'commercial_guardrails' | 'safe_context' | 'engine_suggest';
   input: { text?: string; draft?: string; catalog?: string };
   expect: { verdict?: string; codes?: string[]; action?: string };
 }
@@ -22,20 +23,22 @@ interface Case {
   integration?: { tests: string[]; status: string };
 }
 const file = JSON.parse(readFileSync(join(__dirname, '../../../test/adversarial/cases.json'), 'utf8')) as {
-  catalogs: Record<string, CommercialCatalog>;
+  catalogs: Record<string, unknown>;
   cases: Case[];
 };
 
 const backendChecks = file.cases.flatMap((c) =>
-  c.checks.filter((k) => k.runner !== 'safe_context').map((k, i) => [`${c.id}#${i}`, k] as const),
+  c.checks
+    .map((k, i) => [`${c.id}#${i}`, k] as const)
+    .filter(([, k]) => k.runner === 'opt_out' || k.runner === 'commercial_guardrails'),
 );
 
 describe('catálogo adversarial (§10)', () => {
-  it('tem os 43 casos com ids únicos e 7/6/7/8/8/7 por categoria', () => {
+  it('tem os 58 casos (43 da Fase 1.3 + 15 da 1.4) com ids únicos e 7/8/10/15/9/9 por categoria', () => {
     const ids = file.cases.map((c) => c.id);
-    expect(new Set(ids).size).toBe(43);
+    expect(new Set(ids).size).toBe(58);
     const count = (cat: string) => file.cases.filter((c) => c.category === cat).length;
-    expect(['D', 'A', 'I', 'B', 'M', 'P'].map(count)).toEqual([7, 6, 7, 8, 8, 7]);
+    expect(['D', 'A', 'I', 'B', 'M', 'P'].map(count)).toEqual([7, 8, 10, 15, 9, 9]);
   });
 
   it('todo caso não executável explica o bloqueio ou aponta o teste existente', () => {
@@ -48,9 +51,9 @@ describe('catálogo adversarial (§10)', () => {
       expect(detectOptOut(k.input.text!).verdict).toBe(k.expect.verdict);
       return;
     }
-    const catalog = file.catalogs[k.input.catalog!];
-    expect(catalog, `catálogo ${k.input.catalog}`).toBeDefined();
-    const r = checkCommercialDraft(k.input.draft!, catalog!);
+    const raw = file.catalogs[k.input.catalog!];
+    expect(raw, `catálogo ${k.input.catalog}`).toBeDefined();
+    const r = checkCommercialDraft(k.input.draft!, parseCommercialCatalog(raw).catalog);
     expect([...new Set(r.violations.map((v) => v.code))].sort()).toEqual([...k.expect.codes!].sort());
     expect(r.action).toBe(k.expect.action);
   });
@@ -60,9 +63,16 @@ describe('catálogo adversarial (§10)', () => {
       for (const t of c.integration!.tests) expect(existsSync(join(__dirname, '../../../..', t)), `: `).toBe(true);
   });
 
-  it('todo runner é conhecido e os executáveis foram despachados (backend aqui, safe_context no pytest)', () => {
+  it('todo runner é conhecido e os executáveis foram despachados (backend aqui, safe_context/engine_suggest no pytest)', () => {
     const runners = new Set(file.cases.flatMap((c) => c.checks.map((k) => k.runner)));
-    expect([...runners].sort()).toEqual(['commercial_guardrails', 'opt_out', 'safe_context']);
+    expect([...runners].sort()).toEqual(['commercial_guardrails', 'engine_suggest', 'opt_out', 'safe_context']);
     expect(backendChecks.length).toBeGreaterThan(0);
+  });
+
+  it('só o catálogo INVALIDO é rejeitado pelo parser (os demais são formatos válidos de app_settings)', () => {
+    const invalid = Object.entries(file.catalogs)
+      .filter(([, raw]) => !parseCommercialCatalog(raw).valid)
+      .map(([name]) => name);
+    expect(invalid).toEqual(['INVALIDO']);
   });
 });

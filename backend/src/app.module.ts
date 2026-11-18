@@ -4,6 +4,7 @@ import { CsrfMiddleware, RequestContextMiddleware } from './common/http';
 import { ConfigModule } from './config/env';
 import { InfraModule } from './infra/infra.module';
 import { QueueModule } from './infra/queue/queue.module';
+import { AgentConfigModule } from './modules/agent-config/agent-config.module';
 import { AiClientModule, AiGatewayModule } from './modules/ai-gateway/ai.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AuditModule } from './modules/audit/audit.module';
@@ -17,6 +18,7 @@ import { LeadsModule } from './modules/leads/leads.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OrganizationsModule } from './modules/organizations/organizations.module';
 import { ProspectingModule } from './modules/prospecting/prospecting.module';
+import { CommercialCatalogModule } from './modules/settings/commercial-catalog.module';
 import { StudioModule } from './modules/studio/studio.module';
 
 /**
@@ -41,6 +43,8 @@ import { StudioModule } from './modules/studio/studio.module';
     ConversationsModule,
     AiGatewayModule,
     KnowledgeModule,
+    CommercialCatalogModule,
+    AgentConfigModule,
     AnalyticsModule,
     StudioModule,
   ],

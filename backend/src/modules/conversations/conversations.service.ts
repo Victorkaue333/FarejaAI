@@ -1,22 +1,15 @@
 import { createHash } from 'node:crypto';
 
 import { Inject, Injectable } from '@nestjs/common';
-import type {
-  Conversation,
-  ConversationState,
-  Handoff,
-  HandoffReason,
-  Message,
-  Prisma,
-  SuppressionSource,
-} from '@fareja/database';
+import type { Conversation, ConversationState, Handoff, Message, Prisma, SuppressionSource } from '@fareja/database';
 
 import { AppError, notFound } from '../../common/errors';
-import { currentRequestId } from '../../common/logger';
+import { currentRequestId, logger } from '../../common/logger';
 import { APP_CONFIG, type AppConfig } from '../../config/env';
 import { PRISMA, type Db, type Tx } from '../../infra/infra.module';
 import { AiEngineClient, AiEngineError } from '../ai-gateway/ai-engine.client';
-import type { AiMessage, AIClassification, SuggestedReply } from '../ai-gateway/ai-schemas';
+import { activeEngineConfig } from '../agent-config/agent-config.schema';
+import type { AiMessage, AIClassification, PromptRunMeta, SuggestedReply } from '../ai-gateway/ai-schemas';
 import { AuditService, OutboxService } from '../audit/audit.module';
 import type { Actor } from '../auth/auth.decorators';
 import { ContactPolicyService } from '../compliance/compliance.module';
@@ -28,9 +21,16 @@ import { LeadsService } from '../leads/leads.service';
 import { NotificationsService } from '../notifications/notifications.module';
 import type { MessagingChannel } from './channel/messaging-channel';
 import { SimulatedChannel } from './channel/messaging-channel';
-import { canTransitionConversation, HANDOFF_FROM } from './conversation-state.fsm';
-import { checkCommercialDraft } from './commercial-guardrails';
+import { canTransitionConversation } from './conversation-state.fsm';
+import {
+  aiCatalogOf,
+  aiCommercialTermsOf,
+  checkCommercialDraft,
+  parseCommercialCatalog,
+} from './commercial-guardrails';
 import { type Decision, decide } from './decision-engine';
+import { createHandoff, type HandoffInput } from './handoff';
+import { clientFacts, resolveLeadByPhone } from './post-sale';
 import { WhatsAppGatewayChannel } from './whatsapp/whatsapp-gateway.channel';
 
 const PLAYBOOK_VERSION = '1';
@@ -41,6 +41,8 @@ export const conversationView = (c: Conversation) => ({
   lead_id: c.leadId,
   channel: c.channel,
   state: c.state,
+  /** PROSPECTING ou POST_SALE (cliente escreveu; Fase 1.4). */
+  purpose: c.purpose,
   is_simulated: c.isSimulated,
   /** Nome que o contato usa no canal (ADR-04); só exibição, nunca instrução. */
   contact_name: c.contactName,
@@ -85,15 +87,6 @@ export const handoffView = (h: Handoff) => ({
   accepted_at: h.acceptedAt?.toISOString() ?? null,
   closed_at: h.closedAt?.toISOString() ?? null,
 });
-
-interface HandoffInput {
-  organizationId: string;
-  conversationId: string;
-  reason: HandoffReason;
-  userId: string | null;
-  summary?: string;
-  classificationRunId?: string | null;
-}
 
 @Injectable()
 export class ConversationsService {
@@ -246,24 +239,29 @@ export class ConversationsService {
       authorUserId: actor.userId,
       kind: 'HUMAN',
     });
-    await this.db.$transaction(async (tx) => {
-      await this.leads.systemAdvance(
-        tx,
-        conv.organizationId,
-        conv.leadId,
-        'CONTACT_ALLOWED',
-        'CONTACTED',
-        'primeiro envio confirmado',
+    await this.db
+      .$transaction(async (tx) => {
+        await this.leads.systemAdvance(
+          tx,
+          conv.organizationId,
+          conv.leadId,
+          'CONTACT_ALLOWED',
+          'CONTACTED',
+          'primeiro envio confirmado',
+        );
+        await this.audit.record(tx, {
+          organizationId: conv.organizationId,
+          actorUserId: actor.userId,
+          action: 'message.sent',
+          targetType: 'message',
+          targetId: message.id,
+          payload: { conversation_id: conv.id, channel: conv.channel, kind: 'HUMAN', simulated: message.isSimulated },
+        });
+      })
+      // Já enviada: erro aqui viraria 500 e o vendedor reenviaria. Registra e devolve o envio.
+      .catch((err: Error) =>
+        logger.event('error', 'message_sent_unrecorded', { messageId: message.id, error: err.name }),
       );
-      await this.audit.record(tx, {
-        organizationId: conv.organizationId,
-        actorUserId: actor.userId,
-        action: 'message.sent',
-        targetType: 'message',
-        targetId: message.id,
-        payload: { conversation_id: conv.id, channel: conv.channel, kind: 'HUMAN', simulated: message.isSimulated },
-      });
-    });
     return messageView(message);
   }
 
@@ -341,63 +339,7 @@ export class ConversationsService {
 
   /** Handoff atômico: conversa → HUMAN_PENDING + HumanHandoff PENDING + outbox + auditoria + notificação. */
   async createHandoff(tx: Tx, h: HandoffInput): Promise<Handoff> {
-    const conv = await tx.conversation.findFirst({ where: { id: h.conversationId, organizationId: h.organizationId } });
-    if (!conv) throw notFound('Conversa');
-    const moved = await tx.conversation.updateMany({
-      where: { id: conv.id, organizationId: h.organizationId, state: { in: [...HANDOFF_FROM] } },
-      data: { state: 'HUMAN_PENDING' },
-    });
-    if (moved.count === 0) {
-      throw new AppError(409, 'CONVERSATION_STATE_INVALID', `Handoff não permitido com a conversa em ${conv.state}.`);
-    }
-    const last = await tx.message.findMany({
-      where: { organizationId: h.organizationId, conversationId: conv.id },
-      orderBy: { createdAt: 'desc' },
-      take: 5,
-    });
-    const lastInbound = last.find((m) => m.direction === 'INBOUND');
-    // Sem IA: resumo montado das últimas mensagens (SDD §10.3).
-    const summary = (
-      h.summary ?? (lastInbound ? `Última mensagem do contato: ${lastInbound.body}` : 'Handoff solicitado.')
-    ).slice(0, 1000);
-    const handoff = await tx.handoff.create({
-      data: {
-        organizationId: h.organizationId,
-        conversationId: conv.id,
-        leadId: conv.leadId,
-        reason: h.reason,
-        triggeredByKind: h.userId ? 'USER' : 'SYSTEM',
-        triggeredByUserId: h.userId,
-        summary,
-        context: { last_message_ids: last.map((m) => m.id), classification_run_id: h.classificationRunId ?? null },
-        assigneeUserId: conv.assigneeUserId,
-      },
-    });
-    await this.audit.record(tx, {
-      organizationId: h.organizationId,
-      actorUserId: h.userId,
-      action: 'handoff.created',
-      targetType: 'handoff',
-      targetId: handoff.id,
-      payload: { conversation_id: conv.id, reason: h.reason, from: conv.state, to: 'HUMAN_PENDING' },
-    });
-    await this.outbox.emit(tx, {
-      organizationId: h.organizationId,
-      eventType: 'handoff.created',
-      aggregateType: 'conversation',
-      aggregateId: conv.id,
-      payload: { handoff_id: handoff.id, reason: h.reason },
-      idempotencyKey: `handoff.created:${handoff.id}`,
-    });
-    await this.notifications.notify(tx, {
-      organizationId: h.organizationId,
-      type: 'HANDOFF',
-      resourceType: 'conversation',
-      resourceId: conv.id,
-      payload: { handoff_id: handoff.id, reason: h.reason },
-      userIds: conv.assigneeUserId ? [conv.assigneeUserId] : undefined,
-    });
-    return handoff;
+    return createHandoff({ audit: this.audit, outbox: this.outbox, notifications: this.notifications }, tx, h);
   }
 
   async requestHandoff(actor: Actor, id: string, summary?: string) {
@@ -521,9 +463,16 @@ export class ConversationsService {
       settings?.aiConfidenceThreshold !== null && settings?.aiConfidenceThreshold !== undefined
         ? Number(settings.aiConfidenceThreshold)
         : this.config.AI_CONFIDENCE_THRESHOLD_DEFAULT;
+    // Pós-venda (B3): recalculado a cada avaliação (vale também depois de devolver a conversa à IA).
+    const client = (await clientFacts(this.db, actor.organizationId, lead.id)).client;
+    const ambiguous =
+      !client && conv.channel === 'WHATSAPP' && conv.contactAddress
+        ? Boolean((await resolveLeadByPhone(this.db, actor.organizationId, conv.contactAddress))?.ambiguous)
+        : false;
     const base = {
       suppressed,
       optOut,
+      humanOnly: client ? ('POST_SALE' as const) : ambiguous ? ('AMBIGUOUS_CONTACT' as const) : null,
       conversationState: conv.state,
       confidenceThreshold: threshold,
       autoReplyEnabled: Boolean(settings?.autoReplyEnabled && conv.autoReplyEnabled),
@@ -551,13 +500,18 @@ export class ConversationsService {
         lead_status: lead.status,
         ...(lead.importedFromRun?.segment ? { niche: lead.importedFromRun.segment.slice(0, 80) } : {}),
         known_objections: await this.knownObjections(actor.organizationId, id),
+        // Pós-venda: o engine classifica o assunto (customer_topic) e nunca sugere venda.
+        ...(client ? { customer: true } : {}),
       };
+      // Versão ATIVA do contexto da org da sessão (FR-AI-006); nunca de texto. Ausente = sem cadastro.
+      const agentConfig = await activeEngineConfig(this.db, actor.organizationId);
       const classifyInput = {
         organization_id: actor.organizationId,
         conversation_id: id,
         message: history.at(-1)!,
         history: history.slice(0, -1),
         context,
+        ...(agentConfig ? { agent_config: agentConfig } : {}),
       };
       const c = await this.runAi('CLASSIFY', actor.organizationId, id, classifyInput, () =>
         this.ai.classify(classifyInput),
@@ -568,6 +522,9 @@ export class ConversationsService {
 
       // classify → motor → suggest-reply só se ainda cabe rascunho (regras 4–7).
       if (classification && decision.rule >= 4) {
+        // Catálogo ausente/inválido = vazio: nenhum preço ou serviço autorizado (falha fechada, S4).
+        const terms = parseCommercialCatalog(settings?.serviceCatalog);
+        if (!terms.valid) logger.event('warn', 'commercial_catalog_invalid', { organizationId: actor.organizationId });
         const suggestInput = {
           organization_id: actor.organizationId,
           conversation_id: id,
@@ -575,7 +532,9 @@ export class ConversationsService {
           history,
           playbook_version: PLAYBOOK_VERSION,
           context,
-          catalog: catalogOf(settings?.serviceCatalog),
+          catalog: aiCatalogOf(terms.catalog),
+          commercial_terms: aiCommercialTermsOf(terms.catalog), // ausente quando nada é autorizado
+          ...(agentConfig ? { agent_config: agentConfig } : {}),
         };
         const s = await this.runAi('SUGGEST_REPLY', actor.organizationId, id, suggestInput, () =>
           this.ai.suggestReply(suggestInput),
@@ -583,9 +542,7 @@ export class ConversationsService {
         suggestion = s.output;
         lastRunId = s.runId;
         // Defesa em profundidade: o backend reconfere o rascunho contra o catálogo da org (não confia nas flags).
-        const commercial = suggestion
-          ? checkCommercialDraft(suggestion.text, { services: catalogOf(settings?.serviceCatalog) })
-          : null;
+        const commercial = suggestion ? checkCommercialDraft(suggestion.text, terms.catalog) : null;
         decision = decide({ ...base, classification, suggestion, aiFailed: !suggestion, commercial });
       }
       aiAvailable = Boolean(classification) && (decision.rule < 4 || Boolean(suggestion));
@@ -633,6 +590,8 @@ export class ConversationsService {
           data: { decidedAction: d.action, aiRunId: runs.classifyRunId },
         });
         if (runs.lastRunId) await tx.aiRun.update({ where: { id: runs.lastRunId }, data: { decision: d.action } });
+        if (d.signal === 'POST_SALE')
+          await tx.conversation.update({ where: { id: conv.id }, data: { purpose: 'POST_SALE' } });
         if (d.optOut) {
           const lead = await tx.lead.findUniqueOrThrow({ where: { id: leadId } });
           if (lead.status !== 'OPTED_OUT') {
@@ -656,6 +615,7 @@ export class ConversationsService {
           reason: d.handoffReason,
           userId: null,
           classificationRunId: runs.classifyRunId,
+          ...(d.signal ? { signal: { signal: d.signal } } : {}),
         });
         if (d.handoffReason === 'AI_UNAVAILABLE') {
           await this.notifications.notify(tx, {
@@ -676,7 +636,7 @@ export class ConversationsService {
   }
 
   /** Chama a IA e grava ai.ai_runs (sucesso, saída inválida ou falha). Falha nunca propaga: vira null. */
-  private async runAi<T extends { model?: string; latency_ms?: number; run_id?: string }>(
+  private async runAi<T extends { model?: string; latency_ms?: number; run_id?: string; prompt_meta?: PromptRunMeta }>(
     kind: 'CLASSIFY' | 'SUGGEST_REPLY',
     organizationId: string,
     conversationId: string,
@@ -693,15 +653,22 @@ export class ConversationsService {
       status = err instanceof AiEngineError && err.kind === 'invalid_output' ? 'INVALID_OUTPUT' : 'FAILED';
       error = err instanceof AiEngineError ? `${err.kind}: ${err.message}` : 'erro inesperado';
     }
+    // A config da org já está versionada em ai.agent_configs: no input só a versão (sem duplicar texto).
+    const { agent_config: config, ...rest } = input as { agent_config?: { config_version: number } };
+    const meta = output?.prompt_meta;
     const run = await this.db.aiRun.create({
       data: {
         organizationId,
         kind,
         conversationId,
-        model: output?.model ?? 'unknown',
+        model: output?.model ?? meta?.model ?? 'unknown',
         schemaVersion: output ? '1' : null,
         playbookVersion: kind === 'SUGGEST_REPLY' ? Number(PLAYBOOK_VERSION) : null,
-        input: input as Prisma.InputJsonValue,
+        input: { ...rest, ...(config ? { agent_config_version: config.config_version } : {}) } as Prisma.InputJsonValue,
+        // Carimbo por execução (FR-AI-006): template, políticas, config, modelo e conhecimento; sem texto.
+        promptTemplateVersion: meta?.prompt_template_version ?? null,
+        orgConfigVersion: config?.config_version ?? null,
+        promptMeta: (meta ?? undefined) as Prisma.InputJsonValue | undefined,
         output: (output ?? undefined) as Prisma.InputJsonValue | undefined,
         status,
         error,
@@ -724,15 +691,4 @@ export class ConversationsService {
     );
     return [...new Set(types)].slice(0, 10);
   }
-}
-
-/** Catálogo humano (app_settings.service_catalog): única fonte de preço repassada à IA. */
-function catalogOf(raw: Prisma.JsonValue | undefined) {
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((item) => {
-    const i = item as { service_id?: unknown; name?: unknown; price_text?: unknown };
-    return typeof i?.service_id === 'string' && typeof i.name === 'string'
-      ? [{ service_id: i.service_id, name: i.name, price_text: typeof i.price_text === 'string' ? i.price_text : null }]
-      : [];
-  });
 }

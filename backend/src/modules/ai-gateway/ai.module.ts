@@ -18,7 +18,10 @@ import { zp } from '../../common/http';
 import { PRISMA, type Db } from '../../infra/infra.module';
 import { JobRegistry, JobsService } from '../../infra/queue/queue.module';
 import { type Actor, CurrentActor, MinRole } from '../auth/auth.decorators';
+import { engineConfig } from '../agent-config/agent-config.schema';
+import { aiCatalogOf, aiCommercialTermsOf, parseCommercialCatalog } from '../conversations/commercial-guardrails';
 import { AiEngineClient, AiEngineError } from './ai-engine.client';
+import type { AIClassification, SuggestedReply } from './ai-schemas';
 
 export const AI_SIMULATION_JOB = 'ai.simulation';
 interface SimulationJob {
@@ -26,6 +29,8 @@ interface SimulationJob {
   scenarioIds: string[];
   requestedByUserId: string;
   requestId?: string;
+  /** Onboarding, etapa 6 (FR-ADMIN-002): simula ESTA versão de ai.agent_configs (rascunho) e esse catálogo. */
+  agentConfig?: { version: number; configHash: string; catalogRevision: number };
 }
 
 const SimulationBody = z.object({ scenario_ids: z.array(z.uuid()).min(1).max(100).optional() });
@@ -97,20 +102,39 @@ export class AiService implements OnModuleInit {
     return { job_id: job.id, scenarios: scenarios.length, status: 'QUEUED' };
   }
 
+  /** Etapa 6 do onboarding: só cenários críticos, com a versão em rascunho. Nada é enviado nem ativado. */
+  async enqueueConfigSimulation(actor: Actor, scenarioIds: string[], agentConfig: SimulationJob['agentConfig']) {
+    const job = await this.jobs.enqueue<SimulationJob>(
+      AI_SIMULATION_JOB,
+      { organizationId: actor.organizationId, scenarioIds, requestedByUserId: actor.userId, agentConfig },
+      { attempts: 1 },
+    );
+    return String(job.id);
+  }
+
   /** Worker: roda os cenários no AI Engine e grava um ai_run SIMULATION com o resultado. */
   async runSimulation(data: SimulationJob) {
-    const [scenarios, settings] = await Promise.all([
+    const [scenarios, settings, config] = await Promise.all([
       this.db.trainingScenario.findMany({
         where: { organizationId: data.organizationId, id: { in: data.scenarioIds } },
       }),
       this.db.appSettings.findUnique({ where: { organizationId: data.organizationId } }),
+      // Sempre pela organização do job (nunca de texto): config de outra org não é carregável.
+      data.agentConfig
+        ? this.db.agentConfig.findUnique({
+            where: {
+              organizationId_version: { organizationId: data.organizationId, version: data.agentConfig.version },
+            },
+          })
+        : null,
     ]);
+    const catalog = parseCommercialCatalog(settings?.serviceCatalog).catalog;
+    const terms = aiCommercialTermsOf(catalog);
     const input = {
       organization_id: data.organizationId,
       playbook_version: '1',
-      catalog: Array.isArray(settings?.serviceCatalog)
-        ? (settings.serviceCatalog as { service_id: string; name: string }[])
-        : [],
+      catalog: aiCatalogOf(catalog),
+      ...(terms ? { commercial_terms: terms } : {}),
       scenarios: scenarios.map((s) => ({
         scenario_id: s.id,
         turns: s.turns,
@@ -122,18 +146,36 @@ export class AiService implements OnModuleInit {
     let output: unknown = null;
     let error: string | null = null;
     try {
-      output = await this.ai.runSimulation(input);
+      output = await this.ai.runSimulation(config ? { ...input, agent_config: engineConfig(config) } : input);
     } catch (err) {
       error = err instanceof AiEngineError ? `${err.kind}: ${err.message}` : 'erro inesperado';
     }
+    // Carimbo representativo da execução (cada cenário traz o seu prompt_meta no output).
+    const results = (
+      output as { results?: { classification?: AIClassification; suggestion?: SuggestedReply }[] } | null
+    )?.results;
+    const meta = results?.map((r) => r.suggestion?.prompt_meta ?? r.classification?.prompt_meta).find(Boolean);
     await this.db.aiRun.create({
       data: {
         organizationId: data.organizationId,
         kind: 'SIMULATION',
-        model: 'simulation',
+        model: meta?.model ?? 'simulation',
         schemaVersion: output ? '1' : null,
         playbookVersion: 1,
-        input: input as unknown as Prisma.InputJsonValue,
+        // A config não vai para o input (já está versionada em ai.agent_configs): só versão, hash e revisão.
+        input: {
+          ...input,
+          ...(data.agentConfig
+            ? {
+                agent_config_version: data.agentConfig.version,
+                config_hash: data.agentConfig.configHash,
+                catalog_revision: data.agentConfig.catalogRevision,
+              }
+            : {}),
+        } as unknown as Prisma.InputJsonValue,
+        orgConfigVersion: data.agentConfig?.version ?? null,
+        promptTemplateVersion: meta?.prompt_template_version ?? null,
+        promptMeta: (meta ?? undefined) as Prisma.InputJsonValue | undefined,
         output: (output ?? undefined) as Prisma.InputJsonValue | undefined,
         status: output ? 'SUCCEEDED' : error?.startsWith('invalid_output') ? 'INVALID_OUTPUT' : 'FAILED',
         error,

@@ -60,6 +60,12 @@
     "recommended_action": { "$ref": "AgentAction.schema.json", "description": "Recomendação (HANDOFF para contratação/pedido de humano, STOP para não contato). O backend decide." },
     "rationale": { "type": "string", "maxLength": 500, "description": "Justificativa operacional curta, sem dados pessoais." },
     "language": { "type": "string", "description": "BCP 47, esperado pt-BR." },
-    "latency_ms": { "type": "integer", "minimum": 0 }
+    "latency_ms": { "type": "integer", "minimum": 0 },
+    "customer_topic": {
+      "type": "string",
+      "enum": ["SUPPORT", "PROJECT_CHANGE", "NEW_SERVICE", "GENERAL"],
+      "description": "Só quando a requisição traz context.customer=true (pós-venda, Fase 1.4). Roteamento para humano; nunca muda o funil. Com cliente, recommended_action é sempre HANDOFF (ou STOP em opt-out) e suggested_stage é nulo."
+    },
+    "prompt_meta": { "$ref": "PromptRunMeta.schema.json", "description": "Carimbo de versão da execução (Fase 1.4): template, políticas, config da org, modelo e conhecimento recuperado. Opcional para compatibilidade." }
   }
 }

@@ -1,6 +1,8 @@
 """Playbooks comerciais versionados (playbooks/v<N>/*.yaml), validados com Pydantic.
 
 Conteúdo original escrito para o Fareja.AI. Preço nunca vem daqui: só do `catalog` da requisição.
+Os de coleção `agent_policies` são as POLÍTICAS OBRIGATÓRIAS: o runtime as lê deste arquivo versionado
+e as põe no prompt do sistema em toda chamada (`render_policies`); não passam pelo índice txtai.
 """
 
 import uuid
@@ -77,4 +79,19 @@ def load_set(version: str) -> tuple[Playbook, ...]:
     ids = [b.id for b in books]
     if len(ids) != len(set(ids)):
         raise ValueError(f"ids de playbook duplicados em {folder.name}")
+    if not policies(tuple(books)):
+        raise ValueError(f"conjunto {folder.name} sem políticas obrigatórias (agent_policies)")
     return tuple(books)
+
+
+def policies(books: tuple[Playbook, ...]) -> tuple[Playbook, ...]:
+    return tuple(b for b in books if b.collection is Collection.AGENT_POLICIES)
+
+
+def render_policies(books: tuple[Playbook, ...]) -> str:
+    """Texto confiável (arquivo do repositório) para o prompt do sistema; nunca vem do RAG."""
+    return "\n\n".join(
+        f"POLÍTICAS OBRIGATÓRIAS ({b.id} v{b.version}):\n"
+        + "\n".join(f"- {r}" for r in [*b.restrictions, *b.objectives])
+        for b in policies(books)
+    )

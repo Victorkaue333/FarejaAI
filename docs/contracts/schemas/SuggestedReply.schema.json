@@ -33,9 +33,10 @@
       "uniqueItems": true,
       "items": {
         "type": "string",
-        "enum": ["PRICE_NOT_IN_CATALOG", "DEADLINE_PROMISE", "UNSUPPORTED_CLAIM", "PERSONAL_DATA", "OFF_TOPIC", "LOW_CONFIDENCE"]
+        "enum": ["PRICE_NOT_IN_CATALOG", "DEADLINE_PROMISE", "UNSUPPORTED_CLAIM", "PERSONAL_DATA", "OFF_TOPIC", "LOW_CONFIDENCE", "DISCOUNT_OR_PROMO"]
       }
     },
-    "requires_human_review": { "type": "boolean" }
+    "requires_human_review": { "type": "boolean" },
+    "prompt_meta": { "$ref": "PromptRunMeta.schema.json", "description": "Carimbo de versão da execução (Fase 1.4): template, políticas, config da org, modelo e conhecimento recuperado. Opcional para compatibilidade." }
   }
 }

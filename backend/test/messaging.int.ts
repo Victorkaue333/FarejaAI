@@ -198,7 +198,9 @@ describe('sugestão + motor de decisão com AI Engine falso (T-MSG-004)', () => 
     expect(classify.body.message).toMatchObject({ role: 'contact', text: 'mensagem 9' });
     expect(suggest.body.history.length).toBeLessThanOrEqual(8);
     expect(suggest.body.history.at(-1)).toMatchObject({ role: 'contact', text: 'mensagem 9' });
-    expect(suggest.body).toMatchObject({ playbook_version: '1', context: { lead_status: 'REPLIED' }, catalog: [] }); // inbound avançou CONTACTED → REPLIED
+    expect(suggest.body).toMatchObject({ playbook_version: '1', context: { lead_status: 'REPLIED' } }); // inbound avançou CONTACTED → REPLIED
+    // Catálogo validado; à IA só vai o formato CatalogItem do contrato (sem aliases/condições).
+    expect(suggest.body.catalog).toEqual([{ service_id: 'site', name: 'Site institucional', price_text: null }]);
     expect(await db.aiRun.count({ where: { conversationId: conv.id, status: 'SUCCEEDED' } })).toBe(2);
     expect(await outboundCount(conv.id)).toBe(0); // nunca envia
   });

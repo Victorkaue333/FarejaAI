@@ -4,6 +4,9 @@ import { z } from 'zod';
 import { currentRequestId, logger } from '../../common/logger';
 import { APP_CONFIG, type AppConfig } from '../../config/env';
 import {
+  type AiAgentConfig,
+  type AiCatalogItem,
+  type AiCommercialTerms,
   type AiMessage,
   AiHealthZ,
   type AIClassification,
@@ -53,6 +56,7 @@ export class AiEngineClient {
     message: AiMessage;
     history?: AiMessage[];
     context?: CommercialContext;
+    agent_config?: AiAgentConfig;
   }) {
     return this.call('POST', '/v1/classify', body, AIClassificationZ);
   }
@@ -63,7 +67,9 @@ export class AiEngineClient {
     history: AiMessage[];
     playbook_version: string;
     context?: CommercialContext;
-    catalog?: { service_id: string; name: string; price_text?: string | null }[];
+    catalog?: AiCatalogItem[];
+    commercial_terms?: AiCommercialTerms;
+    agent_config?: AiAgentConfig;
   }) {
     return this.call('POST', '/v1/suggest-reply', body, SuggestedReplyZ);
   }
@@ -77,7 +83,9 @@ export class AiEngineClient {
     organization_id: string;
     scenarios: unknown[];
     playbook_version?: string;
-    catalog?: { service_id: string; name: string; price_text?: string | null }[];
+    catalog?: AiCatalogItem[];
+    commercial_terms?: AiCommercialTerms;
+    agent_config?: AiAgentConfig;
   }) {
     return this.call('POST', '/v1/simulations/run', body, SimulationResultZ);
   }

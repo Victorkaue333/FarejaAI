@@ -14,6 +14,7 @@ import {
   seedLead,
   seedOrg,
   suggestion,
+  TEST_CATALOG,
 } from './helpers';
 
 /**
@@ -185,7 +186,53 @@ describe('validador comercial do backend (P0 passos 2–3)', () => {
       ai.set(draft('Faço por R$ 10.'));
       expect((await suggest(conv.id)).body.decision_reason).toBe('guardrail comercial: PRICE_NOT_IN_CATALOG');
     } finally {
-      await db.appSettings.update({ where: { organizationId: A.org.id }, data: { serviceCatalog: [] } });
+      await db.appSettings.update({ where: { organizationId: A.org.id }, data: { serviceCatalog: TEST_CATALOG } });
+    }
+  });
+
+  it('[S4] catálogo v2: preço vinculado ao serviço, desconto só com a condição, data nunca; inválido falha fechado', async () => {
+    const setCatalog = (serviceCatalog: unknown) =>
+      db.appSettings.update({ where: { organizationId: A.org.id }, data: { serviceCatalog: serviceCatalog as never } });
+    await setCatalog({
+      version: 2,
+      services: [
+        { service_id: 's1', name: 'Site institucional', price_text: 'R$ 1.500' },
+        { service_id: 'l1', name: 'Loja virtual', price_text: 'R$ 3.000' },
+      ],
+      discount_policy: { max_percent: 10, condition: 'pagamento à vista' },
+    });
+    try {
+      const { conv } = await openConversation();
+      await inbound(conv.id, 'Quanto custa a loja virtual?');
+      const reason = async (text: string) => {
+        ai.set(draft(text));
+        const body = (await suggest(conv.id)).body;
+        return `${body.decision_rule}:${body.decision_reason}`;
+      };
+      expect(await reason('A loja virtual custa R$ 1.500.')).toBe('5:guardrail comercial: PRICE_NOT_IN_CATALOG');
+      expect(await reason('A loja virtual custa R$ 3.000.')).toBe('7:resposta automática desabilitada');
+      expect(await reason('Com pagamento à vista, 10% de desconto na loja virtual.')).toBe(
+        '7:resposta automática desabilitada',
+      );
+      expect(await reason('Tem 10% de desconto na loja virtual.')).toBe('5:guardrail comercial: DISCOUNT_OR_PROMO');
+      expect(await reason('A loja virtual fica pronta na sexta.')).toBe('5:guardrail comercial: DEADLINE_PROMISE');
+      // À IA vai o formato CatalogItem do contrato (sem aliases).
+      const sent = ai.calls.filter((c) => c.path === '/v1/suggest-reply').at(-1)!.body;
+      expect(sent.catalog).toEqual([
+        { service_id: 's1', name: 'Site institucional', price_text: 'R$ 1.500' },
+        { service_id: 'l1', name: 'Loja virtual', price_text: 'R$ 3.000' },
+      ]);
+      // Condições autorizadas vão ao engine em commercial_terms (5.2), para ele aplicar as mesmas regras.
+      expect(sent.commercial_terms).toEqual({
+        discount_policy: { max_percent: 10, condition: 'pagamento à vista' },
+        free_offers: [],
+      });
+
+      await setCatalog({ version: 2, services: [{ service_id: 's1', name: 'Site institucional' }], hack: true });
+      expect(await reason('O site institucional é uma boa opção.')).toBe('5:guardrail comercial: UNSUPPORTED_SERVICE');
+      expect(ai.calls.filter((c) => c.path === '/v1/suggest-reply').at(-1)!.body.catalog).toEqual([]);
+    } finally {
+      await setCatalog(TEST_CATALOG);
     }
   });
 });

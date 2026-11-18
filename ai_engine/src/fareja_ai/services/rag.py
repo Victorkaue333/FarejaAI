@@ -16,9 +16,11 @@ log = logging.getLogger("fareja_ai.rag")
 
 ORG_HITS = 4
 NICHE_HITS = 1  # o argumento mais próximo do nicho; os demais seguem a busca geral
+# Só o sistema escreve nestas coleções (playbooks versionados); organização recebe 422.
+RESERVED_COLLECTIONS = frozenset({Collection.AGENT_POLICIES, Collection.SALES_PLAYBOOKS})
 _DEFAULT_COLLECTION = {
     "playbook": Collection.SALES_PLAYBOOKS,
-    "policy": Collection.AGENT_POLICIES,
+    "policy": Collection.BUSINESS_KNOWLEDGE,  # política da org é conhecimento dela, nunca política do agente
     "faq": Collection.BUSINESS_KNOWLEDGE,
     "service": Collection.BUSINESS_KNOWLEDGE,
 }
@@ -63,6 +65,13 @@ def index_documents(index: KnowledgeIndex, org: str, docs: list[IndexDocument]) 
     _require_index(index)
     if org == GLOBAL_ORG:
         raise AIEngineError(422, "ORGANIZATION_RESERVED", "organization_id reservado")
+    if any(d.collection in RESERVED_COLLECTIONS for d in docs):
+        raise AIEngineError(
+            422,
+            "COLLECTION_RESERVED",
+            "Coleção reservada",
+            "agent_policies e sales_playbooks são só do sistema.",
+        )
     grouped = {(org, str(d.document_id)): document_chunks(org, d) for d in docs}
     _guard(lambda: index.replace_documents(grouped))
     return len(grouped)  # documentos, não chunks
@@ -70,7 +79,13 @@ def index_documents(index: KnowledgeIndex, org: str, docs: list[IndexDocument]) 
 
 def ensure_playbooks(index: KnowledgeIndex, books: tuple[Playbook, ...]) -> None:
     _require_index(index)
-    missing = [b for b in books if not index.has_document(GLOBAL_ORG, b.document_id, b.version)]
+    # Políticas não vão ao índice: o runtime as carrega do arquivo (playbooks.render_policies).
+    missing = [
+        b
+        for b in books
+        if b.collection is not Collection.AGENT_POLICIES
+        and not index.has_document(GLOBAL_ORG, b.document_id, b.version)
+    ]
     if not missing:
         return
     grouped = {
@@ -106,17 +121,20 @@ def retrieve(
     query: str,
     niche: str | None = None,
 ) -> list[Hit]:
-    """Conhecimento da organização (business_knowledge, depois niche_arguments do nicho), depois playbooks."""
+    """Conhecimento da organização (business_knowledge, depois niche_arguments do nicho), depois playbooks.
+
+    Só conhecimento comercial: políticas obrigatórias nunca saem daqui (ficam no prompt do sistema).
+    """
     ensure_playbooks(index, books)
     objections = {o.type for o in classification.objections}
-    matched = [b for b in books if b.matches(classification.intent, objections, stage)]
-    # Políticas, depois o playbook da intenção (o que o contato pediu), depois os das objeções.
-    matched.sort(
-        key=lambda b: (
-            b.collection is not Collection.AGENT_POLICIES,
-            classification.intent not in b.triggers.intents,
-        )
-    )
+    matched = [
+        b
+        for b in books
+        if b.collection is not Collection.AGENT_POLICIES
+        and b.matches(classification.intent, objections, stage)
+    ]
+    # O playbook da intenção (o que o contato pediu), depois os das objeções.
+    matched.sort(key=lambda b: classification.intent not in b.triggers.intents)
     chosen = [b.document_id for b in matched]
     org_hits = search_org(index, org, query, ORG_HITS) if query.strip() else []
     targeted: set[str] = set()

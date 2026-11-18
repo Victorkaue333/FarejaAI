@@ -9,15 +9,14 @@ import { AiEngineClient } from '../ai-gateway/ai-engine.client';
 import { AuditService } from '../audit/audit.module';
 import { type Actor, CurrentActor, MinRole } from '../auth/auth.decorators';
 
+/** agent_policies e sales_playbooks são só do sistema (AI Engine responde 422 COLLECTION_RESERVED). */
 const COLLECTIONS = [
   'sales_methodology',
   'prospecting_diagnosis',
   'objection_handling',
   'niche_arguments',
   'buying_signals',
-  'agent_policies',
   'business_knowledge',
-  'sales_playbooks',
 ] as const;
 
 const CreateBody = z.object({

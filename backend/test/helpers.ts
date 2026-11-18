@@ -127,11 +127,14 @@ export async function flushRedis() {
 
 // --- dados fictícios ---
 
+/** Catálogo válido mínimo: sem ele o validador comercial falha fechado em toda menção a serviço (S4). */
+export const TEST_CATALOG = [{ service_id: 'site', name: 'Site institucional', aliases: ['site'], price_text: null }];
+
 let seq = 0;
 export async function seedOrg(db: PrismaClient, roles: MembershipRole[] = ['owner', 'admin', 'sales', 'viewer']) {
   const tag = `${Date.now()}${++seq}`;
   const org = await db.organization.create({ data: { name: `Org Teste ${tag} (fictícia)` } });
-  await db.appSettings.create({ data: { organizationId: org.id } });
+  await db.appSettings.create({ data: { organizationId: org.id, serviceCatalog: TEST_CATALOG } });
   await db.$transaction((tx) => ensureDefaultTemplates(tx, org.id));
   const passwordHash = await hashPassword(PASSWORD);
   const users: Record<string, { id: string; email: string }> = {};
@@ -184,6 +187,7 @@ export async function login(server: unknown, email: string, password = PASSWORD)
       return t.send(body ?? {});
     },
     patch: (url: string, body: object) => withOrigin(agent.patch(url)).send(body),
+    put: (url: string, body: unknown) => withOrigin(agent.put(url)).send(body as object),
   };
 }
 

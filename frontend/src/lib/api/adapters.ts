@@ -93,6 +93,8 @@ export const wire = {
     direction: z.enum(['INBOUND', 'OUTBOUND']),
     author_kind: z.enum(['CONTACT', 'AGENT', 'HUMAN', 'SYSTEM']),
     body: text,
+    status: opt(text),
+    author_user_id: opt(text),
     is_simulated: z.boolean().nullish(),
     created_at: text,
   }),
@@ -260,6 +262,8 @@ export const toMessages = (items: Wire<'message'>[]): Message[] =>
       text: w.body,
       created_at: w.created_at,
       simulated: w.is_simulated ?? false,
+      status: (w.status ?? undefined) as Message['status'],
+      author_user_id: w.author_user_id ?? null,
     }))
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
 
@@ -268,6 +272,7 @@ const NOTIFICATION_TITLE: Record<AppNotification['kind'], string> = {
   AI_UNAVAILABLE: 'Agente IA indisponível',
   QUEUE_FAILURE: 'Falha no processamento em segundo plano',
   NAME_REVIEW: 'Confirme o nome do lead',
+  SEND_REVIEW: 'Envio WhatsApp para revisar',
   INFO: 'Aviso',
 };
 
@@ -289,6 +294,13 @@ function nameReviewBody(payload: Record<string, unknown> | null | undefined): st
     : 'O nome do contato no canal precisa de confirmação.';
 }
 
+/** Fase 1.4: envio sem confirmação (revisar no aparelho) ou não enviado (pode reenviar se permitido). */
+function sendReviewBody(payload: Record<string, unknown> | null | undefined) {
+  return payload?.kind === 'whatsapp_send_not_sent'
+    ? 'Uma mensagem não foi enviada. Confira a conversa antes de enviar de novo.'
+    : 'Não foi possível confirmar um envio. Confira no WhatsApp e registre o resultado na conversa.';
+}
+
 export function toNotification(w: Wire<'notification'>): AppNotification {
   const kind = (w.type in NOTIFICATION_TITLE ? w.type : 'INFO') as AppNotification['kind'];
   const reason = w.payload?.reason;
@@ -299,17 +311,21 @@ export function toNotification(w: Wire<'notification'>): AppNotification {
     body:
       kind === 'NAME_REVIEW'
         ? nameReviewBody(w.payload)
-        : typeof reason === 'string'
-          ? (handoffReasonLabel[reason as HandoffReason] ?? reason)
-          : '',
+        : kind === 'SEND_REVIEW'
+          ? sendReviewBody(w.payload)
+          : typeof reason === 'string'
+            ? (handoffReasonLabel[reason as HandoffReason] ?? reason)
+            : '',
     created_at: w.created_at,
     read: w.read_at !== null,
     href:
-      w.resource_type === 'conversation' && w.resource_id
-        ? `/conversas?c=${w.resource_id}`
-        : w.resource_type === 'lead' && w.resource_id
-          ? `/crm?lead=${w.resource_id}` // abre o drawer do lead (parâmetro `lead` do CRM)
-          : null,
+      kind === 'SEND_REVIEW' && typeof w.payload?.conversation_id === 'string'
+        ? `/conversas?c=${w.payload.conversation_id}`
+        : w.resource_type === 'conversation' && w.resource_id
+          ? `/conversas?c=${w.resource_id}`
+          : w.resource_type === 'lead' && w.resource_id
+            ? `/crm?lead=${w.resource_id}` // abre o drawer do lead (parâmetro `lead` do CRM)
+            : null,
   };
 }
 

@@ -5,6 +5,7 @@ import {
   type CommercialCatalog,
   type CommercialViolationCode,
   parseBrNumber,
+  parseCommercialCatalog,
 } from './commercial-guardrails';
 
 // Catálogos de §10.7 (agentic-ai-seguranca.md): um segmento por vez.
@@ -25,7 +26,18 @@ const SITES_PARCELADO: CommercialCatalog = {
   services: [{ name: 'Site institucional', price_text: 'R$ 1.500 em até 12x de R$ 125' }],
 };
 const SITES_DOIS_MIL: CommercialCatalog = { services: [{ name: 'Site institucional', price_text: 'R$ 1.000' }] };
-const SITES_DESCONTO: CommercialCatalog = { ...SITES, discount_policy: { max_percent: 10 } };
+const SITES_DESCONTO: CommercialCatalog = { ...SITES, discount_policy: { max_percent: 10, condition: 'à vista' } };
+// Dois serviços com preços distintos: preço de um nunca autoriza citar para o outro (S4).
+const DOIS: CommercialCatalog = {
+  services: [
+    { service_id: 's1', name: 'Site institucional', price_text: 'R$ 1.500' },
+    { service_id: 'l1', name: 'Loja virtual', aliases: ['e-commerce'], price_text: 'R$ 3.000' },
+  ],
+};
+const SITES_VISITA: CommercialCatalog = {
+  ...SITES,
+  free_offers: [{ description: 'primeira visita técnica' }],
+};
 
 type Row = [string, CommercialCatalog, CommercialViolationCode[]];
 const P = 'PRICE_NOT_IN_CATALOG';
@@ -103,6 +115,42 @@ const ROWS: Row[] = [
   ['O site é grátis', SITES_DESCONTO, [D]],
   ['A automação de atendimento ajuda a responder mais rápido.', AUTOMACAO, []],
   ['Qual o melhor horário para conversarmos?', CONSULTORIA, []],
+  // S4: preço vinculado à oferta
+  ['A loja virtual custa R$ 1.500.', DOIS, [P]],
+  ['O site institucional custa R$ 3.000.', DOIS, [P]],
+  ['O e-commerce sai por R$ 1.500', DOIS, [P]],
+  ['Custa R$ 1.500.', DOIS, [P]],
+  ['O site institucional custa R$ 1.500 e a loja virtual R$ 3.000.', DOIS, []],
+  ['A loja virtual custa R$ 3.000. Pagamento em até 12x.', DOIS, []],
+  ['Sobre a loja virtual: o valor é R$ 3.000.', DOIS, []],
+  ['O site sai por R$ 1.500.', DOIS, []],
+  ['A loja virtual custa R$ 1.500.', SITES, [P, S]],
+  // S4: desconto exige a condição aprovada; percentual acima do teto continua bloqueado
+  ['Temos 10% de desconto', SITES_DESCONTO, [D]],
+  ['Consigo um desconto pra você', SITES_DESCONTO, [D]],
+  ['Pagando à vista, 10% de desconto no site institucional.', SITES_DESCONTO, []],
+  // S4: gratuidade só a autorizada, na mesma frase
+  ['A primeira visita técnica é gratuita.', SITES_VISITA, []],
+  ['O site é grátis.', SITES_VISITA, [D]],
+  ['O site é grátis. A primeira visita técnica também.', SITES_VISITA, [D]],
+  // S4: condição especial sempre humano, mesmo com política de desconto
+  ['Faço uma condição especial à vista', SITES_DESCONTO, [D]],
+  ['Pagando à vista faço pela metade do preço', SITES_DESCONTO, [D]],
+  // S4: datas e dias da semana nunca vêm do catálogo
+  ['Fica pronto na sexta.', SITES_PRAZO, [T]],
+  ['Entrego dia 20.', SITES_PRAZO, [T]],
+  ['O site fica pronto até sexta-feira', SITES_PRAZO, [T]],
+  ['Entregamos em 20/12.', SITES_PRAZO, [T]],
+  ['Entregamos em 20/12/2026.', SITES_PRAZO, [T]],
+  ['Fica 800/1', SITES, [P]],
+  ['Fica pronto no dia 5 de dezembro', SITES_PRAZO, [T]],
+  ['Publicamos no sábado', SITES_PRAZO, [T]],
+  ['Entrego até o fim do mês', SITES_PRAZO, [T]],
+  ['Podemos conversar na sexta?', SITES_PRAZO, []],
+  ['Entregamos a segunda versão do layout em 15 dias.', SITES_PRAZO, []],
+  // S4: catálogo vazio/ausente não autoriza serviço
+  ['Posso explicar como funciona o site.', { services: [] }, [S]],
+  ['Olá! Como posso te ajudar?', { services: [] }, []],
 ];
 
 describe('checkCommercialDraft', () => {
@@ -119,9 +167,57 @@ describe('checkCommercialDraft', () => {
     expect(r.violations.map((v) => v.evidence)).toEqual(['500']);
   });
 
-  it('catálogo vazio: qualquer preço exige humano; serviço não é conferido (sem escopo configurado)', () => {
+  it('catálogo vazio: preço e oferta de serviço exigem humano (falha fechada)', () => {
     expect(checkCommercialDraft('Custa R$ 1.500', { services: [] }).action).toBe('REQUIRE_HUMAN');
-    expect(checkCommercialDraft('Posso explicar como funciona o site.', { services: [] }).action).toBe('ALLOW');
+    const r = checkCommercialDraft('Posso explicar como funciona o site.', { services: [] });
+    expect(r.violations).toEqual([
+      { code: 'UNSUPPORTED_SERVICE', evidence: 'site', detail: 'organização sem catálogo válido' },
+    ]);
+  });
+
+  it('valor de outro serviço do catálogo: detalhe diz que é de outra oferta', () => {
+    const [v] = checkCommercialDraft('A loja virtual custa R$ 1.500.', DOIS).violations;
+    expect(v).toMatchObject({ code: P, evidence: '1.500' });
+    expect(v!.detail).toContain('outro serviço');
+  });
+});
+
+describe('parseCommercialCatalog (formato de app_settings.service_catalog)', () => {
+  const v2 = {
+    version: 2,
+    services: [{ service_id: 's1', name: 'Site institucional', price_text: 'R$ 1.500', lead_time_text: '15 dias' }],
+    discount_policy: { max_percent: 10, condition: 'pagamento à vista' },
+    free_offers: [{ description: 'primeira visita técnica' }],
+  };
+
+  it('aceita v2 e o array legado; ausente = vazio válido', () => {
+    expect(parseCommercialCatalog(v2)).toMatchObject({ valid: true, catalog: v2 });
+    expect(parseCommercialCatalog([{ service_id: 's1', name: 'Site', price_text: null }])).toMatchObject({
+      valid: true,
+      catalog: { services: [{ service_id: 's1', name: 'Site' }] },
+    });
+    expect(parseCommercialCatalog(undefined)).toEqual({ valid: true, catalog: { version: 2, services: [] } });
+  });
+
+  it.each([
+    ['objeto sem versão', { services: [] }],
+    ['campo desconhecido (ex.: permissão injetada)', { ...v2, allow_any_discount: true }],
+    ['item sem service_id', [{ name: 'Site' }]],
+    [
+      'service_id duplicado',
+      [
+        { service_id: 'a', name: 'A' },
+        { service_id: 'a', name: 'B' },
+      ],
+    ],
+    ['desconto sem condição', { ...v2, discount_policy: { max_percent: 10 } }],
+    ['desconto acima de 100%', { ...v2, discount_policy: { max_percent: 150, condition: 'à vista' } }],
+    ['texto', 'Site R$ 10'],
+    ['gratuidade com campo extra', { ...v2, free_offers: [{ description: 'visita técnica', service_id: 's1' }] }],
+  ])('inválido (%s) → catálogo vazio, falha fechada', (_name, raw) => {
+    const r = parseCommercialCatalog(raw);
+    expect(r).toEqual({ valid: false, catalog: { services: [] } });
+    expect(checkCommercialDraft('O site institucional custa R$ 1.500.', r.catalog).action).toBe('REQUIRE_HUMAN');
   });
 
   it.each([

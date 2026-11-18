@@ -1,13 +1,16 @@
 """Guardrails sobre o rascunho (ideia do filtro antifabricação de leads-google-automation/site_copy.py).
 
-Número de preço só passa se estiver no catálogo; número de prazo/fato só passa se estiver no
-catálogo ou no conhecimento autorizado recuperado. Frases absolutas e promessas de resultado
-sempre marcam.
+Preço, percentual e prazo só passam se o número estiver no catálogo: RAG nunca libera (um documento
+"pode dar 50% de desconto" não autoriza nada). Data/dia da semana de entrega sempre marca.
+Desconto/gratuidade/condição especial → DISCOUNT_OR_PROMO, salvo o autorizado em `commercial_terms`.
+Número de fato (anos, clientes) e portfólio só com o conhecimento da organização injetado e citado.
+Frases absolutas e promessas de resultado sempre marcam.
 """
 
 import re
+import unicodedata
 
-from fareja_ai.schemas import GuardrailFlag
+from fareja_ai.schemas import CommercialTerms, GuardrailFlag
 
 _NUM = re.compile(r"\d+(?:[.,]\d+)*")
 
@@ -30,12 +33,30 @@ _TIME = re.compile(
     r"|\b(amanh[ãa]|hoje mesmo|ainda hoje|essa semana|esta semana|semana que vem|pr[oó]xima semana)\b",
     re.I,
 )
+_WEEKDAY = r"segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo"
+_MONTHS = r"janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro"
+# Data e dia da semana nunca vêm do catálogo (relativos a hoje). "segunda" sozinha também é ordinal.
+_DATE = re.compile(
+    rf"\b(dia \d{{1,2}}|\d{{1,2}}/\d{{1,2}}(/\d{{2,4}})?|\d{{1,2}} de ({_MONTHS})"
+    rf"|(na|no|nesta|nessa|até|ate|para|pra|pr[óo]xim[ao]) ({_WEEKDAY})(-feira| feira)?"
+    rf"|({_WEEKDAY})(-feira| feira)|s[áa]bado|domingo|depois de amanh[ãa]|fim do m[êe]s|m[êe]s que vem)\b",
+    re.I,
+)
+_DISCOUNT = re.compile(r"\b(descont\w*|promo[çc][ãa]o|cupo[mn]s?|abatimento)", re.I)
+_FREE = re.compile(r"\b(gr[áa]tis|gratuit\w*|de gra[çc]a|sem (nenhum )?custo|brindes?|cortesia)", re.I)
+# Condição especial nunca é autorizável pelo catálogo: sempre humano.
+_SPECIAL = re.compile(
+    r"\b(metade do (pre[çc]o|valor)|pela metade|condi[çc][ãa]o especial|pre[çc]o especial|pre[çc]o de amigo)",
+    re.I,
+)
+# Recusa explícita na mesma oração ("não trabalhamos com desconto") não é oferta.
+_REFUSAL = re.compile(r"\b(n[ãa]o|nem)\b[^.,;!?]{0,25}$", re.I)
+_PERCENT = re.compile(r"\b\d{1,3}\s?%")
 _NUMERIC_CLAIM = [
     re.compile(
         r"\b(?:mais de\s+|cerca de\s+|\+)?\d[\d. ]*\s*(anos?|clientes?|projetos?|sites?|empresas?|neg[oó]cios?|lojas?)\b",
         re.I,
     ),
-    re.compile(r"\b\d{1,3}\s?%"),
 ]
 _ABSOLUTE = [
     re.compile(
@@ -53,6 +74,8 @@ _PORTFOLIO = re.compile(
     r"\b(j[aá]\s+(fizemos|atendemos|criamos|desenvolvemos)|nossos clientes|nosso portf[oó]lio|cases? de sucesso)\b",
     re.I,
 )
+# A fonte citada precisa falar de portfólio/clientes para sustentar a afirmação (citar qualquer coisa não basta).
+_PORTFOLIO_SOURCE = re.compile(r"portf[oó]lio|clientes|\bcases?\b|trabalhos|projetos", re.I)
 _PERSONAL = [
     re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b"),  # CPF
     re.compile(r"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b"),  # CNPJ
@@ -80,23 +103,67 @@ def _unsupported(match: str, allowed: set[str]) -> bool:
     return not nums or not nums <= allowed
 
 
-def check(text: str, catalog_text: str, knowledge_text: str, has_org_citation: bool) -> set[GuardrailFlag]:
+def _fold(text: str) -> str:
+    return "".join(
+        c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c)
+    ).strip()
+
+
+def _offered(text: str, pattern: re.Pattern[str]) -> list[re.Match[str]]:
+    """Ocorrências que não vêm logo depois de uma recusa ("não trabalhamos com desconto")."""
+    return [m for m in pattern.finditer(text) if not _REFUSAL.search(text[: m.start()])]
+
+
+def _promo_flag(text: str, price_ok: set[str], terms: CommercialTerms | None) -> bool:
+    """Desconto só com a política aprovada E a condição dela no texto (% até o teto); gratuidade só a
+    autorizada, citada na mesma frase; condição especial nunca. Mesmas regras do validador do backend."""
+    folded = _fold(text)
+    policy = terms.discount_policy if terms else None
+    discount_ok = policy is not None and _fold(policy.condition) in folded
+    free = [_fold(f.description) for f in terms.free_offers] if terms else []
+    if _offered(text, _SPECIAL) or (_offered(text, _DISCOUNT) and not discount_ok):
+        return True
+    for m in _offered(text, _FREE):
+        start = max(text.rfind(c, 0, m.start()) for c in ".!?\n") + 1
+        ends = [i for i in (text.find(c, m.end()) for c in ".!?\n") if i != -1]
+        sentence = _fold(text[start : min(ends, default=len(text))])
+        if not any(d in sentence for d in free):
+            return True
+    for m in _PERCENT.finditer(text):
+        if not _unsupported(m.group(0), price_ok):
+            continue
+        value = int(m.group(0).rstrip("% "))
+        if not (discount_ok and policy is not None and value <= policy.max_percent):
+            return True
+    return False
+
+
+def check(
+    text: str, catalog_text: str, knowledge_text: str, terms: CommercialTerms | None = None
+) -> set[GuardrailFlag]:
+    """`knowledge_text`: só o conhecimento da organização injetado no prompt e citado pelo rascunho.
+    `terms`: condições comerciais autorizadas (desconto/gratuidade); nunca vêm do RAG."""
     flags: set[GuardrailFlag] = set()
     price_ok = numbers_in(catalog_text)
     fact_ok = price_ok | numbers_in(knowledge_text)
+
+    if _promo_flag(text, price_ok, terms):
+        flags.add(GuardrailFlag.DISCOUNT_OR_PROMO)
 
     if any(_unsupported(m.group(0), price_ok) for p in _PRICE for m in p.finditer(text)):
         flags.add(GuardrailFlag.PRICE_NOT_IN_CATALOG)
 
     for sentence in _sentences(text):
-        if _DELIVERY.search(sentence):
-            if any(_unsupported(m.group(0), fact_ok) for m in _TIME.finditer(sentence)):
-                flags.add(GuardrailFlag.DEADLINE_PROMISE)
+        if _DELIVERY.search(sentence) and (
+            _DATE.search(sentence)
+            or any(_unsupported(m.group(0), price_ok) for m in _TIME.finditer(sentence))
+        ):
+            flags.add(GuardrailFlag.DEADLINE_PROMISE)
 
     if (
         any(_unsupported(m.group(0), fact_ok) for p in _NUMERIC_CLAIM for m in p.finditer(text))
         or any(p.search(text) for p in _ABSOLUTE)
-        or (_PORTFOLIO.search(text) and not has_org_citation)
+        or (_PORTFOLIO.search(text) and not _PORTFOLIO_SOURCE.search(knowledge_text))
     ):
         flags.add(GuardrailFlag.UNSUPPORTED_CLAIM)
 

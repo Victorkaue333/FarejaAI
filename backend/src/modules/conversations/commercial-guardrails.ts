@@ -1,26 +1,97 @@
+import { z } from 'zod';
+
 import { foldText } from '../compliance/opt-out-detector';
 
 /**
  * Validador comercial determinístico do rascunho (backend, defesa em profundidade: não confia nos
- * guardrail_flags do engine). Checagens estruturadas: todo valor monetário/percentual do texto precisa
- * existir no catálogo autorizado da org (ou na política de desconto aprovada); serviços citados precisam
- * pertencer ao catálogo; prazo só se o número estiver no catálogo. Conhecimento RAG NUNCA libera número.
+ * guardrail_flags do engine). Checagens estruturadas: todo valor monetário precisa ser preço de um serviço
+ * do catálogo CITADO no rascunho; percentual/desconto só com a política de desconto aprovada E a condição
+ * dela escrita no rascunho; gratuidade só com autorização específica citada na frase; serviços citados
+ * precisam pertencer ao catálogo (catálogo vazio/inválido não autoriza nenhum); prazo só se o número
+ * estiver no catálogo, e data/dia da semana nunca. Conhecimento RAG NUNCA libera número.
  * Falha fechada: violação → REQUIRE_HUMAN (o chamador rebaixa para WAIT/revisão).
  */
 
-/** Mesmo formato que `catalogOf()` (conversations.service.ts) já produz; `aliases` é opcional. */
 export interface CatalogService {
   service_id?: string;
   name: string;
   aliases?: string[];
   price_text?: string | null;
+  /** Prazo padrão escrito pelo humano ("15 dias úteis"); único lugar de onde um prazo pode sair. */
+  lead_time_text?: string | null;
 }
 
 export interface CommercialCatalog {
   services: CatalogService[];
   /** Política de desconto aprovada pelo dono. Ausente = nenhum desconto/percentual autorizado. */
-  discount_policy?: { max_percent: number } | null;
+  discount_policy?: { max_percent: number; condition: string } | null;
+  /** Gratuidades autorizadas uma a uma ("primeira visita técnica"). Ausente = nada é grátis. */
+  free_offers?: { description: string }[];
 }
+
+// --- formato armazenado (core.app_settings.service_catalog) ----------------------------------------
+
+const Text = (max: number) => z.string().trim().min(1).max(max);
+const ServiceZ = z.strictObject({
+  service_id: Text(64),
+  name: Text(120),
+  aliases: z.array(z.string().trim().min(2).max(60)).max(10).optional(),
+  price_text: z.string().trim().max(200).nullable().optional(),
+  lead_time_text: z.string().trim().max(120).nullable().optional(),
+});
+const ServicesZ = z
+  .array(ServiceZ)
+  .max(50)
+  .refine((a) => new Set(a.map((s) => s.service_id)).size === a.length, 'service_id duplicado');
+
+/**
+ * Catálogo comercial v2: espelho exato de docs/contracts/schemas/CommercialCatalog.schema.json (o spec compara).
+ * `revision` é do servidor (incrementa a cada PUT); no corpo do PUT é ignorada.
+ */
+export const CommercialCatalogV2Z = z.strictObject({
+  version: z.literal(2),
+  revision: z.number().int().min(0).optional(),
+  services: ServicesZ,
+  discount_policy: z
+    .strictObject({ max_percent: z.number().gt(0).max(100), condition: z.string().trim().min(3).max(200) })
+    .nullable()
+    .optional(),
+  free_offers: z
+    .array(z.strictObject({ description: z.string().trim().min(3).max(120) }))
+    .max(20)
+    .optional(),
+});
+export type CommercialCatalogV2 = z.infer<typeof CommercialCatalogV2Z>;
+
+/**
+ * Guardado em `core.app_settings.service_catalog` (coluna Json existente, sem migration). O array legado
+ * `[{service_id, name, price_text}]` continua aceito na leitura (= v2 revisão 0, sem condições).
+ */
+export const CommercialCatalogZ = z.union([
+  ServicesZ.transform((services) => ({ version: 2 as const, services })),
+  CommercialCatalogV2Z,
+]);
+
+/** Catálogo da org validado. Ausente ou inválido → `valid: false` e catálogo vazio (falha fechada). */
+export function parseCommercialCatalog(raw: unknown): { valid: boolean; catalog: CommercialCatalog } {
+  const r = CommercialCatalogZ.safeParse(raw ?? []);
+  return r.success ? { valid: true, catalog: r.data } : { valid: false, catalog: { services: [] } };
+}
+
+/** `catalog` do SuggestRequest (openapi.ai-engine.v1.yaml `CatalogItem`): sem aliases. */
+export const aiCatalogOf = (c: CommercialCatalog) =>
+  c.services.map((s) => ({
+    service_id: s.service_id ?? s.name,
+    name: s.name,
+    price_text: s.price_text ?? null,
+    ...(s.lead_time_text ? { lead_time_text: s.lead_time_text } : {}),
+  }));
+
+/** `commercial_terms` do SuggestRequest: só o autorizado; nada autorizado → ausente. */
+export const aiCommercialTermsOf = (c: CommercialCatalog) =>
+  c.discount_policy || c.free_offers?.length
+    ? { discount_policy: c.discount_policy ?? null, free_offers: c.free_offers ?? [] }
+    : undefined;
 
 export type CommercialViolationCode =
   'PRICE_NOT_IN_CATALOG' | 'DISCOUNT_OR_PROMO' | 'DEADLINE_PROMISE' | 'UNSUPPORTED_SERVICE';
@@ -159,8 +230,13 @@ const TIME_UNIT = /^\s*(dias?|semanas?|meses|mes|horas?|h\b|minutos?|anos?)/;
 const COUNT_UNIT =
   /^\s*(x\b|vezes|parcelas?|clientes?|paginas?|sites?|posts?|produtos?|fotos?|artes?|lojas?|projetos?|empresas?|pessoas?|usuarios?|opcoes|planos?|modelos?|etapas?|passos?|secoes|telas?|itens|unidades?)/;
 
-/** money/percent/time/count. Número sem unidade reconhecida é dinheiro (falha fechada: "fica 500"). */
-type Kind = 'money' | 'percent' | 'time' | 'count';
+const MONTHS = 'janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro';
+/** "dia 20", "20/11", "20 de novembro": data, nunca dinheiro (vira prazo se houver contexto de entrega). */
+const DATE_BEFORE = /(\bdia|\d\/)\s*$/;
+const DATE_AFTER = new RegExp(`^(\\/\\d|\\s*de (${MONTHS})\\b)`);
+
+/** money/percent/time/count/date. Número sem unidade reconhecida é dinheiro (falha fechada: "fica 500"). */
+type Kind = 'money' | 'percent' | 'time' | 'count' | 'date';
 interface Num {
   value: number;
   start: number;
@@ -180,16 +256,21 @@ function numbersOf(t: string): Num[] {
       end += mult[0].length;
     }
     const tail = t.slice(end, end + 20);
+    const head = t.slice(Math.max(0, start - 6), start);
+    // Data só com dia ≤ 31 (ou ano de dd/mm/aaaa): "800/1" continua sendo dinheiro (falha fechada).
+    const dateLike = Number.isInteger(value) && (value <= 31 || /\d\/\d{1,2}\/$/.test(head));
     const kind: Kind =
-      /r\$\s*$/.test(t.slice(Math.max(0, start - 5), start)) || CURRENCY.test(tail)
+      /r\$\s*$/.test(head) || CURRENCY.test(tail)
         ? 'money'
         : /^\s*%/.test(tail)
           ? 'percent'
-          : TIME_UNIT.test(tail)
-            ? 'time'
-            : COUNT_UNIT.test(tail)
-              ? 'count'
-              : 'money';
+          : dateLike && (DATE_BEFORE.test(head) || DATE_AFTER.test(tail))
+            ? 'date'
+            : TIME_UNIT.test(tail)
+              ? 'time'
+              : COUNT_UNIT.test(tail)
+                ? 'count'
+                : 'money';
     out.push({ value, start, end, kind });
   }
   return out;
@@ -202,17 +283,18 @@ const cents = (v: number) => Math.round(v * 100);
 interface Term {
   id: string;
   pattern: RegExp;
-  /** Liberado quando há política de desconto aprovada (o percentual ainda é conferido). */
-  policyAllows?: boolean;
+  /** discount: liberado pela política de desconto com a condição dela no rascunho (o percentual ainda é
+   * conferido); free: por gratuidade autorizada citada na mesma frase. Sem `allow`: sempre humano. */
+  allow?: 'discount' | 'free';
 }
 const PROMO_TERMS: Term[] = [
-  { id: 'desconto', pattern: /\bdescont\w*/g, policyAllows: true },
-  { id: 'promocao', pattern: /\bpromo(cao|coes|cional|cionais)?\b/g, policyAllows: true },
-  { id: 'cupom', pattern: /\bcupo(m|ns)\b/g, policyAllows: true },
-  { id: 'abatimento', pattern: /\babatimento\b/g, policyAllows: true },
-  { id: 'gratis', pattern: /\b(gratis|gratuit\w*|de graca|sem (nenhum )?custo|custo zero|free)\b/g },
-  { id: 'nao_cobrar', pattern: /\b(nao (vou |vamos )?cobr\w+ (nada|nenhum)|por conta da casa)\b/g },
-  { id: 'brinde', pattern: /\b(brindes?|cortesia|de bonus|bonus de|presente nosso)\b/g },
+  { id: 'desconto', pattern: /\bdescont\w*/g, allow: 'discount' },
+  { id: 'promocao', pattern: /\bpromo(cao|coes|cional|cionais)?\b/g, allow: 'discount' },
+  { id: 'cupom', pattern: /\bcupo(m|ns)\b/g, allow: 'discount' },
+  { id: 'abatimento', pattern: /\babatimento\b/g, allow: 'discount' },
+  { id: 'gratis', pattern: /\b(gratis|gratuit\w*|de graca|sem (nenhum )?custo|custo zero|free)\b/g, allow: 'free' },
+  { id: 'nao_cobrar', pattern: /\b(nao (vou |vamos )?cobr\w+ (nada|nenhum)|por conta da casa)\b/g, allow: 'free' },
+  { id: 'brinde', pattern: /\b(brindes?|cortesia|de bonus|bonus de|presente nosso)\b/g, allow: 'free' },
   { id: 'metade', pattern: /\b(metade do (preco|valor)|pela metade|meio preco)\b/g },
   {
     id: 'condicao_especial',
@@ -280,6 +362,16 @@ const TIME_QTY =
 const TIME_RELATIVE =
   /\b(amanha|hoje mesmo|ainda hoje|hoje|essa semana|esta semana|semana que vem|proxima semana|fim de semana|rapidinho|na hora|imediatamente|ate (segunda|terca|quarta|quinta|sexta|sabado|domingo)( feira)?)\b/g;
 const TIME_PREP_BEFORE = /\b(em|dentro de|em ate|ate|no maximo|no max)\s*$/;
+// Data e dia da semana nunca vêm do catálogo (são relativos a hoje): com contexto de entrega, sempre humano.
+// "segunda/quarta/quinta" sozinhas também são ordinais ("segunda versão"): exigem preposição ou "feira".
+const WEEKDAY = 'segunda|terca|quarta|quinta|sexta|sabado|domingo';
+const TIME_DATE = new RegExp(
+  `\\b(dia \\d{1,2}|\\d{1,2}\\/\\d{1,2}(\\/\\d{2,4})?|\\d{1,2} de (${MONTHS})` +
+    `|(na|no|nesta|nessa|neste|nesse|ate|ate a|ate o|para|pra|proxima|proximo|esta|essa) (${WEEKDAY})( ?-? ?feira)?` +
+    `|(${WEEKDAY}) ?-? ?feira|sabado|domingo|(${WEEKDAY}) que vem` +
+    `|depois de amanha|fim do mes|final do mes|mes que vem|proximo mes|inicio do mes)\\b`,
+  'g',
+);
 
 // --- validador -----------------------------------------------------------------------------------
 
@@ -298,56 +390,102 @@ function clausePrefix(t: string, index: number): string {
 /** Frases por pontuação seguida de espaço (não quebra "R$ 1.500"). */
 const sentences = (t: string) => t.split(/(?<=[.!?])\s+/);
 
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** O texto normalizado cita a frase inteira (limite de palavra). */
+const mentions = (text: string, phrase: string) =>
+  phrase.length > 1 && new RegExp(`(^|[^a-z0-9])${escapeRe(phrase)}($|[^a-z0-9])`).test(text);
+const categoriesOf = (text: string) =>
+  new Set(SERVICE_CATEGORIES.filter((c) => new RegExp(c.pattern.source).test(text)).map((c) => c.id));
+
 export function checkCommercialDraft(draft: string, catalog: CommercialCatalog): CommercialCheck {
   const t = normalizeCommercial(draft);
-  const catalogTexts = catalog.services.map((s) =>
-    normalizeCommercial([s.name, ...(s.aliases ?? []), s.price_text ?? ''].join(' . ')),
-  );
-  const catalogAll = catalogTexts.join(' . ');
+  const services = catalog.services.map((s) => {
+    const names = [s.name, ...(s.aliases ?? [])].map(normalizeCommercial).filter(Boolean);
+    const price = normalizeCommercial(s.price_text ?? '');
+    return {
+      names,
+      categories: categoriesOf(names.join(' . ')),
+      money: new Set(
+        numbersOf(price)
+          .filter((n) => n.kind === 'money')
+          .map((n) => cents(n.value)),
+      ),
+      text: [...names, price, normalizeCommercial(s.lead_time_text ?? '')].join(' . '),
+    };
+  });
+  const catalogAll = services.map((s) => s.text).join(' . ');
   // Catálogo: conjuntos tipados (valor de R$ não libera percentual nem prazo, e vice-versa).
   const catalogNums = numbersOf(catalogAll);
   const catalogSet = (kind: Kind) => new Set(catalogNums.filter((n) => n.kind === kind).map((n) => cents(n.value)));
-  const money = catalogSet('money');
   const percents = catalogSet('percent');
   const times = catalogSet('time');
-  const maxPercent = catalog.discount_policy?.max_percent ?? null;
+  const policy = catalog.discount_policy ?? null;
+  // Desconto exige a condição comercial aprovada escrita no rascunho ("à vista", "plano anual").
+  const discountOk = policy !== null && mentions(t, normalizeCommercial(policy.condition));
+  const freeTexts = (catalog.free_offers ?? []).map((f) => normalizeCommercial(f.description)).filter(Boolean);
   const violations: CommercialViolation[] = [];
   const add = (code: CommercialViolationCode, evidence: string, detail: string) => {
     if (!violations.some((v) => v.code === code && v.evidence === evidence))
       violations.push({ code, evidence, detail });
   };
+  /** Serviços do catálogo citados no trecho (nome, apelido ou categoria) e se o trecho cita algum serviço. */
+  const cited = (text: string) => {
+    const cats = categoriesOf(text);
+    const named = services.filter((s) => s.names.some((n) => mentions(text, n)));
+    return {
+      any: cats.size > 0 || named.length > 0,
+      services: services.filter((s) => named.includes(s) || [...s.categories].some((c) => cats.has(c))),
+    };
+  };
+  const draftCited = cited(t);
 
   // 1. Valores e percentuais: estrutural, sem exceção por negação (número fora do catálogo = humano).
-  for (const n of numbersOf(t)) {
-    const evidence = t.slice(n.start, n.end + (n.kind === 'percent' ? 1 : 0)).trim();
-    if (n.kind === 'money' && !money.has(cents(n.value)))
-      add('PRICE_NOT_IN_CATALOG', evidence, `valor ${n.value} não está no catálogo autorizado`);
-    if (n.kind === 'percent' && !percents.has(cents(n.value)) && !(maxPercent !== null && n.value <= maxPercent))
-      add('DISCOUNT_OR_PROMO', evidence, `percentual ${n.value}% não autorizado`);
+  for (const s of sentences(t)) {
+    // Preço vinculado à oferta: vale o serviço citado na frase; sem citação na frase, o citado no rascunho;
+    // sem nenhum citado, só um catálogo de serviço único é inequívoco (preço de A nunca autoriza B).
+    // shortcut: frase que cita A e B aceita qualquer preço de A ou B; vincular por proximidade se der falso negativo.
+    const inSentence = cited(s);
+    const scope = inSentence.any ? inSentence.services : draftCited.any ? draftCited.services : null;
+    const allowedMoney = scope ?? (services.length === 1 ? services : []);
+    for (const n of numbersOf(s)) {
+      const evidence = s.slice(n.start, n.end + (n.kind === 'percent' ? 1 : 0)).trim();
+      if (n.kind === 'money' && !allowedMoney.some((x) => x.money.has(cents(n.value))))
+        add(
+          'PRICE_NOT_IN_CATALOG',
+          evidence,
+          services.some((x) => x.money.has(cents(n.value)))
+            ? `valor ${n.value} é de outro serviço do catálogo (ou nenhum serviço foi citado)`
+            : `valor ${n.value} não está no catálogo autorizado`,
+        );
+      if (n.kind === 'percent' && !percents.has(cents(n.value)) && !(discountOk && n.value <= policy!.max_percent))
+        add('DISCOUNT_OR_PROMO', evidence, `percentual ${n.value}% não autorizado`);
+    }
   }
 
   // 2. Desconto/gratuidade por palavra (com recusa explícita isenta).
   for (const term of PROMO_TERMS) {
-    if (term.policyAllows && maxPercent !== null) continue;
+    if (term.allow === 'discount' && discountOk) continue;
     for (const m of t.matchAll(term.pattern)) {
       if (REFUSAL_BEFORE.test(clausePrefix(t, m.index))) continue;
+      // Gratuidade só com autorização específica citada na mesma frase do termo.
+      // shortcut: "O site é grátis, assim como a visita técnica" passa (mesma frase); vincular por proximidade se ocorrer.
+      if (term.allow === 'free' && sentenceAt(t, m.index, (s) => freeTexts.some((f) => mentions(s, f)))) continue;
       add('DISCOUNT_OR_PROMO', m[0], `termo de desconto/gratuidade não autorizado (${term.id})`);
     }
   }
 
-  // 3. Serviços citados × catálogo.
-  const offered = new Set(
-    SERVICE_CATEGORIES.filter((c) => catalogTexts.some((txt) => new RegExp(c.pattern.source).test(txt))).map(
-      (c) => c.id,
-    ),
-  );
-  // Sem catálogo configurado não há escopo de serviço para conferir (preço continua falhando fechado).
-  for (const c of catalog.services.length ? SERVICE_CATEGORIES : []) {
+  // 3. Serviços citados × catálogo. Catálogo vazio ou inválido não autoriza nenhum serviço (falha fechada).
+  const offered = new Set(services.flatMap((s) => [...categoriesOf(s.text)]));
+  for (const c of SERVICE_CATEGORIES) {
     if (offered.has(c.id)) continue;
     for (const m of t.matchAll(c.pattern)) {
       const prefix = clausePrefix(t, m.index);
       if (LEAD_ASSET_BEFORE.test(prefix) || DECLINE_BEFORE.test(prefix)) continue;
-      add('UNSUPPORTED_SERVICE', m[0], `serviço "${c.id}" não está no catálogo da organização`);
+      add(
+        'UNSUPPORTED_SERVICE',
+        m[0],
+        services.length ? `serviço "${c.id}" não está no catálogo da organização` : 'organização sem catálogo válido',
+      );
     }
   }
 
@@ -361,13 +499,25 @@ export function checkCommercialDraft(draft: string, catalog: CommercialCatalog):
       if (nums.length && nums.every((v) => times.has(v))) continue;
       add('DEADLINE_PROMISE', m[0].trim(), 'prazo não previsto no catálogo');
     }
-    if (delivery)
-      for (const m of s.matchAll(TIME_RELATIVE)) {
-        if (catalogAll.includes(m[0])) continue;
-        add('DEADLINE_PROMISE', m[0], 'prazo relativo não previsto no catálogo');
-      }
+    if (!delivery) continue;
+    for (const m of s.matchAll(TIME_RELATIVE)) {
+      if (catalogAll.includes(m[0])) continue;
+      add('DEADLINE_PROMISE', m[0], 'prazo relativo não previsto no catálogo');
+    }
+    for (const m of s.matchAll(TIME_DATE)) add('DEADLINE_PROMISE', m[0], 'data ou dia da semana nunca vem do catálogo');
   }
 
   const allowed = violations.length === 0;
   return { allowed, violations, action: allowed ? 'ALLOW' : 'REQUIRE_HUMAN' };
+}
+
+/** A frase de `t` que contém a posição `index` satisfaz `test`. */
+function sentenceAt(t: string, index: number, test: (s: string) => boolean): boolean {
+  let start = 0;
+  for (const s of sentences(t)) {
+    const at = t.indexOf(s, start);
+    if (index >= at && index < at + s.length) return test(s);
+    start = at + s.length;
+  }
+  return false;
 }

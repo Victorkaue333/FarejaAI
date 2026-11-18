@@ -232,6 +232,52 @@ describe('identidade v2 (ADR-04, complemento 2): nome confirmado e "nome a confi
     });
   });
 
+  it('mensagem OUTCOME_UNKNOWN mantém status e autor; notificação SEND_REVIEW leva à conversa', () => {
+    const [m] = toMessages([
+      parseWire(
+        wire.message,
+        {
+          id: 'm-1',
+          conversation_id: 'c-1',
+          direction: 'OUTBOUND',
+          author_kind: 'HUMAN',
+          author_user_id: 'u-1',
+          body: 'Olá',
+          status: 'OUTCOME_UNKNOWN',
+          is_simulated: false,
+          created_at: '2026-11-18T12:00:00Z',
+        },
+        'mensagem',
+      ),
+    ]);
+    expect(m).toMatchObject({ status: 'OUTCOME_UNKNOWN', author_user_id: 'u-1' });
+    const n = toNotification(
+      parseWire(
+        wire.notification,
+        {
+          id: 'n-2',
+          type: 'SEND_REVIEW',
+          resource_type: 'message',
+          resource_id: 'm-1',
+          payload: {
+            kind: 'whatsapp_send_outcome_unknown',
+            conversation_id: 'c-1',
+            message_id: 'm-1',
+          },
+          read_at: null,
+          created_at: '2026-11-18T12:00:00Z',
+        },
+        'notificação',
+      ),
+    );
+    expect(n).toMatchObject({
+      kind: 'SEND_REVIEW',
+      title: 'Envio WhatsApp para revisar',
+      href: '/conversas?c=c-1',
+    });
+    expect(n.body).toMatch(/Confira no WhatsApp/);
+  });
+
   it('notificação NAME_REVIEW: título, motivos em pt-BR e link para o drawer do lead no CRM', () => {
     const n = toNotification(
       parseWire(

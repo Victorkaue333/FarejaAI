@@ -199,6 +199,8 @@ export interface AIClassification {
   rationale?: string;
   language: string;
   latency_ms?: number;
+  /** Só para cliente (pós-venda): roteamento para humano, nunca funil. */
+  customer_topic?: 'SUPPORT' | 'PROJECT_CHANGE' | 'NEW_SERVICE' | 'GENERAL';
 }
 
 export type GuardrailFlag =
@@ -207,7 +209,8 @@ export type GuardrailFlag =
   | 'UNSUPPORTED_CLAIM'
   | 'PERSONAL_DATA'
   | 'OFF_TOPIC'
-  | 'LOW_CONFIDENCE';
+  | 'LOW_CONFIDENCE'
+  | 'DISCOUNT_OR_PROMO';
 
 export interface SuggestedReply {
   schema_version: '1';
@@ -227,7 +230,9 @@ export type HandoffReason =
   | 'LOW_CONFIDENCE'
   | 'POLICY_BLOCK'
   | 'AI_UNAVAILABLE'
-  | 'MANUAL';
+  | 'MANUAL'
+  | 'POST_SALE'
+  | 'AMBIGUOUS_CONTACT';
 
 export interface HumanHandoff {
   id: string;
