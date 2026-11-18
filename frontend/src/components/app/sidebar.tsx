@@ -152,7 +152,8 @@ export function Sidebar() {
         'in-data-[sidebar=collapsed]:w-19',
       )}
     >
-      <div className="flex h-20 shrink-0 items-center px-4 in-data-[sidebar=collapsed]:justify-center">
+      {/* Recolhida (76 px) não cabe logo + botão lado a lado: empilha */}
+      <div className="flex h-20 shrink-0 items-center justify-between gap-2 px-4 in-data-[sidebar=collapsed]:h-auto in-data-[sidebar=collapsed]:flex-col in-data-[sidebar=collapsed]:justify-center in-data-[sidebar=collapsed]:py-3">
         <Link href="/dashboard" className="rounded-md">
           <Image
             src="/fareja-logo-horizontal-dark.webp"
@@ -160,7 +161,7 @@ export function Sidebar() {
             width={192}
             height={64}
             priority
-            className="h-16 w-auto in-data-[sidebar=collapsed]:hidden"
+            className="h-12 w-auto in-data-[sidebar=collapsed]:hidden"
           />
           <Image
             src="/fareja-app-badge-502x502.webp"
@@ -170,8 +171,6 @@ export function Sidebar() {
             className="hidden size-11 in-data-[sidebar=collapsed]:block"
           />
         </Link>
-      </div>
-      <div className="px-3 pt-2">
         <Tooltip>
           <TooltipTrigger asChild>
             <button
@@ -180,7 +179,7 @@ export function Sidebar() {
               aria-controls="barra-lateral"
               aria-label={toggleLabel}
               onClick={() => setSidebarCollapsed(!collapsed)}
-              className="flex h-9 w-full items-center gap-3 rounded-lg px-4 text-sm text-sidebar-muted transition-colors hover:bg-sidebar-active/60 hover:text-sidebar-foreground focus-visible:outline-sidebar-indicator"
+              className="flex size-9 shrink-0 items-center justify-center rounded-lg text-sidebar-muted transition-colors hover:bg-sidebar-active/60 hover:text-sidebar-foreground focus-visible:outline-sidebar-indicator"
             >
               {/* Os dois ícones trocam por CSS para já saírem certos antes da hidratação */}
               <PanelLeftClose
@@ -191,12 +190,6 @@ export function Sidebar() {
                 className="hidden size-5 shrink-0 in-data-[sidebar=collapsed]:block"
                 aria-hidden="true"
               />
-              <span
-                aria-hidden="true"
-                className="whitespace-nowrap in-data-[sidebar=collapsed]:sr-only"
-              >
-                Recolher menu
-              </span>
             </button>
           </TooltipTrigger>
           <TooltipContent side="right">{toggleLabel}</TooltipContent>
