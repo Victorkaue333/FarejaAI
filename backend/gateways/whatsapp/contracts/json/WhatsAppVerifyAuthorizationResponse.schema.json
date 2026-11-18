@@ -1,0 +1,46 @@
+{
+  "$id": "https://fareja.ai/contracts/v1/WhatsAppVerifyAuthorizationResponse.schema.json",
+  "title": "WhatsAppVerifyAuthorizationResponse",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "decision": {
+          "type": "string",
+          "const": "ALLOWED"
+        }
+      },
+      "required": [
+        "decision"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "decision": {
+          "type": "string",
+          "const": "BLOCKED"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "OPT_OUT",
+            "HUMAN_HANDOFF",
+            "NOT_AUTHORIZED",
+            "CONVERSATION_CLOSED",
+            "AUTOMATION_PAUSED",
+            "RATE_LIMITED",
+            "AUTHORIZATION_CONSUMED"
+          ]
+        }
+      },
+      "required": [
+        "decision",
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

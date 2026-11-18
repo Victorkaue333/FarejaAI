@@ -1,0 +1,16 @@
+# Pacote isolado por enquanto (lockfile próprio); o Tech Lead unifica o workspace na raiz depois.
+# pnpm 11 bloqueia scripts de build por padrão. Nenhum script de dependência é necessário.
+allowBuilds:
+  # preinstall só confere a versão do Node (engines já cobre isso).
+  baileys: false
+  # acelerador nativo opcional do msgpackr (BullMQ); sem ele o msgpackr usa a implementação JS.
+  msgpackr-extract: false
+  # postinstall só confere a versão da CLI do protobufjs (não usada).
+  protobufjs: false
+
+# baileys 6.7.24 declara libsignal como dependência git (bloqueada por blockExoticSubdeps no pnpm 11).
+# libsignal@6.0.0 do npm foi publicado por mantenedor do Baileys a partir do mesmo commit
+# (gitHead bcea72df9ec34d9d9140ab30619cf479c7c144c7 = HEAD de whiskeysockets/libsignal-node),
+# então trocamos o git pelo registry, com hash de integridade no lockfile.
+overrides:
+  libsignal: 6.0.0
