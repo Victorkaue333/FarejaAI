@@ -1,0 +1,11 @@
+# Pacote isolado por enquanto (lockfile próprio); o Tech Lead unifica o workspace na raiz depois.
+# Sem "packages": backend/gateways/** (gateway WhatsApp) tem pnpm-workspace.yaml e lockfile próprios.
+# pnpm 11 bloqueia scripts de build por padrão; nenhum é necessário aqui:
+#  - @node-rs/argon2 e @swc/core usam binários pré-compilados de pacotes opcionais da plataforma;
+#  - msgpackr-extract (BullMQ) é acelerador nativo opcional; sem ele o msgpackr usa a versão JS;
+#  - @scarf/scarf é telemetria do @nestjs/swagger: desligada.
+allowBuilds:
+  '@nestjs/core': false
+  '@scarf/scarf': false
+  '@swc/core': false
+  msgpackr-extract: false
