@@ -12,7 +12,7 @@ Da raiz do repositório (o `package.json` da raiz só tem atalhos; lista complet
 
 | Comando                                | O que faz                                 |
 | -------------------------------------- | ----------------------------------------- |
-| `pnpm run dev`                         | Frontend em watch → http://localhost:3000 |
+| `pnpm run dev`                         | Frontend em watch → http://localhost:3100 |
 | `pnpm run build:frontend`              | Build de produção                         |
 | `pnpm run test:frontend`               | Testes (Vitest)                           |
 | `pnpm run lint` · `pnpm run typecheck` | Qualidade de todas as partes              |
@@ -105,7 +105,7 @@ Providers globais (`src/components/app/providers.tsx`): `QueryClientProvider` (s
 
 `apiFetch<T>(path, options)`:
 
-- monta a URL a partir de `NEXT_PUBLIC_API_URL` (`src/lib/env.ts`, padrão `http://localhost:3001`);
+- monta a URL a partir de `NEXT_PUBLIC_API_URL` (`src/lib/env.ts`, padrão `http://localhost:3101`);
 - envia `credentials: 'include'` (cookie de sessão `fareja_session`, definido pelo backend);
 - manda `X-Request-ID` (UUID novo) em **toda** chamada e `Idempotency-Key` quando o comando informa `idempotencyKey`;
 - resposta não-2xx vira `ApiError` (`errors.ts`) a partir de `application/problem+json` (`ProblemDetails`: `type`, `title`, `status`, `code`, `requestId`, `detail`). Sem corpo legível, usa um fallback `HTTP_<status>`;
@@ -311,7 +311,7 @@ Dois modos (ToggleGroup): **kanban** (`sections/Kanban.tsx`) e **tabela** (TanSt
 
 ### 5.5 Agente IA — `ui/pages/AgenteIA/AgenteIAPage.tsx`
 
-Abas (estado local, sem `?tab=`): Visão geral, Modelos, Base de conhecimento, Playbook, Simulações.
+Abas (sincronizadas com `?tab=`; voltar e recarregar mantêm a aba): Visão geral, Modelos, Base de conhecimento, Playbook, Simulações.
 
 - **`GET /v1/ai/status`** alimenta Visão geral/Modelos (`engine`, `ollama`, `model`, `embed_model`, `index`) — nada de latência inventada. O teste de provedor (`POST /v1/ai/providers/test`) roda no servidor; a tela nunca envia URL do Ollama.
 - Base de conhecimento: `GET/POST /v1/knowledge/documents` (o campo `content` do formulário vai como `body`).
@@ -362,8 +362,8 @@ Resolve os tokens dos dois temas e verifica pares texto/fundo em **WCAG AA**, e 
 
 ```mermaid
 flowchart LR
-  BR["Navegador"] -->|"HTTP :3000"| FE["Container frontend<br/>Next.js standalone"]
-  BR -->|"fetch /v1 com cookie<br/>NEXT_PUBLIC_API_URL"| BE["Backend NestJS :3001"]
+  BR["Navegador"] -->|"HTTP :3100"| FE["Container frontend<br/>Next.js standalone"]
+  BR -->|"fetch /v1 com cookie<br/>NEXT_PUBLIC_API_URL"| BE["Backend NestJS :3101"]
   BE --> DB[("Postgres / Redis")]
   BE --> AI["AI Engine"]
   BE --> GW["Gateway WhatsApp"]
@@ -375,8 +375,8 @@ flowchart LR
 
 Pontos a ter claros:
 
-- O Next serve a UI na porta **3000**; as chamadas de dados são feitas **pelo navegador** diretamente ao backend na URL `NEXT_PUBLIC_API_URL` (padrão `http://localhost:3001`). Não há rewrite/proxy no `next.config.ts`. Por isso o backend precisa aceitar a origem do frontend com credenciais (CORS) **(incerto: configuração de CORS do backend não foi verificada aqui; ver `backend/` e `docs/ENVIRONMENT.md`)**.
-- `docker/compose.yml`: só `frontend` (3000) e `backend` (3001) publicam portas, em `127.0.0.1`. Postgres, Redis, AI Engine e Ollama não publicam porta. O frontend está na rede `edge` e depende do backend saudável.
+- O Next serve a UI na porta **3100**; as chamadas de dados são feitas **pelo navegador** diretamente ao backend na URL `NEXT_PUBLIC_API_URL` (padrão `http://localhost:3101`). Não há rewrite/proxy no `next.config.ts`. Por isso o backend precisa aceitar a origem do frontend com credenciais (CORS) **(incerto: configuração de CORS do backend não foi verificada aqui; ver `backend/` e `docs/ENVIRONMENT.md`)**.
+- `docker/compose.yml`: só `frontend` (3100) e `backend` (3101) publicam portas, em `127.0.0.1`. Postgres, Redis, AI Engine e Ollama não publicam porta. O frontend está na rede `edge` e depende do backend saudável.
 - Dados de IA e WhatsApp chegam **sempre via backend** (`/v1/ai/status`, `/v1/messaging/status`, `/v1/conversations/...`).
 
 ### Variáveis de ambiente (`.env.example`)
@@ -385,7 +385,7 @@ Copie para `.env.local` (nunca versionar). Todas `NEXT_PUBLIC_*` vão para o nav
 
 | Variável                          | Padrão                  | Função                                                                          |
 | --------------------------------- | ----------------------- | ------------------------------------------------------------------------------- |
-| `NEXT_PUBLIC_API_URL`             | `http://localhost:3001` | URL do backend NestJS                                                           |
+| `NEXT_PUBLIC_API_URL`             | `http://localhost:3101` | URL do backend NestJS                                                           |
 | `NEXT_PUBLIC_DATA_SOURCE`         | `mock`                  | `mock` (dados fictícios) ou `api` (backend real)                                |
 | `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | vazio                   | Chave de navegador do Maps (restrita por referrer). Vazia = placeholder no mapa |
 | `NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID`  | vazio                   | Map ID (o estilo vem do Map ID)                                                 |
@@ -394,7 +394,7 @@ Atenção: o padrão **em desenvolvimento é `mock`**, mas o `docker/frontend/Do
 
 ### Docker (`docker/frontend/Dockerfile`)
 
-Build multi-stage: `pnpm install --frozen-lockfile` → `pnpm build` → runtime com `.next/standalone` (por isso `output: 'standalone'`), `USER node`, `CMD node server.js`, porta 3000. As quatro `NEXT_PUBLIC_*` entram como **ARG/ENV no build**: o Next as embute no bundle, então mudar a URL do backend exige **rebuild da imagem**, não basta alterar variável em runtime. O próprio Dockerfile avisa (comentário) que o build ainda "não foi buildado" naquele momento — confirme o estado atual rodando o build.
+Build multi-stage: `pnpm install --frozen-lockfile` → `pnpm build` → runtime com `.next/standalone` (por isso `output: 'standalone'`), `USER node`, `CMD node server.js`, porta 3100. As quatro `NEXT_PUBLIC_*` entram como **ARG/ENV no build**: o Next as embute no bundle, então mudar a URL do backend exige **rebuild da imagem**, não basta alterar variável em runtime. O próprio Dockerfile avisa (comentário) que o build ainda "não foi buildado" naquele momento — confirme o estado atual rodando o build.
 
 ---
 
@@ -405,9 +405,9 @@ Build multi-stage: `pnpm install --frozen-lockfile` → `pnpm build` → runtime
 | Comando                             | O que faz                                      |
 | ----------------------------------- | ---------------------------------------------- |
 | `pnpm install`                      | instala dependências                           |
-| `pnpm dev`                          | `next dev --port 3000`                         |
+| `pnpm dev`                          | `next dev --port 3100`                         |
 | `pnpm build`                        | `next build` (gera `.next/standalone`)         |
-| `pnpm start`                        | `next start --port 3000`                       |
+| `pnpm start`                        | `next start --port 3100`                       |
 | `pnpm lint`                         | `eslint .`                                     |
 | `pnpm typecheck`                    | `tsc --noEmit`                                 |
 | `pnpm test`                         | `vitest run` (jsdom, `src/**/*.test.{ts,tsx}`) |

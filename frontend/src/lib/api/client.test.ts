@@ -22,7 +22,7 @@ describe('apiFetch (openapi.backend.v1.yaml)', () => {
     });
     expect(body).toEqual({ created: 1, duplicates: 0 });
     const [url, init] = fetchMock.mock.calls[0]!;
-    expect(String(url)).toBe('http://localhost:3001/v1/prospecting/searches/r1/import');
+    expect(String(url)).toBe('http://localhost:3101/v1/prospecting/searches/r1/import');
     expect(init.credentials).toBe('include');
     expect(init.headers['X-Request-ID']).toMatch(/^[0-9a-f-]{36}$/);
     expect(init.headers['Idempotency-Key']).toBe('chave-idempotente-1');

@@ -30,7 +30,7 @@ RUN pnpm --dir backend db:generate \
  && pnpm --dir database prune --prod
 
 FROM ${NODE_IMAGE} AS runtime
-ENV NODE_ENV=production PORT=3001
+ENV NODE_ENV=production PORT=3101
 WORKDIR /app
 # Arquivos ficam de root (só leitura para o usuário node); o processo roda sem privilégio.
 COPY --from=build /app/database/package.json database/
@@ -42,5 +42,5 @@ COPY --from=build /app/backend/node_modules backend/node_modules
 COPY --from=build /app/backend/dist backend/dist
 WORKDIR /app/backend
 USER node
-EXPOSE 3001
+EXPOSE 3101
 CMD ["node", "dist/main.js"]

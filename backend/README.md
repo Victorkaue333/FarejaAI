@@ -1,6 +1,6 @@
 # @fareja/backend
 
-NestJS 12 (monólito modular) + worker BullMQ. API pública `/v1` em `:3001` (contrato:
+NestJS 12 (monólito modular) + worker BullMQ. API pública `/v1` em `:3101` (contrato:
 [`docs/contracts/openapi.backend.v1.yaml`](../docs/contracts/openapi.backend.v1.yaml)). Pacote isolado com
 lockfile próprio; `@fareja/database` por `link:../database` (rode `pnpm --dir database install && pnpm --dir database build` antes).
 `gateways/` (gateway WhatsApp) é outro pacote e fica fora de build, lint e testes daqui.
@@ -36,7 +36,7 @@ Da raiz do repositório (o `package.json` da raiz só tem atalhos; lista complet
 
 | Comando                                               | O que faz                                                  |
 | ----------------------------------------------------- | ---------------------------------------------------------- |
-| `pnpm run dev:backend`                                | API em watch → http://localhost:3001 (lê o `.env` da raiz) |
+| `pnpm run dev:backend`                                | API em watch → http://localhost:3101 (lê o `.env` da raiz) |
 | `pnpm run dev:worker`                                 | Build + worker (filas BullMQ)                              |
 | `pnpm run dev:gateway`                                | Gateway WhatsApp em modo simulado                          |
 | `pnpm run build:backend`                              | Build (`dist/main.js` e `dist/worker.js`)                  |
@@ -85,7 +85,7 @@ O processo recusa iniciar sem `AI_INTERNAL_TOKEN` e `SESSION_SECRET` (≥ 32 car
 ## 1. Mapa de módulos e processos
 
 Um único pacote gera **dois processos** da mesma imagem: a **API** (`src/main.ts` → `dist/main.js`, HTTP `/v1` em
-`:3001`) e o **worker** (`src/worker.ts` → `dist/worker.js`, sem HTTP: consome filas BullMQ e roda os temporizadores
+`:3101`) e o **worker** (`src/worker.ts` → `dist/worker.js`, sem HTTP: consome filas BullMQ e roda os temporizadores
 de manutenção). O worker carrega os **mesmos módulos** da API (`WorkerModule` importa `AppModule`; os controllers ficam
 inertes) e acrescenta os consumidores.
 
@@ -877,7 +877,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  FE["Frontend<br/>navegador"] -->|"HTTPS /v1 com cookie fareja_session<br/>CORS credentials, origin = WEB_ORIGIN<br/>Idempotency-Key e X-Request-ID"| BE["Backend API<br/>:3001"]
+  FE["Frontend<br/>navegador"] -->|"HTTPS /v1 com cookie fareja_session<br/>CORS credentials, origin = WEB_ORIGIN<br/>Idempotency-Key e X-Request-ID"| BE["Backend API<br/>:3101"]
   BE -->|"Prisma via @fareja/database<br/>DATABASE_URL"| PG[("PostgreSQL")]
   BE -->|"ioredis REDIS_URL<br/>idempotência, rate limit<br/>autorizações e estado da sessão WA"| RD[("Redis")]
   WK["Backend worker"] -->|"Prisma"| PG

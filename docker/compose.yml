@@ -4,7 +4,7 @@
 #   docker compose --env-file .env -f docker/compose.yml --profile core --profile ai up -d
 # Detalhes, perfis e troubleshooting: docker/README.md.
 #
-# Regras: só frontend (3000) e backend (3001) publicam porta, e só em 127.0.0.1.
+# Regras: só frontend (3100) e backend (3101) publicam porta, e só em 127.0.0.1.
 # Postgres, Redis, AI Engine e Ollama nunca publicam porta aqui (dev override: compose.dev.yml).
 
 # Nome fixo: o padrão seria "docker" (pasta do arquivo) e colidiria com volumes de outros projetos.
@@ -72,7 +72,7 @@ services:
     # para os apps rodando no host. Senha do Postgres precisa ser URL-safe.
     environment: &backend-env
       NODE_ENV: production
-      PORT: "3001"
+      PORT: "3101"
       DATABASE_URL: postgresql://${POSTGRES_USER:-fareja}:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-fareja}
       REDIS_URL: redis://redis:6379/0
       AI_ENGINE_URL: http://ai-engine:8000
@@ -85,19 +85,19 @@ services:
       PROSPECTING_MAX_RESULTS_PER_SEARCH: ${PROSPECTING_MAX_RESULTS_PER_SEARCH:-80}
       PROSPECTING_DAILY_CALL_LIMIT: ${PROSPECTING_DAILY_CALL_LIMIT:-50}
       PROSPECTING_STALE_RUN_MINUTES: ${PROSPECTING_STALE_RUN_MINUTES:-15}
-      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3100}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       SESSION_SECRET: ${SESSION_SECRET:-}
       MESSAGING_PROVIDER: ${MESSAGING_PROVIDER:-simulated}
     ports:
-      - "127.0.0.1:3001:3001"
+      - "127.0.0.1:3101:3101"
     networks: [edge, internal]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
     healthcheck:
       # /v1/health precisa responder 2xx também em "degraded" (IA fora), senão o frontend não sobe sem o perfil ai.
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3001/v1/health"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3101/v1/health"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -127,7 +127,7 @@ services:
       dockerfile: docker/frontend/Dockerfile
       args:
         # Públicos por definição (embutidos no bundle no build); nunca colocar segredo aqui.
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001}
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3101}
         # api = dados reais do backend; mock = dados fictícios rotulados (só para demo sem backend).
         NEXT_PUBLIC_DATA_SOURCE: ${NEXT_PUBLIC_DATA_SOURCE:-api}
         NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${NEXT_PUBLIC_GOOGLE_MAPS_API_KEY:-}
@@ -135,12 +135,12 @@ services:
     profiles: ["core"]
     restart: unless-stopped
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:3100:3100"
     networks: [edge]
     depends_on:
       backend: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3100/"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -201,7 +201,7 @@ services:
       BACKEND_CALLBACK_TOKEN: ${BACKEND_CALLBACK_TOKEN:-}
       # Opcional no simulado (sem ela o outbox usa chave efêmera e perde pendências no restart); obrigatória no modo real.
       WA_CREDENTIALS_KEY: ${WA_CREDENTIALS_KEY:-}
-      BACKEND_INTERNAL_URL: http://backend:3001
+      BACKEND_INTERNAL_URL: http://backend:3101
       REDIS_URL: redis://redis:6379/0
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:

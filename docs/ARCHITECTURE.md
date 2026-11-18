@@ -19,8 +19,8 @@ flowchart LR
   U((Usuário)) --> FE
 
   subgraph edge["rede edge"]
-    FE["Frontend Next.js :3000"]
-    BE["Backend NestJS :3001<br/>módulos: auth, organizations, prospecting,<br/>leads, compliance, crm, campaigns,<br/>conversations, ai-gateway, knowledge,<br/>notifications, analytics"]
+    FE["Frontend Next.js :3100"]
+    BE["Backend NestJS :3101<br/>módulos: auth, organizations, prospecting,<br/>leads, compliance, crm, campaigns,<br/>conversations, ai-gateway, knowledge,<br/>notifications, analytics"]
   end
 
   subgraph internal["rede internal (internal: true)"]
@@ -44,7 +44,7 @@ flowchart LR
   BE -.->|"PENDENTE, ADR-07"| GW["Gateway de mensageria"]
 ```
 
-O backend participa de `edge` e `internal`; o frontend só da `edge`; o worker entra em `edge` quando executa jobs da Places; o AI Engine fica em `internal` e em `ai_egress`, bridge sem porta publicada usada para alcançar o Ollama do host. Somente as portas 3000 e 3001 são publicadas, e apenas em `127.0.0.1`. O Ollama roda no Windows por padrão; um perfil opcional de compose o coloca em container na rede `internal`.
+O backend participa de `edge` e `internal`; o frontend só da `edge`; o worker entra em `edge` quando executa jobs da Places; o AI Engine fica em `internal` e em `ai_egress`, bridge sem porta publicada usada para alcançar o Ollama do host. Somente as portas 3100 e 3101 são publicadas, e apenas em `127.0.0.1`. O Ollama roda no Windows por padrão; um perfil opcional de compose o coloca em container na rede `internal`.
 
 ## Camadas e responsabilidades
 
@@ -65,7 +65,7 @@ O backend participa de `edge` e `internal`; o frontend só da `edge`; o worker e
 ### Canais de distribuição
 
 - **Aplicação web:** o único canal de uso no MVP é o navegador, em desktop, tablet ou celular (NFR-001). Não há aplicativo móvel nativo nem extensão.
-- **Ambiente local:** frontend em `http://127.0.0.1:3000` e backend em `http://127.0.0.1:3001`; ambiente público e domínio estão PENDENTES (ver [DEPLOY.md](DEPLOY.md)).
+- **Ambiente local:** frontend em `http://127.0.0.1:3100` e backend em `http://127.0.0.1:3101`; ambiente público e domínio estão PENDENTES (ver [DEPLOY.md](DEPLOY.md)).
 - **Contato com leads:** mensagens saem apenas pelo gateway de mensageria, ainda sem provedor decidido (ADR-07). Até a decisão, o MVP técnico entrega a interface sem envio real.
 - **Alertas à equipe:** notificações in-app no MVP (FR-NOTIF-001); e-mail e push ficam para depois (FR-NOTIF-002, Pós-MVP).
 

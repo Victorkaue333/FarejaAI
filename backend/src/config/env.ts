@@ -7,7 +7,7 @@ const secret = z.string().trim().min(32, 'precisa de pelo menos 32 caracteres');
 const EnvSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-    PORT: z.coerce.number().int().min(1).max(65535).default(3001),
+    PORT: z.coerce.number().int().min(1).max(65535).default(3101),
     DATABASE_URL: z.string().min(1),
     REDIS_URL: z.string().min(1),
     AI_ENGINE_URL: z.url(),

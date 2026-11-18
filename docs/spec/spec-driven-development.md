@@ -365,8 +365,8 @@ A arquitetura planejada tem quatro runtimes em containers independentes (ADR-03)
 
 ```mermaid
 flowchart LR
-  U[Navegador] -->|HTTP local, porta 3000| FE[frontend Next.js]
-  FE -->|REST /v1, porta 3001| BE[backend NestJS]
+  U[Navegador] -->|HTTP local, porta 3100| FE[frontend Next.js]
+  FE -->|REST /v1, porta 3101| BE[backend NestJS]
   U -->|Maps JavaScript, chave de navegador| GM[Google Maps]
   BE --> PG[(PostgreSQL)]
   BE --> RD[(Redis / BullMQ)]

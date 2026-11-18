@@ -31,10 +31,10 @@ Variáveis de autenticação de usuário (segredo de sessão, credenciais de pro
 | `PROSPECTING_MAX_RESULTS_PER_SEARCH` | `.env` | backend, worker | não | `80` | teto de resultados (1–420), aplicado antes de gastar mais páginas |
 | `PROSPECTING_DAILY_CALL_LIMIT` | `.env` | backend, worker | sim | `50` | teto diário por organização (FR-PROS-002) |
 | `PROSPECTING_STALE_RUN_MINUTES` | `.env` | worker | não | `15` | encerra execução presa sem progresso |
-| `WEB_ORIGIN` | `.env` | backend | sim | `http://localhost:3000` | origem permitida no CORS |
+| `WEB_ORIGIN` | `.env` | backend | sim | `http://localhost:3100` | origem permitida no CORS |
 | `LOG_LEVEL` | `.env` | backend, worker | não | `info` | `debug` apenas localmente |
 | `MESSAGING_PROVIDER` | `.env` | backend, worker | não | vazio | **PENDENTE** (ADR-07); vazio significa nenhum envio real |
-| `NEXT_PUBLIC_API_URL` | `frontend/.env.local` | frontend | sim | `http://localhost:3001` | o cliente acrescenta `/v1` |
+| `NEXT_PUBLIC_API_URL` | `frontend/.env.local` | frontend | sim | `http://localhost:3101` | o cliente acrescenta `/v1` |
 | `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | `frontend/.env.local` | frontend | para o mapa | vazio | chave de navegador, pública e restrita |
 | `NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID` | `frontend/.env.local` | frontend | para o mapa | vazio | Map ID configurado no Google Cloud |
 | `OLLAMA_BASE_URL` | `ai_engine/.env` | ai-engine | sim | `http://host.docker.internal:11434` | ver seção Ollama e txtai |
@@ -63,7 +63,7 @@ PROSPECTING_MAX_CALLS_PER_SEARCH=8
 PROSPECTING_MAX_RESULTS_PER_SEARCH=80
 PROSPECTING_DAILY_CALL_LIMIT=50
 PROSPECTING_STALE_RUN_MINUTES=15
-WEB_ORIGIN=http://localhost:3000
+WEB_ORIGIN=http://localhost:3100
 LOG_LEVEL=info
 MESSAGING_PROVIDER=
 ```
@@ -72,7 +72,7 @@ A lista do plano não inclui as variáveis que a imagem oficial do Postgres exig
 
 ### Frontend — `frontend/.env.local` (público no navegador)
 
-As três variáveis do frontend são embutidas no bundle no momento do build, portanto qualquer pessoa pode lê-las. Por isso a chave do Maps usada aqui é uma **chave de navegador** separada, restrita por referenciador HTTP (`http://localhost:3000/*` em desenvolvimento e o domínio real em produção) e limitada à Maps JavaScript API. Ela nunca é a mesma chave do servidor (FR-INT-002). O mapa só é carregado na rota de prospecção.
+As três variáveis do frontend são embutidas no bundle no momento do build, portanto qualquer pessoa pode lê-las. Por isso a chave do Maps usada aqui é uma **chave de navegador** separada, restrita por referenciador HTTP (`http://localhost:3100/*` em desenvolvimento e o domínio real em produção) e limitada à Maps JavaScript API. Ela nunca é a mesma chave do servidor (FR-INT-002). O mapa só é carregado na rota de prospecção.
 
 ### Backend — `backend/` (lê o `.env` da raiz)
 

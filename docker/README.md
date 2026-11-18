@@ -78,9 +78,9 @@ docker volume rm fareja_pg_data fareja_redis_data # escolha só os que quer zera
 |---|---|---|---|---|---|---|
 | postgres | core | `postgres:17.12-alpine` | internal (+ `dev_ports` no override) | só dev: `127.0.0.1:5432` | `pg_data` | `pg_isready` |
 | redis | core | `redis:8.8-alpine` (AOF, `noeviction`) | internal (+ `dev_ports` no override) | só dev: `127.0.0.1:6379` | `redis_data` | `redis-cli ping` |
-| backend | core | `fareja/backend:dev` | edge, internal | `127.0.0.1:3001` | — | `GET /v1/health` |
+| backend | core | `fareja/backend:dev` | edge, internal | `127.0.0.1:3101` | — | `GET /v1/health` |
 | worker | core | `fareja/backend:dev` (`node dist/worker.js`) | edge, internal | — | — | a definir com o entrypoint |
-| frontend | core | `fareja/frontend:dev` | edge | `127.0.0.1:3000` | — | `GET /` |
+| frontend | core | `fareja/frontend:dev` | edge | `127.0.0.1:3100` | — | `GET /` |
 | ai-engine | ai | `fareja/ai-engine:dev` | internal, ai_egress | — | `txtai_indexes` → `/data/txtai` | `GET /health` |
 | whatsapp-gateway | whatsapp | `fareja/whatsapp-gateway:dev` (`read_only`, `tmpfs /tmp`) | internal | — | `whatsapp_sessions` → `/data` | `GET :3100/health` |
 | ollama | ollama | `ollama/ollama:0.40.16` | internal | — | `ollama_models` | `ollama list` |
@@ -102,8 +102,8 @@ flowchart LR
   places["Internet<br/>Google Places API"]
 
   subgraph edge["rede edge - bridge comum"]
-    frontend["frontend<br/>:3000"]
-    backend["backend<br/>:3001"]
+    frontend["frontend<br/>:3100"]
+    backend["backend<br/>:3101"]
     worker["worker<br/>BullMQ"]
   end
 
@@ -123,8 +123,8 @@ flowchart LR
     dp["ponte de publicacao<br/>postgres e redis"]
   end
 
-  user -->|"127.0.0.1:3000"| frontend
-  user -->|"127.0.0.1:3001"| backend
+  user -->|"127.0.0.1:3100"| frontend
+  user -->|"127.0.0.1:3101"| backend
   backend --> postgres
   backend --> redis
   worker --> postgres
@@ -152,7 +152,7 @@ Leituras importantes (confirmadas em `compose.yml`):
 - backend e worker pertencem a **duas** redes (`edge` + `internal`): `edge` dá saída à internet (Places), `internal` dá acesso a Postgres, Redis e ai-engine.
 - frontend fica só em `edge`: não enxerga Postgres, Redis nem ai-engine.
 - ai-engine é o único em `ai_egress`; é o único caminho até o Ollama do host (ver matriz abaixo).
-- Portas publicadas no host: **somente** `127.0.0.1:3000` (frontend) e `127.0.0.1:3001` (backend). Com `compose.dev.yml` somam-se `127.0.0.1:5432` e `127.0.0.1:6379`. Nada em `0.0.0.0`; a CI checa isso.
+- Portas publicadas no host: **somente** `127.0.0.1:3100` (frontend) e `127.0.0.1:3101` (backend). Com `compose.dev.yml` somam-se `127.0.0.1:5432` e `127.0.0.1:6379`. Nada em `0.0.0.0`; a CI checa isso.
 - Incerteza: o desenho mostra `gateway -> backend` pela variável `BACKEND_INTERNAL_URL`. O sentido inverso (backend chamando o gateway) não tem URL no `compose.yml`; depende do código do backend com `MESSAGING_PROVIDER=whatsapp_gateway` e não foi verificado aqui.
 
 ### Perfis: o que subir e quando
@@ -190,9 +190,9 @@ Efeitos do override `compose.dev.yml` (nunca fora da máquina local):
 flowchart TD
   pg["postgres<br/>pg_isready<br/>5s, 10 retries, start 10s"]
   rd["redis<br/>redis-cli ping<br/>5s, 10 retries"]
-  be["backend<br/>GET 127.0.0.1:3001/v1/health<br/>10s, 6 retries, start 30s"]
+  be["backend<br/>GET 127.0.0.1:3101/v1/health<br/>10s, 6 retries, start 30s"]
   wk["worker<br/>sem healthcheck"]
-  fe["frontend<br/>GET 127.0.0.1:3000/<br/>10s, 6 retries, start 20s"]
+  fe["frontend<br/>GET 127.0.0.1:3100/<br/>10s, 6 retries, start 20s"]
   ai["ai-engine<br/>GET 127.0.0.1:8000/health via python<br/>10s, 6 retries, start 30s"]
   gw["whatsapp-gateway<br/>GET 127.0.0.1:3100/health<br/>10s, 6 retries, start 15s"]
   ol["ollama<br/>ollama list<br/>15s, 5 retries, start 20s"]
@@ -228,8 +228,8 @@ Nota: o worker, sem healthcheck, conta como pronto assim que o container inicia 
 sequenceDiagram
   autonumber
   participant B as Navegador
-  participant F as frontend 3000
-  participant K as backend 3001
+  participant F as frontend 3100
+  participant K as backend 3101
   participant P as postgres
   participant R as redis
   participant W as worker
@@ -239,7 +239,7 @@ sequenceDiagram
 
   B->>F: GET pagina (HTML e JS)
   F-->>B: bundle Next.js com NEXT_PUBLIC_API_URL
-  B->>K: chamada de API em localhost:3001 com X-Request-ID
+  B->>K: chamada de API em localhost:3101 com X-Request-ID
   K->>P: consulta e escrita (DATABASE_URL)
   K->>R: enfileira job BullMQ (REDIS_URL)
   R-->>W: worker consome a fila
@@ -257,7 +257,7 @@ sequenceDiagram
 
 Pontos a ter em mente:
 
-- O navegador fala **direto** com o backend em `localhost:3001`: `NEXT_PUBLIC_API_URL` é embutido no bundle e `localhost` de dentro do container do frontend não alcançaria o backend. Chamadas feitas no servidor do Next (SSR) precisariam de outra URL; não verificado.
+- O navegador fala **direto** com o backend em `localhost:3101`: `NEXT_PUBLIC_API_URL` é embutido no bundle e `localhost` de dentro do container do frontend não alcançaria o backend. Chamadas feitas no servidor do Next (SSR) precisariam de outra URL; não verificado.
 - Se o ai-engine ou o Ollama cair, o backend continua respondendo (`degraded`); só as funções de IA falham.
 - Os passos 13 a 15 (gateway) são o desenho esperado a partir das variáveis do compose; não foram executados. O backend não tem URL do gateway no compose.
 - O ai-engine não recebe URL de Postgres nem de Redis no compose; guarda só índices txtai em disco.
@@ -287,14 +287,14 @@ flowchart TD
   subgraph be["backend e worker: mesma imagem"]
     b1["base: node 26 alpine<br/>npm install -g pnpm 11.3.0<br/>sem corepack no Node 25+"]
     b2["build: install, db:generate e build do database<br/>depois install, db:generate, build e prune prod do backend"]
-    b3["runtime: node 26 alpine<br/>copia dist e node_modules<br/>USER node, EXPOSE 3001<br/>CMD node dist/main.js"]
+    b3["runtime: node 26 alpine<br/>copia dist e node_modules<br/>USER node, EXPOSE 3101<br/>CMD node dist/main.js"]
     b1 --> b2 --> b3
   end
 
   subgraph fe["frontend"]
     f1["base: node 26 alpine + pnpm 11.3.0"]
     f2["build: pnpm install --frozen-lockfile<br/>ARG NEXT_PUBLIC_API_URL, DATA_SOURCE,<br/>GOOGLE_MAPS_API_KEY, GOOGLE_MAPS_MAP_ID<br/>pnpm build"]
-    f3["runtime: .next/standalone + static + public<br/>USER node, EXPOSE 3000<br/>CMD node server.js"]
+    f3["runtime: .next/standalone + static + public<br/>USER node, EXPOSE 3100<br/>CMD node server.js"]
     f1 --> f2 --> f3
   end
 
@@ -366,7 +366,7 @@ docker rm -f fareja-ollama-pull
 
 ```mermaid
 flowchart TD
-  host["Host Windows<br/>so 127.0.0.1:3000 e 3001"]
+  host["Host Windows<br/>so 127.0.0.1:3100 e 3101"]
   edge["edge: frontend, backend, worker<br/>saida p/ Places API"]
   internal["internal: internal true<br/>postgres, redis, ai-engine, gateway, ollama<br/>sem internet, sem host"]
   egress["ai_egress: so ai-engine<br/>unico caminho ao Ollama do host"]
@@ -379,7 +379,7 @@ flowchart TD
 |---|---|
 | Rede `internal: true` para dados, IA e gateway | postgres, redis, ai-engine, gateway, ollama |
 | Saída à internet só onde é preciso | `edge` (backend e worker, Places) e `ai_egress` (somente ai-engine, para o host) |
-| Sem porta publicada além de 3000/3001, sempre em 127.0.0.1 | `compose.yml`; override de dev acrescenta 5432/6379 também em 127.0.0.1 |
+| Sem porta publicada além de 3100/3101, sempre em 127.0.0.1 | `compose.yml`; override de dev acrescenta 5432/6379 também em 127.0.0.1 |
 | `no-new-privileges` e `cap_drop: ALL` | backend, worker, frontend, ai-engine, gateway (não aplicado a postgres, redis e ollama) |
 | Processos sem root | `USER node` (Node) e `app` uid 10001 (ai-engine) |
 | Sistema de arquivos somente leitura | só o gateway (`read_only` + `tmpfs /tmp`; sessões em `/data`) |
@@ -420,7 +420,7 @@ flowchart TD
 ## Troubleshooting (Windows)
 
 - **`required variable POSTGRES_PASSWORD is missing`**: faltou `--env-file .env` ou o comando não rodou da raiz.
-- **Porta 5432/6379/3000/3001 ocupada** (outro projeto, Supabase local): `netstat -ano | findstr :5432`. Pare o outro container ou troque `POSTGRES_HOST_PORT`/`REDIS_HOST_PORT` no `.env` (e a porta em `DATABASE_URL`/`REDIS_URL`). Em 2026-11-18 as quatro estavam livres.
+- **Porta 5432/6379/3100/3101 ocupada** (outro projeto, Supabase local): `netstat -ano | findstr :5432`. Pare o outro container ou troque `POSTGRES_HOST_PORT`/`REDIS_HOST_PORT` no `.env` (e a porta em `DATABASE_URL`/`REDIS_URL`). Em 2026-11-18 as quatro estavam livres.
 - **Porta publicada mas fechada**: container ligado só a uma rede `internal: true` não publica porta (o binding aparece em `docker inspect`, mas nada escuta). Por isso o override de dev acrescenta a rede `dev_ports`.
 - **ai-engine sem Ollama**: confira `ollama serve` no Windows e `curl http://127.0.0.1:11434/api/tags` no host; dentro da rede: `docker run --rm --network fareja_ai_egress curlimages/curl:8.11.1 -sS http://host.docker.internal:11434/api/tags`.
 - **Git Bash reescrevendo caminhos** (`/data` vira `C:/Program Files/Git/data`): use PowerShell ou `MSYS_NO_PATHCONV=1`.

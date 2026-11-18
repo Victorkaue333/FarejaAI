@@ -17,7 +17,7 @@ Cada runtime roda em container próprio (ADR-03, ver [DECISIONS](DECISIONS.md)),
 | `ai` | `ai-engine` | IA local; exige Ollama no host ou o perfil `ollama` |
 | `ollama` | `ollama` | alternativa opcional ao Ollama instalado no Windows |
 
-Há três redes. `edge` liga `frontend` e `backend` e dá saída para a Places API. `internal`, declarada com `internal: true` (sem saída), liga `backend`, `worker`, `postgres`, `redis`, `ai-engine` e `ollama`. `ai_egress` é uma bridge comum só do `ai-engine`, sem porta publicada, para alcançar o Ollama do host; o `worker` entra em `edge` se executar jobs da Places. Só frontend (3000) e backend (3001) publicam porta, e sempre em `127.0.0.1`. Para rodar os apps no host, `docker/compose.dev.yml` publica Postgres (5432) e Redis (6379), também só em `127.0.0.1`.
+Há três redes. `edge` liga `frontend` e `backend` e dá saída para a Places API. `internal`, declarada com `internal: true` (sem saída), liga `backend`, `worker`, `postgres`, `redis`, `ai-engine` e `ollama`. `ai_egress` é uma bridge comum só do `ai-engine`, sem porta publicada, para alcançar o Ollama do host; o `worker` entra em `edge` se executar jobs da Places. Só frontend (3100) e backend (3101) publicam porta, e sempre em `127.0.0.1`. Para rodar os apps no host, `docker/compose.dev.yml` publica Postgres (5432) e Redis (6379), também só em `127.0.0.1`.
 
 Comandos planejados, válidos apenas depois que os arquivos existirem:
 
@@ -59,9 +59,9 @@ Nenhuma etapa chama a Places API, o Ollama ou um gateway de mensagens real. Depl
 |---|---|---|---|---|---|---|
 | `postgres` | `postgres:17.12-alpine` | `core` | `internal` | 5432 só via `compose.dev.yml` | `pg_data` | `pg_isready` |
 | `redis` | `redis:8.8-alpine`, AOF ligado | `core` | `internal` | 6379 só via `compose.dev.yml` | `redis_data` | `redis-cli ping` |
-| `backend` | `node:26-alpine`, multi-stage | `core` | `edge`, `internal` | `127.0.0.1:3001` | — | `GET /v1/health` |
+| `backend` | `node:26-alpine`, multi-stage | `core` | `edge`, `internal` | `127.0.0.1:3101` | — | `GET /v1/health` |
 | `worker` | mesma imagem do backend, entrypoint de filas BullMQ | `core` | `internal`, `edge` (jobs da Places) | — | — | a definir junto com o entrypoint |
-| `frontend` | `node:26-alpine`, multi-stage | `core` | `edge` | `127.0.0.1:3000` | — | `GET /` |
+| `frontend` | `node:26-alpine`, multi-stage | `core` | `edge` | `127.0.0.1:3100` | — | `GET /` |
 | `ai-engine` | `python:3.13-slim` | `ai` | `internal`, `ai_egress` | nenhuma | `txtai_indexes` | `GET /health` |
 | `ollama` | `ollama/ollama` (tag a fixar) | `ollama` | `internal` | nenhuma | `ollama_models` | a definir |
 

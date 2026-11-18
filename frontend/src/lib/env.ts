@@ -4,7 +4,7 @@ export type DataSource = 'mock' | 'api';
 export const DATA_SOURCE: DataSource =
   process.env.NEXT_PUBLIC_DATA_SOURCE === 'api' ? 'api' : 'mock';
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3101';
 
 /** Só desenvolvimento local: entra sozinho como o dono fictício (backend precisa estar em development). */
 export const DEV_AUTOLOGIN = process.env.NEXT_PUBLIC_DEV_AUTOLOGIN === 'true';
