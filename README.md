@@ -1,7 +1,7 @@
 # Fareja.AI — Prospecção B2B, CRM e IA comercial local
 
 <p align="center">
-  <img src="frontend/public/fareja-logo-horizontal.webp" alt="Fareja.AI" width="360">
+  <img src="frontend/public/fareja-logo-horizontal-dark.webp" alt="Fareja.AI" width="360">
 </p>
 
 ![Next.js](https://img.shields.io/badge/Next.js-16.4-black?style=flat&logo=next.js)
@@ -74,10 +74,10 @@ ollama pull bge-m3
 Detalhes em [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) e decisões em [`docs/DECISIONS.md`](docs/DECISIONS.md) (ADR-01 a ADR-07 e ADR-10 aceitos para planejamento). O resumo:
 
 ```text
-Navegador ── http://localhost:3000 ──▶ Frontend · Next.js 16 (App Router)
+Navegador ── http://localhost:3100 ──▶ Frontend · Next.js 16 (App Router)
                 │ REST /v1/* + cookie de sessão (fareja_session)
                 ▼
-          Backend · NestJS 12 (monólito modular, :3001)  ◀── único com autoridade sobre funil e envio
+          Backend · NestJS 12 (monólito modular, :3101)  ◀── único com autoridade sobre funil e envio
            ├─ módulo prospecting ──▶ Google Places API (New)  [simulada sem chave]
            ├─ Prisma ──▶ PostgreSQL 17 (schemas core · prospecting · crm · messaging · ai · studio)
            ├─ BullMQ ──▶ Redis 8 ◀── Worker (mesma imagem, dist/worker.js)
@@ -92,7 +92,7 @@ Navegador ── http://localhost:3000 ──▶ Frontend · Next.js 16 (App Rou
 
 ```mermaid
 flowchart TD
-    U(["Usuário"]) -->|"HTTP :3000"| Web["Frontend · Next.js 16"]
+    U(["Usuário"]) -->|"HTTP :3100"| Web["Frontend · Next.js 16"]
     Web -->|"REST /v1/* + cookie de sessão"| API["Backend · NestJS 12<br/>monólito modular"]
     API -->|"Prisma"| DB[("PostgreSQL 17<br/>6 schemas")]
     API <-->|"filas · idempotência · rate limit"| Redis[("Redis 8 · BullMQ")]
@@ -286,25 +286,25 @@ O gateway WhatsApp roda a partir do próprio build (`pnpm --dir backend/gateways
 docker compose --env-file .env -f docker/compose.yml -f docker/compose.dev.yml --profile core --profile ai up -d --build --wait
 ```
 
-Abra **http://localhost:3000** e entre com `DEV_OWNER_EMAIL` / `DEV_OWNER_PASSWORD`. O override de dev liga o modo desenvolvimento (login fictício, mensagem simulada do cliente, `/v1/docs-json`).
+Abra **http://localhost:3100** e entre com `DEV_OWNER_EMAIL` / `DEV_OWNER_PASSWORD`. O override de dev liga o modo desenvolvimento (login fictício, mensagem simulada do cliente, `/v1/docs-json`).
 
 **Opção B — apps no host (desenvolvimento com hot reload), um terminal para cada:**
 
 ```bash
 pnpm run db:up          # Postgres + Redis (uma vez)
-pnpm run dev:backend    # Terminal 1 — API em watch → http://localhost:3001
+pnpm run dev:backend    # Terminal 1 — API em watch → http://localhost:3101
 pnpm run dev:worker     # Terminal 2 — worker (buscas, outbox, eventos)
 pnpm run dev:ai         # Terminal 3 — AI Engine → http://localhost:8000
-pnpm run dev            # Terminal 4 — Frontend → http://localhost:3000
+pnpm run dev            # Terminal 4 — Frontend → http://localhost:3100
 pnpm run dev:gateway    # opcional — gateway WhatsApp (modo simulado)
 ```
 
-> Se o stack Docker estiver no ar, pare antes os containers dos apps (`pnpm run docker:stop` e depois `pnpm run db:up`) para liberar as portas 3000/3001.
+> Se o stack Docker estiver no ar, pare antes os containers dos apps (`pnpm run docker:stop` e depois `pnpm run db:up`) para liberar as portas 3100/3101.
 
 ### 8️⃣ Verificação
 
 ```bash
-curl http://localhost:3001/v1/health        # {"status":"ok","checks":{"db":"up","redis":"up","ai_engine":"up"}}
+curl http://localhost:3101/v1/health        # {"status":"ok","checks":{"db":"up","redis":"up","ai_engine":"up"}}
 docker compose --env-file .env -f docker/compose.yml ps   # serviços "healthy"
 ```
 
@@ -331,8 +331,8 @@ O `package.json` da raiz tem **só atalhos** (`pnpm run <script>`); não é work
 
 | Script | O que faz |
 | --- | --- |
-| `pnpm run dev` | Frontend em watch (`:3000`) |
-| `pnpm run dev:backend` | API NestJS em watch (`:3001`), lendo o `.env` da raiz |
+| `pnpm run dev` | Frontend em watch (`:3100`) |
+| `pnpm run dev:backend` | API NestJS em watch (`:3101`), lendo o `.env` da raiz |
 | `pnpm run dev:worker` | Build do backend + worker (filas BullMQ) |
 | `pnpm run dev:ai` | AI Engine FastAPI (`:8000`, via uv) |
 | `pnpm run dev:gateway` | Gateway WhatsApp em modo simulado (lê o `.env` da raiz) |
@@ -359,7 +359,7 @@ Comandos equivalentes por extenso:
 
 | Script | O que faz |
 | --- | --- |
-| `dev` | API em watch (`:3001`), lendo o `.env` da raiz |
+| `dev` | API em watch (`:3101`), lendo o `.env` da raiz |
 | `build` | Compila para `dist/main.js` (API) e `dist/worker.js` (worker) |
 | `start` / `start:worker` | Sobe a API / o worker a partir do build |
 | `db:generate` | Atalho para `pnpm --dir database generate` |
@@ -385,7 +385,7 @@ Comandos equivalentes por extenso:
 
 | Script | O que faz |
 | --- | --- |
-| `dev` | Next.js em watch (`:3000`) |
+| `dev` | Next.js em watch (`:3100`) |
 | `build` / `start` | Build de produção (`output: standalone`) / servir o build |
 | `test` | Vitest (componentes, adaptadores com fixtures reais, contraste AA) |
 | `lint` · `typecheck` · `format` · `format:check` | ESLint · `tsc --noEmit` · Prettier |
