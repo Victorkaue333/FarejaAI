@@ -86,8 +86,21 @@ enum HandoffReason {
   POLICY_BLOCK
   AI_UNAVAILABLE
   MANUAL
+  /// Cliente (lead WON ou oportunidade WON) escreveu: atendimento humano pós-venda (Fase 1.4, B3).
+  POST_SALE
+  /// Número associado a mais de um lead: humano confirma a empresa (Fase 1.4, B3).
+  AMBIGUOUS_CONTACT
 
   @@map("handoff_reason")
+  @@schema("core")
+}
+
+/// Finalidade da conversa (não é estado de automação): prospecção ou pós-venda de cliente (Fase 1.4, B3).
+enum ConversationPurpose {
+  PROSPECTING
+  POST_SALE
+
+  @@map("conversation_purpose")
   @@schema("core")
 }
 
@@ -352,6 +365,8 @@ enum MessageStatus {
   SENT
   DELIVERED
   FAILED
+  /// Gateway recebeu ALLOWED e o resultado não foi confirmado: revisão humana, nunca reenvio (Fase 1.4, B2).
+  OUTCOME_UNKNOWN
 
   @@map("message_status")
   @@schema("core")
@@ -381,6 +396,8 @@ enum NotificationType {
   QUEUE_FAILURE
   /// Nome do contato no canal suspeito ou divergente da empresa: humano confirma o nome do lead (ADR-04, complemento 2).
   NAME_REVIEW
+  /// Envio WhatsApp não confirmado ou não enviado: humano confere no aparelho e resolve (Fase 1.4, B2).
+  SEND_REVIEW
 
   @@map("notification_type")
   @@schema("core")
@@ -411,6 +428,16 @@ enum KnowledgeDocumentKind {
   POLICY
 
   @@map("knowledge_document_kind")
+  @@schema("core")
+}
+
+/// Versões do contexto da organização para o prompt (FR-ADMIN-002, Fase 1.4).
+enum AgentConfigStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+
+  @@map("agent_config_status")
   @@schema("core")
 }
 
@@ -476,6 +503,7 @@ model Organization {
   deliveryEvents      DeliveryEvent[]
   aiRuns              AiRun[]
   knowledgeDocuments  KnowledgeDocument[]
+  agentConfigs        AgentConfig[]
   trainingScenarios   TrainingScenario[]
   templates           TemplateCatalog[]
   clientSites         ClientSite[]
@@ -522,6 +550,8 @@ model User {
   handoffsTriggered       Handoff[]            @relation("HandoffTriggeredBy")
   handoffsAssigned        Handoff[]            @relation("HandoffAssignee")
   knowledgeDocuments      KnowledgeDocument[]
+  agentConfigsCreated     AgentConfig[]        @relation("AgentConfigCreatedBy")
+  agentConfigsActivated   AgentConfig[]        @relation("AgentConfigActivatedBy")
 
   @@map("users")
   @@schema("core")
@@ -631,6 +661,8 @@ model AppSettings {
   placesPriceTableVersion String?  @map("places_price_table_version")
   /// Catálogo de serviços com preços informados por humano.
   serviceCatalog          Json     @default("[]") @map("service_catalog")
+  /// DESCONTINUADO (Fase 1.4): nunca lido nem escrito; o contexto da org está em ai.agent_configs.
+  /// Remoção só em migration de contração, com aprovação.
   commercialIdentity      Json     @default("{}") @map("commercial_identity")
   createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt               DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -902,27 +934,27 @@ model LeadSource {
 /// Empresa sob gestão comercial. Um lead por empresa por organização (FR-LEAD-001).
 /// Não copia campos do Google: nome/endereço/telefone vêm de companies (que respeita expires_at).
 model Lead {
-  id                String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  organizationId    String      @map("organization_id") @db.Uuid
-  companyId         String      @map("company_id") @db.Uuid
-  importedFromRunId String?     @map("imported_from_run_id") @db.Uuid
+  id                    String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId        String      @map("organization_id") @db.Uuid
+  companyId             String      @map("company_id") @db.Uuid
+  importedFromRunId     String?     @map("imported_from_run_id") @db.Uuid
   /// Só a FSM do backend altera.
-  status            LeadStatus  @default(NEW)
+  status                LeadStatus  @default(NEW)
   /// Obrigatório quando status = LOST (CHECK).
-  lostReason        LostReason? @map("lost_reason")
-  lostNote          String?     @map("lost_note")
-  tags              String[]    @default([])
-  ownerUserId       String?     @map("owner_user_id") @db.Uuid
+  lostReason            LostReason? @map("lost_reason")
+  lostNote              String?     @map("lost_note")
+  tags                  String[]    @default([])
+  ownerUserId           String?     @map("owner_user_id") @db.Uuid
   /// Nome do lead confirmado por um humano (ADR-04, complemento 2): vence Google e nome do canal.
   /// Dado próprio do CRM, sanitizado, 1–120 caracteres (CHECK na migration).
-  confirmedName         String?   @map("confirmed_name")
+  confirmedName         String?     @map("confirmed_name")
   /// Quem confirmou (sem FK: o autor também fica no audit_log).
-  confirmedNameByUserId String?   @map("confirmed_name_by_user_id") @db.Uuid
-  confirmedNameAt       DateTime? @map("confirmed_name_at") @db.Timestamptz(6)
+  confirmedNameByUserId String?     @map("confirmed_name_by_user_id") @db.Uuid
+  confirmedNameAt       DateTime?   @map("confirmed_name_at") @db.Timestamptz(6)
   /// "Nome a confirmar": nome do contato no canal suspeito ou divergente da empresa.
-  nameReviewRequired    Boolean   @default(false) @map("name_review_required")
-  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  nameReviewRequired    Boolean     @default(false) @map("name_review_required")
+  createdAt             DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   organization       Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   company            Company              @relation(fields: [organizationId, companyId], references: [organizationId, id], onDelete: Restrict)
@@ -1176,29 +1208,31 @@ model CampaignLead {
 // ===========================================================================
 
 model Conversation {
-  id               String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  organizationId   String            @map("organization_id") @db.Uuid
-  leadId           String            @map("lead_id") @db.Uuid
-  channel          Channel
+  id                   String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId       String                @map("organization_id") @db.Uuid
+  leadId               String                @map("lead_id") @db.Uuid
+  channel              Channel
   /// Endereço normalizado do contato no canal (E.164, e-mail minúsculo...).
-  contactAddress   String?           @map("contact_address")
+  contactAddress       String?               @map("contact_address")
   /// Origem do contact_address (nulo sem endereço). GOOGLE_PLACES sem resposta do cliente é apagado
   /// pela retenção da Places junto com o conteúdo da empresa.
   contactAddressSource ContactAddressSource? @map("contact_address_source")
   /// Nome que o próprio contato usa no canal (ex.: nome do WhatsApp), sanitizado, até 120 caracteres
   /// (CHECK na migration). Identifica o lead depois que o conteúdo da Google expira (ADR-04). Nunca é instrução.
-  contactName      String?           @map("contact_name")
+  contactName          String?               @map("contact_name")
   /// Só o backend altera, seguindo a tabela de ConversationState.
-  state            ConversationState @default(AI_ACTIVE)
-  assigneeUserId   String?           @map("assignee_user_id") @db.Uuid
+  state                ConversationState     @default(AI_ACTIVE)
+  /// POST_SALE quando o lead é cliente e escreve (só o backend grava).
+  purpose              ConversationPurpose   @default(PROSPECTING)
+  assigneeUserId       String?               @map("assignee_user_id") @db.Uuid
   /// Flag por conversa; envio automático exige também app_settings.auto_reply_enabled.
-  autoReplyEnabled Boolean           @default(false) @map("auto_reply_enabled")
-  isSimulated      Boolean           @default(false) @map("is_simulated")
-  lastInboundAt    DateTime?         @map("last_inbound_at") @db.Timestamptz(6)
-  lastOutboundAt   DateTime?         @map("last_outbound_at") @db.Timestamptz(6)
-  closedAt         DateTime?         @map("closed_at") @db.Timestamptz(6)
-  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  autoReplyEnabled     Boolean               @default(false) @map("auto_reply_enabled")
+  isSimulated          Boolean               @default(false) @map("is_simulated")
+  lastInboundAt        DateTime?             @map("last_inbound_at") @db.Timestamptz(6)
+  lastOutboundAt       DateTime?             @map("last_outbound_at") @db.Timestamptz(6)
+  closedAt             DateTime?             @map("closed_at") @db.Timestamptz(6)
+  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   lead         Lead                 @relation(fields: [organizationId, leadId], references: [organizationId, id], onDelete: Restrict)
@@ -1211,6 +1245,8 @@ model Conversation {
   @@unique([organizationId, id])
   @@index([organizationId, state, updatedAt(sort: Desc)])
   @@index([leadId])
+  /// Ingestão: lookup do lead pelo número a cada mensagem recebida.
+  @@index([organizationId, channel, contactAddress])
   @@map("conversations")
   @@schema("messaging")
 }
@@ -1348,23 +1384,29 @@ model DeliveryEvent {
 
 /// Cada chamada ao AI Engine (o AI Engine não grava aqui: só o backend, ADR-06).
 model AiRun {
-  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  organizationId  String       @map("organization_id") @db.Uuid
-  kind            AiRunKind
-  conversationId  String?      @map("conversation_id") @db.Uuid
-  model           String
-  schemaVersion   String?      @map("schema_version")
-  playbookVersion Int?         @map("playbook_version")
-  input           Json
-  output          Json?
-  status          AiRunStatus
-  error           String?
-  latencyMs       Int?         @map("latency_ms")
+  id                    String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId        String       @map("organization_id") @db.Uuid
+  kind                  AiRunKind
+  conversationId        String?      @map("conversation_id") @db.Uuid
+  model                 String
+  schemaVersion         String?      @map("schema_version")
+  playbookVersion       Int?         @map("playbook_version")
+  input                 Json
+  output                Json?
+  status                AiRunStatus
+  error                 String?
+  latencyMs             Int?         @map("latency_ms")
   /// Ação final decidida pelo backend (pode rebaixar a recomendação da IA).
-  decision        AgentAction?
-  requestId       String?      @map("request_id")
-  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  decision              AgentAction?
+  requestId             String?      @map("request_id")
+  /// "universal@1", "responder-legacy@<sha12>", "classifier-…", "fixed-…" (FR-AI-006); nulo antes da Fase 1.4.
+  promptTemplateVersion String?      @map("prompt_template_version")
+  /// Versão de ai.agent_configs usada no prompt (ou simulada); nula = sem config.
+  orgConfigVersion      Int?         @map("org_config_version")
+  /// PromptRunMeta do AI Engine (hashes, políticas, modelo, ids/versões do conhecimento). Sem texto.
+  promptMeta            Json?        @map("prompt_meta")
+  createdAt             DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   conversation  Conversation?  @relation(fields: [conversationId], references: [id], onDelete: Restrict)
@@ -1373,7 +1415,40 @@ model AiRun {
 
   @@index([organizationId, kind, createdAt(sort: Desc)])
   @@index([conversationId, createdAt])
+  @@index([organizationId, orgConfigVersion])
   @@map("ai_runs")
+  @@schema("ai")
+}
+
+/// Versões do contexto da organização para o prompt universal (FR-ADMIN-002, Fase 1.4). Conteúdo imutável fora de
+/// DRAFT e sem DELETE (triggers na migration 20261118220300_fase14_agent_config). Uma ACTIVE e um DRAFT por org.
+model AgentConfig {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String            @map("organization_id") @db.Uuid
+  /// Crescente por organização; é o config_version enviado ao AI Engine.
+  version           Int
+  status            AgentConfigStatus @default(DRAFT)
+  /// OrganizationAgentConfig sem organization_id/config_version (vêm das colunas). Parcial em DRAFT.
+  config            Json              @default("{}")
+  /// sha256 do JSON canônico (chaves ordenadas); muda a cada gravação do rascunho.
+  configHash        String            @map("config_hash")
+  /// Concorrência otimista do rascunho.
+  revision          Int               @default(1)
+  completedSteps    String[]          @default([]) @map("completed_steps")
+  createdByUserId   String?           @map("created_by_user_id") @db.Uuid
+  activatedByUserId String?           @map("activated_by_user_id") @db.Uuid
+  activatedAt       DateTime?         @map("activated_at") @db.Timestamptz(6)
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy    User?        @relation("AgentConfigCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  activatedBy  User?        @relation("AgentConfigActivatedBy", fields: [activatedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, version])
+  @@unique([organizationId], map: "agent_configs_single_active_key", where: raw("status = 'ACTIVE'::core.agent_config_status"))
+  @@unique([organizationId], map: "agent_configs_single_draft_key", where: raw("status = 'DRAFT'::core.agent_config_status"))
+  @@map("agent_configs")
   @@schema("ai")
 }
 
