@@ -1,0 +1,32 @@
+# Override de desenvolvimento: publica Postgres e Redis só em 127.0.0.1 para apps rodando no host
+# (pnpm --dir backend dev, test:int, prisma migrate). Nunca usar fora da máquina local.
+#   docker compose --env-file .env -f docker/compose.yml -f docker/compose.dev.yml up -d postgres redis
+# Porta ocupada por outro projeto? Troque POSTGRES_HOST_PORT / REDIS_HOST_PORT no .env (e as URLs).
+#
+# Por que a rede dev_ports: o Docker não publica porta de container ligado só a rede internal: true
+# (verificado em 2026-11-18: binding configurado, porta nunca aberta). Esta bridge comum existe só no
+# override de dev e só para a publicação em 127.0.0.1 funcionar; no compose base eles seguem só em internal.
+services:
+  # Backend/worker em modo desenvolvimento: habilita o bootstrap do dono fictício (login local),
+  # a rota simulated-inbound e /v1/docs-json. Nunca usar este override fora da máquina local.
+  backend:
+    environment:
+      NODE_ENV: development
+      DEV_OWNER_EMAIL: ${DEV_OWNER_EMAIL:?defina DEV_OWNER_EMAIL no .env para o login local}
+      DEV_OWNER_PASSWORD: ${DEV_OWNER_PASSWORD:?defina DEV_OWNER_PASSWORD no .env (mín. 8 caracteres)}
+  worker:
+    environment:
+      NODE_ENV: development
+      DEV_OWNER_EMAIL: ${DEV_OWNER_EMAIL:?defina DEV_OWNER_EMAIL}
+      DEV_OWNER_PASSWORD: ${DEV_OWNER_PASSWORD:?defina DEV_OWNER_PASSWORD}
+  postgres:
+    networks: [internal, dev_ports]
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
+  redis:
+    networks: [internal, dev_ports]
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
+
+networks:
+  dev_ports: {}

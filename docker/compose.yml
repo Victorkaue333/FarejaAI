@@ -1,0 +1,248 @@
+# Fareja.AI — orquestração local (plano-fundacao §3.5, DEPLOY.md).
+# Uso (da raiz do repositório; o .env da raiz alimenta a interpolação):
+#   docker compose --env-file .env -f docker/compose.yml --profile core up -d
+#   docker compose --env-file .env -f docker/compose.yml --profile core --profile ai up -d
+# Detalhes, perfis e troubleshooting: docker/README.md.
+#
+# Regras: só frontend (3000) e backend (3001) publicam porta, e só em 127.0.0.1.
+# Postgres, Redis, AI Engine e Ollama nunca publicam porta aqui (dev override: compose.dev.yml).
+
+# Nome fixo: o padrão seria "docker" (pasta do arquivo) e colidiria com volumes de outros projetos.
+name: fareja
+
+x-logging: &logging
+  # Apps escrevem JSON estruturado em stdout (uma linha por evento, com requestId/X-Request-ID);
+  # o Docker só guarda e rotaciona. Nada de segredo ou PII em log (ADR-12, proposta).
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-app-hardening: &app-hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    profiles: ["core"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fareja}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env da raiz (use --env-file .env)}
+      POSTGRES_DB: ${POSTGRES_DB:-fareja}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\" -h 127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    logging: *logging
+
+  redis:
+    image: redis:8.8-alpine
+    profiles: ["core"]
+    restart: unless-stopped
+    # AOF ligado; noeviction é exigência do BullMQ (jobs não podem ser despejados da memória).
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis_data:/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *logging
+
+  backend:
+    <<: *app-hardening
+    image: fareja/backend:${FAREJA_IMAGE_TAG:-dev}
+    build:
+      context: ..
+      dockerfile: docker/backend/Dockerfile
+    profiles: ["core"]
+    restart: unless-stopped
+    # URLs de serviço montadas aqui (nomes da rede Docker); no .env da raiz elas apontam para localhost,
+    # para os apps rodando no host. Senha do Postgres precisa ser URL-safe.
+    environment: &backend-env
+      NODE_ENV: production
+      PORT: "3001"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fareja}:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-fareja}
+      REDIS_URL: redis://redis:6379/0
+      AI_ENGINE_URL: http://ai-engine:8000
+      AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:-}
+      GOOGLE_PLACES_API_KEY: ${GOOGLE_PLACES_API_KEY:-}
+      # Trava da Places real: só a chave não basta (places.md §0).
+      PLACES_REAL_CALLS_ENABLED: ${PLACES_REAL_CALLS_ENABLED:-false}
+      PLACES_CONTENT_TTL_HOURS: ${PLACES_CONTENT_TTL_HOURS:-24}
+      PROSPECTING_MAX_CALLS_PER_SEARCH: ${PROSPECTING_MAX_CALLS_PER_SEARCH:-8}
+      PROSPECTING_MAX_RESULTS_PER_SEARCH: ${PROSPECTING_MAX_RESULTS_PER_SEARCH:-80}
+      PROSPECTING_DAILY_CALL_LIMIT: ${PROSPECTING_DAILY_CALL_LIMIT:-50}
+      PROSPECTING_STALE_RUN_MINUTES: ${PROSPECTING_STALE_RUN_MINUTES:-15}
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      MESSAGING_PROVIDER: ${MESSAGING_PROVIDER:-simulated}
+    ports:
+      - "127.0.0.1:3001:3001"
+    networks: [edge, internal]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      # /v1/health precisa responder 2xx também em "degraded" (IA fora), senão o frontend não sobe sem o perfil ai.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3001/v1/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    logging: *logging
+
+  worker:
+    <<: *app-hardening
+    # Mesma imagem do backend, outro entrypoint (filas BullMQ). Em edge porque executa jobs da Places.
+    image: fareja/backend:${FAREJA_IMAGE_TAG:-dev}
+    profiles: ["core"]
+    restart: unless-stopped
+    command: ["node", "dist/worker.js"]
+    environment: *backend-env
+    networks: [edge, internal]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    # Sem healthcheck: o critério do worker é definido junto com o entrypoint (DEPLOY.md).
+    logging: *logging
+
+  frontend:
+    <<: *app-hardening
+    image: fareja/frontend:${FAREJA_IMAGE_TAG:-dev}
+    build:
+      context: ..
+      dockerfile: docker/frontend/Dockerfile
+      args:
+        # Públicos por definição (embutidos no bundle no build); nunca colocar segredo aqui.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001}
+        # api = dados reais do backend; mock = dados fictícios rotulados (só para demo sem backend).
+        NEXT_PUBLIC_DATA_SOURCE: ${NEXT_PUBLIC_DATA_SOURCE:-api}
+        NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${NEXT_PUBLIC_GOOGLE_MAPS_API_KEY:-}
+        NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID: ${NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID:-}
+    profiles: ["core"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks: [edge]
+    depends_on:
+      backend: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    logging: *logging
+
+  ai-engine:
+    <<: *app-hardening
+    image: fareja/ai-engine:${FAREJA_IMAGE_TAG:-dev}
+    build:
+      context: ..
+      dockerfile: docker/ai-engine/Dockerfile
+    profiles: ["ai"]
+    restart: unless-stopped
+    # ai_engine/.env é para rodar no host; em container a configuração vem daqui (raiz).
+    environment:
+      AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:-}
+      # Padrão: Ollama do Windows. Com o perfil ollama: OLLAMA_BASE_URL=http://ollama:11434 no .env.
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+      OLLAMA_EMBED_MODEL: ${OLLAMA_EMBED_MODEL:-}
+      TXTAI_INDEX_PATH: /data/txtai
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - txtai_indexes:/data/txtai
+    # Sem porta publicada. internal: backend/worker chegam por http://ai-engine:8000.
+    # ai_egress: bridge comum, único caminho até o Ollama do host (internal: true bloqueia).
+    networks: [internal, ai_egress]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    logging: *logging
+
+  whatsapp-gateway:
+    # Opcional (perfil whatsapp). Modo simulado por padrão: só rede internal, sem saída para a internet,
+    # sem porta publicada. Modo real exige aprovação do Victor, WA_REAL_SESSION_ENABLED=true e rede de saída
+    # própria (proposta em backend/gateways/whatsapp/docs/integration-proposals.md).
+    <<: *app-hardening
+    image: fareja/whatsapp-gateway:${FAREJA_IMAGE_TAG:-dev}
+    build:
+      context: ..
+      dockerfile: docker/whatsapp-gateway/Dockerfile
+    profiles: ["whatsapp"]
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    environment:
+      MESSAGING_MODE: simulated
+      WA_ORGANIZATION_ID: ${WA_ORGANIZATION_ID:-}
+      WA_SESSION_ID: ${WA_SESSION_ID:-principal}
+      GATEWAY_INTERNAL_TOKEN: ${GATEWAY_INTERNAL_TOKEN:-}
+      GATEWAY_SEND_SIGNING_SECRET: ${GATEWAY_SEND_SIGNING_SECRET:-}
+      BACKEND_CALLBACK_TOKEN: ${BACKEND_CALLBACK_TOKEN:-}
+      # Opcional no simulado (sem ela o outbox usa chave efêmera e perde pendências no restart); obrigatória no modo real.
+      WA_CREDENTIALS_KEY: ${WA_CREDENTIALS_KEY:-}
+      BACKEND_INTERNAL_URL: http://backend:3001
+      REDIS_URL: redis://redis:6379/0
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - whatsapp_sessions:/data
+    networks: [internal]
+    depends_on:
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3100/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 15s
+    logging: *logging
+
+  ollama:
+    # Opcional: alternativa ao Ollama do Windows. Só na rede internal (sem saída): para baixar modelos,
+    # ver "Ollama em container" no docker/README.md.
+    image: ollama/ollama:0.40.16
+    profiles: ["ollama"]
+    restart: unless-stopped
+    volumes:
+      - ollama_models:/root/.ollama
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging: *logging
+
+networks:
+  edge: {}
+  internal:
+    internal: true
+  ai_egress: {}
+
+volumes:
+  pg_data:
+  redis_data:
+  txtai_indexes:
+  ollama_models:
+  whatsapp_sessions:
