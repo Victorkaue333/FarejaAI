@@ -1,0 +1,29 @@
+# Contexto de build = raiz do repositório (Dockerfiles em docker/<serviço>/).
+# Nunca enviar segredos, dependências do host ou artefatos de build ao daemon.
+.git
+.github
+**/.env
+**/.env.*
+**/node_modules
+**/.pnpm-store
+**/.next
+**/dist
+**/build
+**/coverage
+**/*.tsbuildinfo
+**/.venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/playwright-report
+**/test-results
+**/txtai_indexes
+ai_engine/data
+graphify-out
+*.log
+
+# Documentação fora, exceto os contratos (geração de cliente/schemas pode lê-los no build).
+docs
+!docs/contracts

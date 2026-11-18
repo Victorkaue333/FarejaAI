@@ -1,0 +1,48 @@
+{
+  "name": "fareja-ai",
+  "private": true,
+  "description": "Atalhos da raiz. NÃO é workspace: cada pacote mantém o próprio lockfile (plano-fundacao §7).",
+  "packageManager": "pnpm@11.3.0",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "dev": "pnpm --dir frontend dev",
+    "dev:backend": "pnpm --dir backend dev",
+    "dev:worker": "pnpm --dir backend build && pnpm --dir backend start:worker",
+    "dev:ai": "uv --directory ai_engine run uvicorn fareja_ai.main:app --reload --port 8000",
+    "dev:gateway": "pnpm --dir backend/gateways/whatsapp build && node --env-file=.env backend/gateways/whatsapp/dist/src/main.js",
+
+    "install:all": "pnpm --dir database install && pnpm --dir database build && pnpm --dir backend install && pnpm --dir frontend install && pnpm --dir backend/gateways/whatsapp install && uv --directory ai_engine sync",
+
+    "db:up": "docker compose --env-file .env -f docker/compose.yml -f docker/compose.dev.yml up -d --wait postgres redis",
+    "db:stop": "docker compose --env-file .env -f docker/compose.yml -f docker/compose.dev.yml stop postgres redis",
+    "db:build": "pnpm --dir database build",
+    "db:migrate": "pnpm --dir database migrate:deploy",
+    "db:seed": "pnpm --dir database seed",
+
+    "docker:up": "docker compose --env-file .env -f docker/compose.yml -f docker/compose.dev.yml --profile core --profile ai up -d --build --wait",
+    "docker:stop": "docker compose --env-file .env -f docker/compose.yml -f docker/compose.dev.yml --profile core --profile ai --profile whatsapp stop",
+    "docker:ps": "docker compose --env-file .env -f docker/compose.yml -f docker/compose.dev.yml --profile core --profile ai --profile whatsapp ps",
+    "docker:logs": "docker compose --env-file .env -f docker/compose.yml -f docker/compose.dev.yml --profile core --profile ai logs -f --tail=100",
+
+    "build": "pnpm --dir database build && pnpm --dir backend build && pnpm --dir frontend build && pnpm --dir backend/gateways/whatsapp build",
+    "build:frontend": "pnpm --dir frontend build",
+    "build:backend": "pnpm --dir backend build",
+
+    "test": "pnpm --dir backend test && pnpm --dir frontend test && pnpm --dir backend/gateways/whatsapp test && uv --directory ai_engine run pytest -q",
+    "test:frontend": "pnpm --dir frontend test",
+    "test:backend": "pnpm --dir backend test",
+    "test:backend:int": "pnpm --dir backend test:int",
+    "test:db": "pnpm --dir database test",
+    "test:ai": "uv --directory ai_engine run pytest -q",
+    "test:ai:live": "uv --directory ai_engine run pytest -m ollama",
+    "test:gateway": "pnpm --dir backend/gateways/whatsapp test",
+
+    "lint": "pnpm --dir backend lint && pnpm --dir frontend lint && pnpm --dir backend/gateways/whatsapp lint && uv --directory ai_engine run ruff check .",
+    "typecheck": "pnpm --dir backend typecheck && pnpm --dir frontend typecheck && pnpm --dir backend/gateways/whatsapp typecheck && pnpm --dir database typecheck && uv --directory ai_engine run mypy src",
+
+    "graph:update": "graphify update .",
+    "graph:query": "graphify query"
+  }
+}

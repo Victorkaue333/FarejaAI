@@ -1,0 +1,50 @@
+# Dependências e builds
+node_modules/
+.pnpm-store/
+dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# Ambiente e segredos (só os .example entram no Git)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Índices txtai e modelos locais
+txtai_indexes/
+ai_engine/data/
+*.faiss
+
+# Testes e cobertura
+coverage/
+.nyc_output/
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+# Sessões locais do playwright-cli (snapshots de página das auditorias)
+.playwright-cli/
+
+# Logs e lixo de SO/editor
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

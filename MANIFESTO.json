@@ -1,0 +1,128 @@
+[
+  {
+    "file": "PROJECT_CONTEXT.md",
+    "original": "PROJECT_CONTEXT(6).md",
+    "headings_original": 9,
+    "headings_adapted": 9,
+    "lines_original": 113,
+    "lines_adapted": 89,
+    "structure_preserved": true
+  },
+  {
+    "file": "README.md",
+    "original": "README(10).md",
+    "headings_original": 26,
+    "headings_adapted": 26,
+    "lines_original": 505,
+    "lines_adapted": 175,
+    "structure_preserved": true
+  },
+  {
+    "file": "docs/AGENTS.md",
+    "original": "AGENTS(6).md",
+    "headings_original": 10,
+    "headings_adapted": 10,
+    "lines_original": 178,
+    "lines_adapted": 54,
+    "structure_preserved": true
+  },
+  {
+    "file": "CLAUDE.md",
+    "original": "CLAUDE(6).md",
+    "headings_original": 16,
+    "headings_adapted": 16,
+    "lines_original": 236,
+    "lines_adapted": 88,
+    "structure_preserved": true
+  },
+  {
+    "file": "docs/API.md",
+    "original": "API(6).md",
+    "headings_original": 32,
+    "headings_adapted": 32,
+    "lines_original": 613,
+    "lines_adapted": 184,
+    "structure_preserved": true
+  },
+  {
+    "file": "docs/ARCHITECTURE.md",
+    "original": "ARCHITECTURE(6).md",
+    "headings_original": 9,
+    "headings_adapted": 9,
+    "lines_original": 155,
+    "lines_adapted": 82,
+    "structure_preserved": true
+  },
+  {
+    "file": "docs/CHANGELOG.md",
+    "original": "CHANGELOG(6).md",
+    "headings_original": 33,
+    "headings_adapted": 33,
+    "lines_original": 657,
+    "lines_adapted": 167,
+    "structure_preserved": true
+  },
+  {
+    "file": "docs/DATABASE.md",
+    "original": "DATABASE(6).md",
+    "headings_original": 14,
+    "headings_adapted": 14,
+    "lines_original": 232,
+    "lines_adapted": 150,
+    "structure_preserved": true
+  },
+  {
+    "file": "docs/DECISIONS.md",
+    "original": "DECISIONS(6).md",
+    "headings_original": 405,
+    "headings_adapted": 405,
+    "lines_original": 4704,
+    "lines_adapted": 2032,
+    "structure_preserved": true
+  },
+  {
+    "file": "docs/DEPLOY.md",
+    "original": "DEPLOY(6).md",
+    "headings_original": 10,
+    "headings_adapted": 10,
+    "lines_original": 203,
+    "lines_adapted": 62,
+    "structure_preserved": true
+  },
+  {
+    "file": "docs/DESIGN.md",
+    "original": "DESIGN(6).md",
+    "headings_original": 24,
+    "headings_adapted": 24,
+    "lines_original": 303,
+    "lines_adapted": 126,
+    "structure_preserved": true
+  },
+  {
+    "file": "docs/ENVIRONMENT.md",
+    "original": "ENVIRONMENT(5).md",
+    "headings_original": 19,
+    "headings_adapted": 19,
+    "lines_original": 575,
+    "lines_adapted": 119,
+    "structure_preserved": true
+  },
+  {
+    "file": "docs/PRD.md",
+    "original": "PRD(6).md",
+    "headings_original": 14,
+    "headings_adapted": 14,
+    "lines_original": 155,
+    "lines_adapted": 117,
+    "structure_preserved": true
+  },
+  {
+    "file": "docs/spec/spec-driven-development.md",
+    "original": "spec-driven-development(3).md",
+    "headings_original": 140,
+    "headings_adapted": 140,
+    "lines_original": 1943,
+    "lines_adapted": 925,
+    "structure_preserved": true
+  }
+]
