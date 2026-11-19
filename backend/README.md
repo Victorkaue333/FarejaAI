@@ -68,19 +68,21 @@ de teste é esvaziado (`FLUSHDB`) — use um Redis só seu. AI Engine e gateway 
 
 O processo recusa iniciar sem `AI_INTERNAL_TOKEN` e `SESSION_SECRET` (≥ 32 caracteres). Variável vazia = ausente.
 
-| Variável                                                                                                                                          | Padrão      | Uso                                                                                              |
-| ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------ |
-| `AI_ENGINE_TIMEOUT_MS`                                                                                                                            | `150000`    | classify/suggest/simulações (health e check: 5 s; index: 60 s)                                   |
-| `AI_CONFIDENCE_THRESHOLD_DEFAULT`                                                                                                                 | `0.7`       | limiar enquanto `app_settings.ai_confidence_threshold` é nulo (proposta)                         |
-| `SESSION_TTL_HOURS`                                                                                                                               | `168`       | validade da sessão                                                                               |
-| `DEV_OWNER_EMAIL` / `DEV_OWNER_PASSWORD`                                                                                                          | —           | **só com `NODE_ENV=development`**: garante owner + "Organização Dev (fictícia)"                  |
-| `MESSAGING_PROVIDER`                                                                                                                              | `simulated` | `whatsapp_gateway` liga o adaptador do gateway (exige as 6 abaixo)                               |
-| `GATEWAY_URL`, `GATEWAY_INTERNAL_TOKEN`, `GATEWAY_SEND_SIGNING_SECRET`, `GATEWAY_SESSION_ID`, `GATEWAY_ORGANIZATION_ID`, `BACKEND_CALLBACK_TOKEN` | —           | contrato em `gateways/whatsapp/docs/backend-contract.md`                                         |
-| `GATEWAY_AUTH_TTL_S`                                                                                                                              | `120`       | TTL da autorização de envio (≤ 300)                                                              |
-| `PLACES_REAL_CALLS_ENABLED`                                                                                                                       | `false`     | trava: Places real só com chave **e** `true`; só a chave = simulada (log `places_key_ignored`)   |
-| `PLACES_CONTENT_TTL_HOURS`                                                                                                                        | `24`        | prazo do conteúdo da Places no banco (máx. 720); o worker apaga o vencido a cada 10 min          |
-| `PROSPECTING_MAX_RESULTS_PER_SEARCH`                                                                                                              | `80`        | teto de empresas por execução (1–420)                                                            |
-| `PROSPECTING_STALE_RUN_MINUTES`                                                                                                                   | `15`        | execução QUEUED/RUNNING sem progresso e sem job vivo → FAILED (varredura do worker a cada 1 min) |
+| Variável                                                                                                                                          | Padrão           | Uso                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------ |
+| `AI_ENGINE_TIMEOUT_MS`                                                                                                                            | `150000`         | classify/suggest/simulações (health e check: 5 s; index: 60 s)                                   |
+| `AI_CONFIDENCE_THRESHOLD_DEFAULT`                                                                                                                 | `0.7`            | limiar enquanto `app_settings.ai_confidence_threshold` é nulo (proposta)                         |
+| `SESSION_TTL_HOURS`                                                                                                                               | `168`            | validade da sessão                                                                               |
+| `DEV_OWNER_EMAIL` / `DEV_OWNER_PASSWORD`                                                                                                          | —                | **só com `NODE_ENV=development`**: garante owner + "Organização Dev (fictícia)"                  |
+| `MESSAGING_PROVIDER`                                                                                                                              | `simulated`      | `whatsapp_gateway` liga o adaptador do gateway (exige as 6 abaixo)                               |
+| `GATEWAY_URL`, `GATEWAY_INTERNAL_TOKEN`, `GATEWAY_SEND_SIGNING_SECRET`, `GATEWAY_SESSION_ID`, `GATEWAY_ORGANIZATION_ID`, `BACKEND_CALLBACK_TOKEN` | —                | contrato em `gateways/whatsapp/docs/backend-contract.md`                                         |
+| `GATEWAY_AUTH_TTL_S`                                                                                                                              | `120`            | TTL da autorização de envio (≤ 300)                                                              |
+| `PLACES_PROVIDER`                                                                                                                                 | vazio            | `osm` = OpenStreetMap gratuito (ignora a chave); `google`; `simulated`; vazio = regra antiga     |
+| `OVERPASS_URL`                                                                                                                                    | Overpass público | endpoint da Overpass API usado com `PLACES_PROVIDER=osm`                                         |
+| `PLACES_REAL_CALLS_ENABLED`                                                                                                                       | `false`          | trava: Places real só com chave **e** `true`; só a chave = simulada (log `places_key_ignored`)   |
+| `PLACES_CONTENT_TTL_HOURS`                                                                                                                        | `24`             | prazo do conteúdo da Places no banco (máx. 720); o worker apaga o vencido a cada 10 min          |
+| `PROSPECTING_MAX_RESULTS_PER_SEARCH`                                                                                                              | `80`             | teto de empresas por execução (1–420)                                                            |
+| `PROSPECTING_STALE_RUN_MINUTES`                                                                                                                   | `15`             | execução QUEUED/RUNNING sem progresso e sem job vivo → FAILED (varredura do worker a cada 1 min) |
 
 ## 1. Mapa de módulos e processos
 
@@ -193,23 +195,24 @@ flowchart LR
   HEALTH -.-> INFRA
 ```
 
-| Módulo (`src/modules/…`) | Responsabilidade                                                                                  | Fala com                                                            |
-| ------------------------ | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `auth`                   | login/logout/sessão, `AuthGuard` global (`APP_GUARD`), `DevBootstrap`                             | Postgres (`core.sessions`), Redis (rate limit), `audit`             |
-| `organizations`          | criar organização (primeiro acesso), listar/convidar membros                                      | Postgres, `audit`, `studio/default-templates`                       |
-| `leads`                  | **única porta de escrita de `LeadStatus`** (FSM), importação de empresas, notas/tags              | Postgres, `audit`, outbox, `compliance/suppression`                 |
-| `prospecting`            | estimativa, execução em job, deduplicação, candidatos, detalhes, importação, retenção             | Google Places, Postgres, fila `jobs`, `leads`                       |
-| `crm`                    | oportunidades (kanban), atividades, propostas; alinha estágio ↔ `LeadStatus`                      | `leads`                                                             |
-| `conversations`          | conversas, mensagens, handoff, sugestão + motor de decisão, envio humano, canais                  | AI Engine, `compliance`, `leads`, `notifications`, gateway WhatsApp |
-| `conversations/whatsapp` | adaptador do gateway: autorização assinada, callback de verificação, consumidor `whatsapp-events` | gateway WhatsApp, Redis, `compliance`                               |
-| `compliance`             | permissões de contato, supressões, `ContactPolicyService` (porta única da política)               | Postgres                                                            |
-| `ai-gateway`             | `AiEngineClient` (global), `GET /ai/status`, testar provedor (admin), simulações em job           | AI Engine, fila `jobs`                                              |
-| `knowledge`              | documentos de conhecimento versionados e indexação no AI Engine                                   | AI Engine                                                           |
-| `studio`                 | catálogo de templates próprios e projeto de site para oportunidade `WON`                          | Postgres                                                            |
-| `analytics`              | `GET /analytics/summary` (contagens calculadas na hora)                                           | Postgres                                                            |
-| `notifications`          | alertas in-app gravados na transação do fato                                                      | Postgres                                                            |
-| `audit`                  | `AuditService.record(tx, …)` e `OutboxService.emit(tx, …)`, sempre na transação da mudança        | Postgres                                                            |
-| `health`                 | `GET /v1/health` público                                                                          | Postgres, Redis, AI Engine                                          |
+| Módulo (`src/modules/…`) | Responsabilidade                                                                                                                                                                                     | Fala com                                                            |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `auth`                   | login/logout/sessão, `AuthGuard` global (`APP_GUARD`), `DevBootstrap`                                                                                                                                | Postgres (`core.sessions`), Redis (rate limit), `audit`             |
+| `organizations`          | criar organização (primeiro acesso), listar/convidar membros                                                                                                                                         | Postgres, `audit`, `studio/default-templates`                       |
+| `leads`                  | **única porta de escrita de `LeadStatus`** (FSM), importação de empresas, notas/tags                                                                                                                 | Postgres, `audit`, outbox, `compliance/suppression`                 |
+| `lead-import`            | importação de leads por CSV (FR-LEAD-006): prévia com mapeamento sugerido, deduplicação global e no arquivo, supressão, lote idempotente (`lead_imports`), fonte `csv_import` sem retenção da Places | Postgres, `leads`, regras puras de `prospecting`, `audit`           |
+| `prospecting`            | estimativa, execução em job, deduplicação, candidatos, detalhes, importação, retenção                                                                                                                | Google Places, Postgres, fila `jobs`, `leads`                       |
+| `crm`                    | oportunidades (kanban), atividades, propostas; alinha estágio ↔ `LeadStatus`                                                                                                                         | `leads`                                                             |
+| `conversations`          | conversas, mensagens, handoff, sugestão + motor de decisão, envio humano, canais                                                                                                                     | AI Engine, `compliance`, `leads`, `notifications`, gateway WhatsApp |
+| `conversations/whatsapp` | adaptador do gateway: autorização assinada, callback de verificação, consumidor `whatsapp-events`                                                                                                    | gateway WhatsApp, Redis, `compliance`                               |
+| `compliance`             | permissões de contato, supressões, `ContactPolicyService` (porta única da política)                                                                                                                  | Postgres                                                            |
+| `ai-gateway`             | `AiEngineClient` (global), `GET /ai/status`, testar provedor (admin), simulações em job                                                                                                              | AI Engine, fila `jobs`                                              |
+| `knowledge`              | documentos de conhecimento versionados e indexação no AI Engine                                                                                                                                      | AI Engine                                                           |
+| `studio`                 | catálogo de templates próprios e projeto de site para oportunidade `WON`                                                                                                                             | Postgres                                                            |
+| `analytics`              | `GET /analytics/summary` (contagens calculadas na hora)                                                                                                                                              | Postgres                                                            |
+| `notifications`          | alertas in-app gravados na transação do fato                                                                                                                                                         | Postgres                                                            |
+| `audit`                  | `AuditService.record(tx, …)` e `OutboxService.emit(tx, …)`, sempre na transação da mudança                                                                                                           | Postgres                                                            |
+| `health`                 | `GET /v1/health` público                                                                                                                                                                             | Postgres, Redis, AI Engine                                          |
 
 Onde cada controller é registrado: `src/app.module.ts` (lista de `imports`). `PLACES_CLIENT` é criado pela fábrica do
 `ProspectingModule` (`placesClientFor`), então **cada processo** (API e worker) tem a sua instância.
@@ -505,6 +508,45 @@ flowchart TD
 Execuções simuladas gravam `lead_sources.source = simulated_places`, e a flag `simulated` das respostas vem da auditoria
 da confirmação (append-only), não da configuração atual. O `FakePlacesClient` gera empresas em memória no processo que
 buscou (o worker): quando a API recebe `details`, ela reidrata repetindo a consulta da execução de origem (determinística).
+
+### 4.4.0 `OsmPlacesClient` — fonte gratuita OpenStreetMap (FR-PROS-007)
+
+`PLACES_PROVIDER=osm` troca o cliente em `placesClientFor` por `src/infra/osm/osm-places.client.ts` (mesma interface
+`PlacesClient`; o serviço não muda de forma). Sem chave e sem custo; a chave do Google é ignorada.
+
+- **Geocodificação**: Nominatim (`format=jsonv2`, `countrycodes=br`), User-Agent genérico `FarejaAI/0.1 (prospeccao local)`,
+  no máximo 1 requisição/s e cache em memória por cidade.
+- **Busca**: uma consulta Overpass `nwr(around:raio,lat,lon)` + `out center tags` no raio inteiro (a grade de 7 pontos
+  da Google não é usada: 1 geocode + 1 Overpass = 2 chamadas). Resultados ordenados pela distância ao centro antes do
+  teto `PROSPECTING_MAX_RESULTS_PER_SEARCH`. 429/504/timeout viram erro claro, sem retentativa.
+- **Segmento → tags**: tabela `SEGMENT_RULES` (sinônimos pt-BR, sem acento/caixa; específicos antes de genéricos).
+  Segmento fora da tabela vira busca por nome restrita a tags de empresa (até 200).
+- **Candidato**: `place_id = osm:node/123` (dedup inalterada), endereço de `addr:*`, telefone de `phone`/`contact:*`,
+  site de `website`/`contact:website`; Instagram/Facebook viram URL e caem em "só rede social". Sem nota, avaliações
+  nem fotos (o score registra "sem dado na fonte").
+- **Custo e tetos**: estimativa com custo 0; teto diário de chamadas vale para a busca; detalhes (`osm:` na rota,
+  codificado com `%2F`) são uma consulta Overpass por id, sem custo e fora do teto.
+- **Retenção**: ODbL permite guardar (com atribuição). `expires_at` = 30 dias só marca revalidação; a retenção da Google
+  ignora `place_id LIKE 'osm:%'`, e o número copiado para a conversa fica com origem `OPENSTREETMAP` (migration
+  `20261118230000_osm_provider`). `lead_sources.source = openstreetmap`; `source` sai na estimativa, na execução e no candidato.
+
+### 4.4.1 Importação de leads por CSV (`modules/lead-import`, FR-LEAD-006)
+
+- `POST /v1/leads/imports/preview` (multipart: `file` ou `text`, até 2 MB / 5.000 linhas): encoding (UTF-8 estrito, senão
+  Windows-1252), separador (`,` `;` tab), cabeçalho e mapeamento sugerido por nome de coluna (pt/en). Nada é gravado.
+- `POST /v1/leads/imports` (+ `mapping` em JSON com o índice da coluna de cada campo, `default_segment` opcional,
+  `Idempotency-Key`): por linha, validação (marcadores como `-`, `N/A`, `não tem` contam como vazio) → duplicata no
+  arquivo (inclui nome + telefone) → contato suprimido (telefone/e-mail em qualquer canal, ou telefone de empresa com
+  supressão, lead `OPTED_OUT` ou `DO_NOT_CONTACT`) → identidade global com os locks da prospecção. `place_id`/CNPJ (alta) = mesma empresa (lead existente →
+  duplicata; empresa sem lead → lead criado nela, sem sobrescrever dados); domínio+telefone (média) e nome+endereço
+  (baixa) **nunca unificam**: a linha vai para "revisão" sem gravar nada, com o lead suspeito no relatório.
+- Linha criada: empresa sem `expires_at` (dado do usuário, fora da retenção da Places), score provisório `score-v1`,
+  lead `NEW` com `confirmed_name` = nome do CSV, tag = segmento, nota com e-mail/Instagram/observação e
+  `lead_sources` (`source = csv_import`, `lead_import_id`). **Nenhuma permissão de contato** é criada.
+- Lote (`prospecting.lead_imports`): impressão digital = sha256 do arquivo + mapeamento + cabeçalho + segmento. Reenviar
+  o mesmo lote devolve o relatório gravado (`replayed: true`); em andamento → 409 `IMPORT_IN_PROGRESS`; lote
+  interrompido (falha ou > 15 min) é retomado com o mesmo id. O arquivo nunca é gravado; relatório, log e auditoria
+  (`leads.import.completed`) só têm contagens, números de linha, motivos e ids.
 
 ### 4.5 Manutenção (no worker)
 
@@ -928,6 +970,19 @@ variáveis `GATEWAY_*`/`BACKEND_CALLBACK_TOKEN` (a validação do ambiente falha
 | `POST /v1/ai/providers/test` | admin            | testa só o Ollama configurado no servidor (não aceita URL, sem SSRF)                                                                                                                                                                                                                                                                                                                                                                                             |
 | `GET /v1/messaging/status`   | sessão (viewer+) | `provider`, `gateway_mode`, `real_sending_enabled`, `connection` (`not_applicable`, `connected`, `connecting`, `pairing`, `disconnected`, `logged_out`, `auth_failed`, `unreachable`), `session_id`, `checked_at`. Só lista branca de campos: `qr` e `pairing_code` do gateway nunca saem. Provedor simulado ou organização diferente da do gateway = `simulated` / `not_applicable`. Falha, timeout (3 s), redirecionamento ou corpo inesperado = `unreachable` |
 
+### 8.2 Configurações e conexão do WhatsApp (FR-ADMIN-003, FR-USER-001, FR-INT-003)
+
+| Endpoint                              | Auth                                               | Semântica                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PATCH /v1/users/me`                  | sessão (qualquer papel, inclusive sem organização) | só `display_name` (2–120) do próprio usuário; auditoria `user.profile_updated` sem o nome                                                                                                                                                                                                                           |
+| `GET /v1/organizations/current`       | viewer+                                            | `id`, `name`, `commercial_name`, `website`, `timezone`                                                                                                                                                                                                                                                              |
+| `PATCH /v1/organizations/current`     | admin                                              | só `website` (http/https, até 2048; `null` apaga); auditoria `organization.updated` sem o valor. Nome comercial, apresentação e regiões ficam no rascunho do agente (FR-ADMIN-002)                                                                                                                                  |
+| `POST /v1/messaging/whatsapp/pairing` | admin + `Idempotency-Key`                          | `{method:"qr"}` ou `{method:"code", phone_e164:"+55…"}` → 202 `{status:"PAIRING_STARTED", method}`, **sem QR/código** (a resposta fica 24 h no Redis da idempotência). Proxy para `POST /internal/v1/sessions/{sid}/pairing` (o gateway recebe só os dígitos). Auditoria `whatsapp.pairing_started` só com o método |
+| `GET /v1/messaging/whatsapp/pairing`  | admin                                              | `gateway_mode`, `connection`, `method`, `qr`, `pairing_code`, `expires_at`, `checked_at`, com `Cache-Control: no-store`. Única rota com QR/código; nada é logado, persistido ou auditado com o valor                                                                                                                |
+| `POST /v1/messaging/whatsapp/logout`  | admin + `Idempotency-Key`                          | proxy para `/logout` com `confirm_session_id`; auditoria `whatsapp.logged_out`                                                                                                                                                                                                                                      |
+
+Código em `modules/conversations/whatsapp/whatsapp-connection.ts` (rotas no `MessagingController`). Erros: `MESSAGING_PROVIDER=simulated` → 409 `REAL_SESSION_DISABLED` (sem chamar o gateway); organização diferente de `GATEWAY_ORGANIZATION_ID` → 404; gateway em `MESSAGING_MODE=simulated` → 409 `REAL_SESSION_DISABLED` (pareamento e logout); sessão `open`/`connecting`/`reconnecting` → 409 `SESSION_BUSY`; gateway fora, timeout (5 s), redirecionamento ou corpo fora da lista branca → 503 `GATEWAY_UNAVAILABLE`. Conectar não envia mensagem nem altera `MESSAGING_PROVIDER`: o envio real continua exigindo política, opt-out, permissão e aprovação.
+
 ---
 
 ## Convenções para módulos novos (ex.: `prospecting`)
@@ -990,6 +1045,7 @@ flowchart LR
 | `messaging.int.ts`    | `Idempotency-Key` (obrigatória, replay, corpo diferente 409); envio humano + política e primeiro envio → `CONTACTED`; opt-out bloqueia envio; handoff atômico, aceitar e devolver à IA; sugestão + motor com AI Engine falso (WAIT, HANDOFF por pedido de humano, IA fora, guardrail, baixa confiança, opt-out); `GET /ai/status`; `GET /messaging/status` simulado; base de conhecimento (indexada e `FAILED`); opt-out fora de `AI_ACTIVE`; listas, notificações e simulações (job `ai.simulation`) |
 | `prospecting.int.ts`  | estimativa e execução (grade, proveniência simulada, reexecução idempotente, tetos diário e por busca); deduplicação global (cenários 1 a 9: repetição, outro nicho, outra cidade, `LOST`, `WON`, opt-out, buscas simultâneas, identidade incerta, organizações separadas); Place Details e cache; domínio+telefone; importação; execuções presas (varredura, falso stall, reentrega); orçamento monetário; retenção da Places e `PLACES_CONTENT_TTL_HOURS`                                           |
 | `whatsapp.int.ts`     | envio pelo gateway (autorização assinada → callback `ALLOWED` → 202); callback bloqueia opt-out, handoff, adulteração e token errado; `GET /messaging/status` do gateway (mapeamento, sem `qr`/`pairing_code`, `unreachable`, outra organização); consumidor `whatsapp-events` (idempotência por `event_id` e `external_message_id`, status fora de ordem, sessão desconectada)                                                                                                                       |
+| `settings.int.ts`     | `PATCH /users/me` (qualquer papel, só o próprio, tamanho, corpo estrito, auditoria sem nome); `/organizations/current` (RBAC, só http/https, `null`, auditoria sem valor); conexão WhatsApp com gateway falso: RBAC owner/admin × sales/viewer, outra organização 404, QR/código só no GET com `no-store`, nada de QR em `/messaging/status`, logs, Redis e auditoria, telefone E.164 → dígitos, `SESSION_BUSY`, gateway fora 503, gateway simulado e `MESSAGING_PROVIDER=simulated` → 409            |
 
 Apoio: `test/global-setup.ts` (cria e remove o banco; recusa hosts que não sejam localhost) e `test/helpers.ts`
 (`bootApp`, `fakeServer`, `seedOrg`, `seedLead`, `login`). Os testes de integração criam o app com `AppModule`

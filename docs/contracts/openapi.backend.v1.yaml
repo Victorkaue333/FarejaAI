@@ -93,6 +93,38 @@ paths:
       responses:
         '200': { description: Sessão atual }
         '401': { $ref: '#/components/responses/Problem' }
+  /v1/users/me:
+    patch:
+      tags: [auth]
+      operationId: updateMe
+      summary: Altera o nome de exibição do próprio usuário (FR-USER-001); qualquer papel
+      description: >-
+        Só o usuário da sessão; não há id na rota. Corpo estrito (campo desconhecido → 422). O e-mail não é
+        editável aqui. Auditoria user.profile_updated sem o nome.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [display_name]
+              properties:
+                display_name: { type: string, minLength: 2, maxLength: 120 }
+      responses:
+        '200':
+          description: Perfil atualizado
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, email, display_name]
+                properties:
+                  id: { type: string, format: uuid }
+                  email: { type: string, format: email }
+                  display_name: { type: string }
+        '401': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
   /v1/organizations:
     post:
       tags: [organizations]
@@ -100,6 +132,45 @@ paths:
       summary: Cria organização no primeiro acesso (FR-AUTH-002)
       responses:
         '201': { description: Criada }
+  /v1/organizations/current:
+    get:
+      tags: [organizations]
+      operationId: getCurrentOrganization
+      summary: Dados da organização da sessão (FR-ADMIN-003); qualquer papel
+      description: >-
+        Nome comercial e apresentação usados pelo agente NÃO estão aqui: vivem no contexto do agente
+        (agent-config, etapa organization), fonte única.
+      responses:
+        '200':
+          description: Organização atual
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrganizationProfile' }
+    patch:
+      tags: [organizations]
+      operationId: updateCurrentOrganization
+      summary: Altera o site da organização (FR-ADMIN-003); owner/admin
+      description: >-
+        Só website (http/https, até 2048 caracteres; null apaga). Corpo estrito. Auditoria organization.updated
+        só com o nome do campo, sem o valor.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [website]
+              properties:
+                website: { type: [string, 'null'], format: uri, maxLength: 2048, pattern: '^https?://' }
+      responses:
+        '200':
+          description: Organização atualizada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrganizationProfile' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
   /v1/organizations/current/members:
     get:
       tags: [organizations]
@@ -216,7 +287,7 @@ paths:
       operationId: fetchCandidateDetails
       summary: Place Details sob demanda + verificação HTTP do site (FR-PROS-005)
       parameters:
-        - { name: placeId, in: path, required: true, schema: { type: string } }
+        - { name: placeId, in: path, required: true, description: 'place_id da Google/simulada ou osm:(node|way|relation)/<id> do OpenStreetMap, codificado (%3A, %2F)', schema: { type: string } }
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
@@ -333,6 +404,68 @@ paths:
       responses:
         '200': { description: Transição aplicada e registrada em stage_history }
         '409': { $ref: '#/components/responses/Problem' }
+  /v1/leads/imports/preview:
+    post:
+      tags: [leads]
+      operationId: previewLeadImport
+      summary: Lê um CSV (arquivo ou texto colado) e sugere o mapeamento de colunas; nada é gravado (FR-LEAD-006)
+      description: >-
+        Detecta separador (vírgula, ponto e vírgula, tab), encoding (UTF-8 ou Windows-1252) e cabeçalho.
+        Limite de 2 MB e 5.000 linhas. Papel sales ou superior (viewer recebe 403).
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/LeadImportUpload' }
+      responses:
+        '200':
+          description: Colunas, até 20 linhas de amostra e mapeamento sugerido
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadImportPreview' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '413': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/leads/imports:
+    post:
+      tags: [leads]
+      operationId: importLeads
+      summary: Importa leads de um CSV com mapeamento confirmado (FR-LEAD-006)
+      description: >-
+        Cria empresa + lead NEW com lead_sources.source = csv_import e referência ao lote. Deduplica pela
+        regra global (FR-LEAD-005) e dentro do próprio arquivo; contato suprimido nunca vira lead. Não cria
+        permissão de contato. Reenviar o mesmo arquivo com o mesmo mapeamento devolve o relatório do lote
+        (replayed = true) sem duplicar. O arquivo não é gravado. Papel sales ou superior.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/LeadImportUpload'
+                - type: object
+                  required: [mapping]
+                  properties:
+                    mapping:
+                      type: string
+                      description: JSON de LeadImportMapping (name obrigatório)
+                    default_segment:
+                      type: string
+                      minLength: 1
+                      maxLength: 40
+                      description: Nicho/segmento padrão (vira tag do lead e categoria quando a linha não tiver)
+      responses:
+        '200':
+          description: Relatório do lote
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadImportReport' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '413': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
   /v1/compliance/permissions:
     post:
       tags: [compliance]
@@ -645,7 +778,7 @@ paths:
       tags: [conversations]
       operationId: messagingStatus
       summary: Estado real do canal de mensagens para a tela de Conversas (FR-INT-001)
-      description: Somente leitura. Não permite parear nem habilitar envio real; isso exige aprovação explícita e configuração no servidor.
+      description: Somente leitura e nunca traz QR nem código de pareamento (esses só em GET /v1/messaging/whatsapp/pairing, owner/admin). Habilitar envio real exige aprovação explícita e configuração no servidor.
       responses:
         '200':
           description: Estado observado (nunca inventado)
@@ -663,6 +796,103 @@ paths:
                     enum: [not_applicable, connected, connecting, pairing, disconnected, logged_out, auth_failed, unreachable]
                   session_id: { type: [string, 'null'] }
                   checked_at: { type: string, format: date-time }
+  /v1/messaging/whatsapp/pairing:
+    get:
+      tags: [conversations]
+      operationId: getWhatsAppPairing
+      summary: QR ou código de pareamento atual da sessão WhatsApp (FR-INT-003); owner/admin
+      description: >-
+        QR e código equivalem a credencial: só nesta rota, nunca em /v1/messaging/status, nunca logados,
+        persistidos nem guardados pela idempotência. Resposta com Cache-Control no-store; o cliente consulta
+        de novo para acompanhar a renovação do QR. Só a organização dona da sessão do gateway
+        (GATEWAY_ORGANIZATION_ID); outra organização recebe 404. MESSAGING_PROVIDER=simulated → 409
+        REAL_SESSION_DISABLED. Gateway fora → 503 GATEWAY_UNAVAILABLE.
+      responses:
+        '200':
+          description: Estado do pareamento
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppPairing' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [conversations]
+      operationId: startWhatsAppPairing
+      summary: Inicia ou renova o pareamento por QR ou por código (FR-INT-003); owner/admin
+      description: >-
+        Proxy para POST /internal/v1/sessions/{sid}/pairing do gateway (apaga credenciais antigas). A resposta não
+        traz QR nem código (é guardada pela idempotência); buscar em GET /v1/messaging/whatsapp/pairing.
+        Conectar não envia mensagem nem muda MESSAGING_PROVIDER. Gateway em modo simulado ou
+        MESSAGING_PROVIDER=simulated → 409 REAL_SESSION_DISABLED; sessão aberta/reconectando → 409 SESSION_BUSY.
+        Auditoria whatsapp.pairing_started só com o método (sem telefone).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [method]
+                  properties:
+                    method: { const: qr }
+                - type: object
+                  additionalProperties: false
+                  required: [method, phone_e164]
+                  properties:
+                    method: { const: code }
+                    phone_e164: { type: string, pattern: '^\+[1-9]\d{7,14}$' }
+      responses:
+        '202':
+          description: Pareamento iniciado
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, method]
+                properties:
+                  status: { const: PAIRING_STARTED }
+                  method: { type: string, enum: [qr, code] }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/messaging/whatsapp/logout:
+    post:
+      tags: [conversations]
+      operationId: logoutWhatsApp
+      summary: Desconecta o aparelho e apaga as credenciais da sessão no gateway (FR-INT-003); owner/admin
+      description: >-
+        Proxy para POST /internal/v1/sessions/{sid}/logout com confirm_session_id. Gateway em modo simulado → 409
+        REAL_SESSION_DISABLED (não há aparelho). Auditoria whatsapp.logged_out.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Sessão desconectada
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, connection]
+                properties:
+                  status: { const: LOGGED_OUT }
+                  connection: { type: string }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/ai/status:
     get:
       tags: [ai]
@@ -1099,6 +1329,90 @@ components:
       required: true
       schema: { type: string, format: uuid }
   schemas:
+    LeadImportUpload:
+      type: object
+      description: Um dos dois é obrigatório — arquivo (file) ou conteúdo colado (text).
+      properties:
+        file: { type: string, format: binary, description: CSV de até 2 MB }
+        text: { type: string, description: CSV colado como texto (UTF-8) }
+        has_header: { type: string, enum: ['true', 'false'], description: Força a leitura do cabeçalho; padrão = detectado }
+    LeadImportMapping:
+      type: object
+      additionalProperties: false
+      description: Índice (0-based) da coluna de cada campo; null ou ausente = não importar.
+      properties:
+        name: { type: [integer, 'null'], minimum: 0 }
+        phone: { type: [integer, 'null'], minimum: 0 }
+        address: { type: [integer, 'null'], minimum: 0 }
+        district: { type: [integer, 'null'], minimum: 0 }
+        city: { type: [integer, 'null'], minimum: 0 }
+        state: { type: [integer, 'null'], minimum: 0 }
+        category: { type: [integer, 'null'], minimum: 0 }
+        website: { type: [integer, 'null'], minimum: 0 }
+        instagram: { type: [integer, 'null'], minimum: 0 }
+        email: { type: [integer, 'null'], minimum: 0 }
+        cnpj: { type: [integer, 'null'], minimum: 0 }
+        notes: { type: [integer, 'null'], minimum: 0 }
+        place_id: { type: [integer, 'null'], minimum: 0, description: Só referência de deduplicação }
+    LeadImportPreview:
+      type: object
+      required: [encoding, delimiter, has_header, columns, sample_rows, total_rows, suggested_mapping]
+      properties:
+        encoding: { type: string, enum: [utf-8, windows-1252] }
+        delimiter: { type: string, enum: [',', ';', tab], description: 'tab = caractere de tabulação' }
+        has_header: { type: boolean }
+        columns:
+          type: array
+          items:
+            type: object
+            required: [index, name]
+            properties:
+              index: { type: integer, minimum: 0 }
+              name: { type: string }
+        sample_rows:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [line, cells]
+            properties:
+              line: { type: integer, minimum: 1 }
+              cells: { type: array, items: { type: string } }
+        total_rows: { type: integer, minimum: 0, maximum: 5000 }
+        suggested_mapping: { $ref: '#/components/schemas/LeadImportMapping' }
+    LeadImportReport:
+      type: object
+      required: [import_id, replayed, total_rows, counts, rows]
+      properties:
+        import_id: { type: string, format: uuid }
+        replayed: { type: boolean, description: true = mesmo arquivo já importado; relatório do lote original }
+        total_rows: { type: integer, minimum: 0 }
+        counts:
+          type: object
+          required: [created, duplicates, review, suppressed, invalid]
+          properties:
+            created: { type: integer, minimum: 0 }
+            duplicates: { type: integer, minimum: 0 }
+            review: { type: integer, minimum: 0, description: Identidade incerta (domínio+telefone ou nome+endereço); nada gravado }
+            suppressed: { type: integer, minimum: 0 }
+            invalid: { type: integer, minimum: 0 }
+        rows:
+          type: array
+          description: Linhas não criadas. Sem valores do CSV — só número da linha, resultado, motivo e ids.
+          items:
+            type: object
+            required: [line, outcome, reason]
+            properties:
+              line: { type: integer, minimum: 1 }
+              outcome: { type: string, enum: [duplicate, review, suppressed, invalid] }
+              reason:
+                type: string
+                description: >-
+                  invalid: NAME_MISSING, NO_CONTACT_OR_LOCATION, PHONE_INVALID, CNPJ_INVALID, EMAIL_INVALID;
+                  duplicate: DUPLICATE_IN_FILE ou ExclusionReason do lead existente (ALREADY_LEAD...);
+                  review: MATCH_DOMAIN_PHONE, MATCH_NAME_ADDRESS; suppressed: SUPPRESSED_CONTACT, SUPPRESSED_COMPANY
+              existing_lead_id: { type: [string, 'null'], format: uuid }
+              first_line: { type: integer, minimum: 1, description: Primeira linha do arquivo com a mesma empresa }
     PeriodRange:
       type: object
       required: [period, from, to, timezone]
@@ -1217,6 +1531,41 @@ components:
               is_critical: { type: boolean }
               passed: { type: boolean }
               failures: { type: array, items: { type: string } }
+    OrganizationProfile:
+      type: object
+      required: [id, name, commercial_name, website, timezone]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        commercial_name:
+          type: [string, 'null']
+          description: Cópia do company_name da versão ativa do agente (somente leitura aqui)
+        website: { type: [string, 'null'], format: uri }
+        timezone: { type: string }
+    WhatsAppPairing:
+      type: object
+      required: [gateway_mode, connection, method, qr, pairing_code, expires_at, checked_at]
+      properties:
+        gateway_mode: { type: string, enum: [simulated, baileys] }
+        connection:
+          type: string
+          enum: [connected, connecting, pairing, disconnected, logged_out, auth_failed, unreachable]
+        method: { type: [string, 'null'], enum: [qr, code, null] }
+        qr:
+          type: [string, 'null']
+          description: Conteúdo do QR (o cliente gera a imagem). Credencial temporária
+        pairing_code:
+          type: [string, 'null']
+          description: Código de 8 caracteres. Credencial temporária
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: Estimativa de validade do QR/código atual
+        checked_at: { type: string, format: date-time }
+  headers:
+    NoStore:
+      description: Resposta com credencial temporária; nunca cachear
+      schema: { type: string, const: no-store }
   responses:
     Problem:
       description: Erro padronizado

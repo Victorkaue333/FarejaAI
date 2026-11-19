@@ -46,6 +46,7 @@ Versões exatas (de `package.json`):
 | Formulários        | React Hook Form + `@hookform/resolvers` + Zod                                                                | 7.92.0 / 7.0.6 / 4.6.7              |
 | Animação           | Motion                                                                                                       | 14.14.0                             |
 | Mapa               | `@vis.gl/react-google-maps` + `@googlemaps/markerclusterer`                                                  | 1.10.2 / 2.6.2                      |
+| Mapa aberto (OSM)  | `leaflet` + `react-leaflet` (tiles OpenStreetMap)                                                            | 1.9.4 / 5.0.0                       |
 | Testes             | Vitest + Testing Library + jsdom                                                                             | 5.1.0 / 16.3.3 / 31.0.1             |
 | Lint/format        | ESLint 10.14.0, Prettier 3.10.1                                                                              | —                                   |
 
@@ -78,7 +79,7 @@ src/
   styles/tokens.css   único arquivo com valores de cor
 ```
 
-Features existentes: `agente`, `auth`, `conversas`, `crm`, `dashboard`, `notifications`, `prospeccao`, `studio`. Nem toda feature tem todas as subpastas (ex.: `dashboard` não tem `schemas/`). `src/pages/` existe vazia — o app usa só `src/app`.
+Features existentes: `agente`, `auth`, `configuracoes`, `conversas`, `crm`, `dashboard`, `notifications`, `prospeccao`, `studio`. Nem toda feature tem todas as subpastas (ex.: `dashboard` não tem `schemas/`). `src/pages/` existe vazia — o app usa só `src/app`.
 
 ```mermaid
 flowchart TD
@@ -264,7 +265,9 @@ Pontos importantes:
 - **Regra de contato única** `canContact()`: só candidata `NEW`, sem `exclusion_reason` e sem confiança `LOW` pode ir para CRM/conversa; `DO_NOT_CONTACT` bloqueia com motivo próprio.
 - **Score provisório**: `isScoreProvisional` (`score_is_provisional` ou ainda sem Place Details); o painel da empresa rotula "Score provisório" e oferece "Buscar detalhes" (`POST .../candidates/{placeId}/details`, 1 chamada).
 - **Places simulada**: se todos os itens têm `place_id` com prefixo `sim_` (`isSimulatedPlace`; `shortcut` no código por falta de flag no contrato), a página mostra o aviso "Places simulada: empresas fictícias, sem custo".
-- **Mapa sem chave**: `MapArea` carrega `ProspectMap` via `next/dynamic` (`ssr: false`) só se `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` existir; senão mostra "Mapa indisponível — chave não configurada". No modo `api`, com dados reais da Places e **sem** chave, a lista fica oculta ("Resultados ocultos sem o mapa Google"), pois os termos da Places exigem exibir sobre mapa Google.
+- **Mapas**: `MapArea` carrega por `next/dynamic` (`ssr: false`) o `ProspectMap` (Google) quando há `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` e a fonte é Google; com fonte OpenStreetMap ou sem chave, carrega `OsmMap` (Leaflet + tiles OSM, atribuição "© OpenStreetMap contributors" visível, mesmos pinos e legenda). No modo `api`, só **conteúdo real da Google** sem chave fica oculto ("Resultados ocultos sem o mapa Google"); dados do OpenStreetMap aparecem sempre.
+- **Fonte OpenStreetMap** (FR-PROS-007): a página sabe a fonte pelo campo `source` da execução/candidato; mostra "Fonte: OpenStreetMap (dados abertos, sem custo)", a estimativa sai "Sem custo" e o painel oferece "Buscar detalhes (sem custo)".
+- **Segmento**: combobox acessível (`components/segment-combobox.tsx`, padrão WAI-ARIA: setas, Enter, Esc) com nichos sugeridos (`lib/niches.ts`, ticket alto primeiro; cópia da tabela do backend) e texto livre.
 - "Conversar" importa o lead se preciso e navega para `/conversas?lead=<id>`.
 - Decisão de revisão de duplicata (`resolveUncertainMatch`) ainda não tem rota: no modo `api` falha com `ROUTE_NOT_IN_CONTRACT`.
 
@@ -307,6 +310,7 @@ Dois modos (ToggleGroup): **kanban** (`sections/Kanban.tsx`) e **tabela** (TanSt
 
 - **Autoridade é o backend.** `features/crm/lib/lead-fsm.ts` só espelha a tabela para o mock e para sugerir próximos passos. `CONTACT_ALLOWED → CONTACTED` e `CONTACTED → REPLIED` são **só do sistema**; `LOST` exige motivo (422 `REASON_REQUIRED`); `OPTED_OUT` é terminal.
 - **Tratamento de 409**: o `onError` da mutação mostra "Não foi possível mover X para Y: <detalhe do problem+json>" (`describeError`); em `onSettled` a lista inteira é recarregada (`['crm']`), então o card volta à posição real.
+- **Importar CSV** (`sections/ImportCsvDialog.tsx`, FR-LEAD-006): diálogo em 3 passos — (1) arquivo pelo botão, arrastar e soltar ou texto colado → `POST /v1/leads/imports/preview`; (2) conferir o mapeamento (um select por campo, amostra das linhas, segmento padrão); (3) `POST /v1/leads/imports` com `Idempotency-Key` e relatório (criados, duplicados, revisão, suprimidos, inválidos, lista por linha). O parse é no backend (o arquivo vai em bytes, sem `file.text()`, para não estragar Windows-1252). Ao fim invalida `['crm']`. Importar não cria permissão de contato.
 - Proposta (`ProposalForm`): cria a oportunidade se faltar (`POST /v1/opportunities`) e registra `POST /v1/opportunities/{id}/proposals`; mover para `PROPOSAL` exige proposta com valor informado por humano (409 `PROPOSAL_REQUIRED` no mock). Corpos dessas rotas são propostas do frontend (comentadas no código).
 
 ### 5.5 Agente IA — `ui/pages/AgenteIA/AgenteIAPage.tsx`
@@ -324,6 +328,16 @@ Biblioteca de templates (`GET /v1/studio/templates?niche=`), projetos (`GET /v1/
 ---
 
 ## 6. Design System, tema e acessibilidade
+
+### 5.7 Configurações — `ui/pages/Configuracoes/ConfiguracoesPage.tsx`
+
+Rota `/configuracoes` (item "Configurações" na barra lateral), abas em `?tab=` (`perfil` padrão, `empresa`, `catalogo`, `whatsapp`); só a aba aberta monta. Botão "Agente IA" leva a `/agente`.
+
+- **Perfil:** nome de exibição (`PATCH /v1/users/me`, 2–120), e-mail e papel só leitura.
+- **Empresa:** site (`GET/PATCH /v1/organizations/current`, owner/admin). Nome comercial, "Sobre a empresa" e regiões editam o **rascunho do agente** (`PUT /v1/organizations/current/agent-config/draft/organization` e `.../ideal_customer`, reenviando o público-alvo atual); a tela avisa que o rascunho só vale depois de simulado e ativado (tela de ativação **PENDENTE**). viewer não vê o contexto do agente (403 do backend).
+- **Catálogo comercial:** editor de `GET/PUT /v1/settings/commercial-catalog` validado com `CatalogSchema` (espelho de `CommercialCatalog.schema.json`); sales/viewer só leem.
+- **WhatsApp:** estado de `GET /v1/messaging/status`; avisos de risco (Baileys não oficial, número dedicado, bloqueio). Modo simulado → passo a passo do servidor (só nomes de variáveis). Sessão real + owner/admin → "Conectar com QR Code" / "Conectar com código" (E.164), QR desenhado no navegador por `qrcode-generator` 2.0.4 (sem dependências; preto no branco nos dois temas, tokens `--qr-dark`/`--qr-light`), contagem de validade, "Gerar novo" e "Cancelar pareamento"/"Desconectar" com confirmação. `GET /v1/messaging/whatsapp/pairing` é consultado a cada 2 s com `gcTime: 0`.
+- **Mock:** `localStorage['fareja.mock.whatsapp'] = 'real'` simula a sessão real (QR de demonstração que não pareia nada).
 
 ### 6.1 Tokens (`src/styles/tokens.css`)
 
@@ -383,12 +397,12 @@ Pontos a ter claros:
 
 Copie para `.env.local` (nunca versionar). Todas `NEXT_PUBLIC_*` vão para o navegador: **sem segredo**.
 
-| Variável                          | Padrão                  | Função                                                                          |
-| --------------------------------- | ----------------------- | ------------------------------------------------------------------------------- |
-| `NEXT_PUBLIC_API_URL`             | `http://localhost:3101` | URL do backend NestJS                                                           |
-| `NEXT_PUBLIC_DATA_SOURCE`         | `mock`                  | `mock` (dados fictícios) ou `api` (backend real)                                |
-| `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | vazio                   | Chave de navegador do Maps (restrita por referrer). Vazia = placeholder no mapa |
-| `NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID`  | vazio                   | Map ID (o estilo vem do Map ID)                                                 |
+| Variável                          | Padrão                  | Função                                                                       |
+| --------------------------------- | ----------------------- | ---------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_API_URL`             | `http://localhost:3101` | URL do backend NestJS                                                        |
+| `NEXT_PUBLIC_DATA_SOURCE`         | `mock`                  | `mock` (dados fictícios) ou `api` (backend real)                             |
+| `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | vazio                   | Chave de navegador do Maps (restrita por referrer). Vazia = mapa Leaflet/OSM |
+| `NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID`  | vazio                   | Map ID (o estilo vem do Map ID)                                              |
 
 Atenção: o padrão **em desenvolvimento é `mock`**, mas o `docker/frontend/Dockerfile` e o `compose.yml` usam `api` como padrão do build.
 

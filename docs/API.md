@@ -42,6 +42,12 @@ A chamada backend → AI Engine usa `Authorization: Bearer ${AI_INTERNAL_TOKEN}`
 | POST | `/v1/organizations` | FR-AUTH-002 | — |
 | GET | `/v1/organizations/current/members` | FR-ACCESS-001 | — |
 | POST | `/v1/organizations/current/members` | FR-AUTH-003 | — |
+| PATCH | `/v1/users/me` | FR-USER-001 | — |
+| GET | `/v1/organizations/current` | FR-ADMIN-003 | — |
+| PATCH | `/v1/organizations/current` | FR-ADMIN-003 | — |
+| GET | `/v1/messaging/whatsapp/pairing` | FR-INT-003 | — |
+| POST | `/v1/messaging/whatsapp/pairing` | FR-INT-003 | sim |
+| POST | `/v1/messaging/whatsapp/logout` | FR-INT-003 | sim |
 | POST | `/v1/prospecting/estimates` | FR-PROS-002 | — |
 | POST | `/v1/prospecting/searches` | FR-PROS-001 | sim |
 | GET | `/v1/prospecting/searches` | FR-PROS-006 | — |
@@ -53,6 +59,8 @@ A chamada backend → AI Engine usa `Authorization: Bearer ${AI_INTERNAL_TOKEN}`
 | GET | `/v1/leads/{leadId}` | FR-LEAD-002 | — |
 | PATCH | `/v1/leads/{leadId}` | FR-LEAD-003 | — |
 | POST | `/v1/leads/{leadId}/transitions` | FR-LEAD-004 | — |
+| POST | `/v1/leads/imports/preview` | FR-LEAD-006 | — |
+| POST | `/v1/leads/imports` | FR-LEAD-006 | sim |
 | POST | `/v1/compliance/permissions` | FR-COMP-001 | — |
 | GET | `/v1/compliance/suppressions` | FR-COMP-002 | — |
 | POST | `/v1/compliance/suppressions` | FR-COMP-002 | — |
@@ -128,7 +136,7 @@ Rota pública, sem sessão, usada pelo healthcheck do container. Responde `200` 
 
 ### `users` — `/v1/users`
 
-**PENDENTE:** o contrato não define rotas sob `/v1/users`. Os dados do usuário corrente chegam por `GET /v1/auth/session`, e a gestão de pessoas acontece pelos membros da organização; edição de perfil depende do provedor de identidade.
+Os dados do usuário corrente chegam por `GET /v1/auth/session`. `PATCH /v1/users/me` (2026-11-18) altera só o nome de exibição do próprio usuário. **PENDENTE:** assinatura de mensagem e troca de e-mail/senha.
 
 ### `organizations` — `/v1/organizations`
 
@@ -146,6 +154,8 @@ Rota pública, sem sessão, usada pelo healthcheck do container. Responde `200` 
 | `POST /v1/organizations/current/agent-config/versions/{version}/restore` (Idempotency-Key) | `owner` ou `admin` | `200`, `404`, `409` |
 
 Onboarding do agente (FR-ADMIN-002, Fase 1.4): as etapas 1–5 (`organization`, `services`, `ideal_customer`, `offer`, `agent_identity`) gravam o rascunho de `ai.agent_configs` (versão N+1, concorrência por `draft_revision`); a etapa 6 simula o rascunho com os cenários críticos (job `ai.simulation`, nada é enviado) e ativa só com 100% aprovados para a mesma versão, o mesmo `config_hash` e a mesma revisão do catálogo. Catálogo, preço, prazo e condições ficam em `PUT /v1/settings/commercial-catalog`. Ativar não liga resposta automática. `handoff_triggers` ainda não têm detecção (**PENDENTE**).
+
+Configurações (FR-ADMIN-003, FR-USER-001, FR-INT-003): `PATCH /v1/users/me` altera só o nome de exibição do próprio usuário (qualquer papel). `GET /v1/organizations/current` (qualquer papel) e `PATCH /v1/organizations/current` (owner/admin, só `website`). Nome comercial, apresentação e regiões continuam no rascunho do agente (FR-ADMIN-002), fonte única. Conexão WhatsApp, só owner/admin da organização dona da sessão do gateway (`GATEWAY_ORGANIZATION_ID`; outra → 404): `POST /v1/messaging/whatsapp/pairing` (`{method:"qr"}` ou `{method:"code", phone_e164}`, `Idempotency-Key`, resposta sem segredo), `GET /v1/messaging/whatsapp/pairing` (QR/código atuais e `expires_at`, `Cache-Control: no-store`) e `POST /v1/messaging/whatsapp/logout`. `MESSAGING_PROVIDER=simulated` ou gateway em `MESSAGING_MODE=simulated` → 409 `REAL_SESSION_DISABLED`; sessão aberta → 409 `SESSION_BUSY`; gateway fora → 503 `GATEWAY_UNAVAILABLE`. `GET /v1/messaging/status` continua sem QR. Conectar não envia mensagem.
 
 No primeiro acesso o criador da organização vira `owner` único (FR-AUTH-002). Convites por `sales` ou `viewer` recebem `403` (FR-AUTH-003). A organização "corrente" é a da sessão; não há rota que aceite `organizationId` de outra organização.
 
@@ -174,6 +184,8 @@ A prospecção é um módulo do backend (ADR-04), não um serviço separado. O f
 
 O `409` cobre execução sem estimativa válida ou expirada (FR-PROS-002). O `429` está declarado para o caso de limite atingido antes do enfileiramento; a fronteira exata entre `429` e o estado `BUDGET_EXCEEDED` será fixada nos testes de contrato. Uma execução interrompida por teto termina com `status` `BUDGET_EXCEEDED`. Os estados possíveis estão em `run.status` de [`ProspectingSearch`](contracts/schemas/ProspectingSearch.schema.json). Reexecutar uma busca salva exige nova estimativa. Nenhum teste chama a Places API real.
 
+Fonte (FR-PROS-007, aditivo em 2026-11-18): estimativa, execução e candidato trazem `source` (`google_places` ou `openstreetmap`). Com `PLACES_PROVIDER=osm` a busca usa OpenStreetMap (Nominatim + Overpass), `estimated_cost.amount` é 0, o teto diário de chamadas continua valendo e o `place_id` tem a forma `osm:node/<id>` (na rota de detalhes vai codificado, `osm%3Anode%2F<id>`); detalhes OSM não têm custo nem contam no teto. Nenhum teste chama Nominatim ou Overpass de verdade.
+
 ### `leads` — `/v1/leads`
 
 | Operação | Respostas declaradas | Observação |
@@ -182,6 +194,8 @@ O `409` cobre execução sem estimativa válida ou expirada (FR-PROS-002). O `42
 | `GET /v1/leads/{leadId}` | `200`, `404` | inclui `score_breakdown`, `rules_version` e histórico |
 | `PATCH /v1/leads/{leadId}` | `200` | apenas tags e notas; **não** altera status |
 | `POST /v1/leads/{leadId}/transitions` | `200`, `409` | corpo `{ "to": LeadStatus, "reason"?: string }` |
+| `POST /v1/leads/imports/preview` | `200`, `403`, `413`, `422` | multipart (`file` ou `text`, até 2 MB / 5.000 linhas); devolve colunas, amostra e `suggested_mapping`; nada é gravado (FR-LEAD-006) |
+| `POST /v1/leads/imports` | `200`, `403`, `409`, `413`, `422` | multipart + `mapping` (JSON) + `default_segment`; lead `NEW`, fonte `csv_import`, sem permissão de contato; mesmo arquivo devolve o relatório do lote (`replayed`) |
 
 Os valores de [`LeadStatus`](contracts/schemas/LeadStatus.schema.json) estão no schema e em [DATABASE](DATABASE.md). A tabela de transições permitidas, com o papel exigido em cada uma, está em [`contracts/README.md`](contracts/README.md); transição fora dela retorna `409` com `code` `LEAD_TRANSITION_INVALID`. Em geral transições manuais exigem `sales` ou superior, e a reabertura `LOST` → `RESEARCHED` exige `admin` ou superior. `OPTED_OUT` é terminal.
 
