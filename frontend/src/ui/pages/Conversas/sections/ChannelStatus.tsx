@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { FlaskConical, Loader2, Smartphone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -24,7 +25,7 @@ const providerLabel = (s: MessagingStatus) =>
     ? 'Simulado: nenhuma mensagem sai do sistema'
     : `Gateway WhatsApp${s.gateway_mode === 'simulated' ? ' (modo simulado)' : s.gateway_mode === 'baileys' ? ' (Baileys)' : ''}`;
 
-/** Painel somente leitura do canal WhatsApp (FR-INT-001). Não pareia nem habilita envio real. */
+/** Painel somente leitura do canal WhatsApp (FR-INT-001). O pareamento vive em Configurações (FR-INT-003). */
 export function ChannelStatus() {
   const query = useMessagingStatus();
   const s = query.data;
@@ -82,20 +83,14 @@ export function ChannelStatus() {
           )}
         </div>
         <div className="mt-3 border-t border-border pt-3">
-          {/* aria-disabled (e não disabled) para continuar focável e anunciar o motivo. */}
-          <Button
-            variant="outline"
-            size="sm"
-            aria-disabled="true"
-            aria-describedby="connect-whatsapp-why"
-            className="w-full cursor-not-allowed opacity-60"
-            onClick={(e) => e.preventDefault()}
-          >
-            <Smartphone aria-hidden="true" /> Conectar WhatsApp
+          <Button asChild variant="outline" size="sm" className="w-full">
+            <Link href="/configuracoes?tab=whatsapp" aria-describedby="connect-whatsapp-why">
+              <Smartphone aria-hidden="true" /> Conectar WhatsApp
+            </Link>
           </Button>
           <p id="connect-whatsapp-why" className="mt-2 text-xs text-muted-foreground">
-            Conectar um número real exige aprovação explícita do responsável e configuração no
-            servidor. O pareamento não é feito por esta tela.
+            O pareamento fica em Configurações → WhatsApp (proprietário e administradores). Conectar
+            um número real exige aprovação explícita do responsável e configuração no servidor.
           </p>
         </div>
       </PopoverContent>

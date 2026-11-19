@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Inject, Injectable, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Injectable, Patch, Post, Req, Res } from '@nestjs/common';
 import type { CookieOptions, Request, Response } from 'express';
 import { z } from 'zod';
 
@@ -6,6 +6,7 @@ import { zp } from '../../common/http';
 import { logger } from '../../common/logger';
 import { APP_CONFIG, type AppConfig } from '../../config/env';
 import { PRISMA, type Db } from '../../infra/infra.module';
+import { AuditService } from '../audit/audit.module';
 import { ensureDefaultTemplates } from '../studio/default-templates';
 import { AllowNoOrg, type AuthContext, CurrentAuth, Public } from './auth.decorators';
 import { AuthService, hashPassword, SESSION_COOKIE } from './auth.service';
@@ -90,5 +91,34 @@ export class DevBootstrap {
       await ensureDefaultTemplates(tx, membership.organizationId);
     });
     logger.event('info', 'dev_bootstrap_ready', { note: 'owner de desenvolvimento garantido' });
+  }
+}
+
+const ProfileBody = z.strictObject({ display_name: z.string().trim().min(2).max(120) });
+
+/** Perfil do próprio usuário (FR-USER-001): só a sessão altera o próprio nome; qualquer papel, inclusive viewer. */
+@Controller('users')
+export class UsersController {
+  constructor(
+    @Inject(PRISMA) private readonly db: Db,
+    private readonly audit: AuditService,
+  ) {}
+
+  @AllowNoOrg()
+  @Patch('me')
+  async updateMe(@CurrentAuth() auth: AuthContext, @Body(zp(ProfileBody)) body: z.infer<typeof ProfileBody>) {
+    return this.db.$transaction(async (tx) => {
+      const user = await tx.user.update({ where: { id: auth.userId }, data: { displayName: body.display_name } });
+      // Sem o nome no payload (PII): só o campo alterado.
+      await this.audit.record(tx, {
+        organizationId: auth.organizationId,
+        actorUserId: auth.userId,
+        action: 'user.profile_updated',
+        targetType: 'user',
+        targetId: auth.userId,
+        payload: { fields: ['display_name'] },
+      });
+      return { id: user.id, email: user.email, display_name: user.displayName };
+    });
   }
 }

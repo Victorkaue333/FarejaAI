@@ -31,6 +31,7 @@ import {
   type VerifyResponse,
 } from './gateway-contract';
 import { SendReconciliationService, SendReviewController, SendReviewService } from './send-reconciliation';
+import { WhatsAppConnectionService } from './whatsapp-connection';
 import {
   authConsumedKey,
   authKey,
@@ -506,7 +507,8 @@ export class WhatsAppEventsService {
     WhatsAppEventsService,
     SendReconciliationService,
     SendReviewService,
+    WhatsAppConnectionService,
   ],
-  exports: [WhatsAppGatewayChannel, WhatsAppEventsService, SendReconciliationService],
+  exports: [WhatsAppGatewayChannel, WhatsAppEventsService, SendReconciliationService, WhatsAppConnectionService],
 })
 export class WhatsAppModule {}

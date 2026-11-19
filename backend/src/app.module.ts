@@ -14,6 +14,7 @@ import { ConversationsModule } from './modules/conversations/conversations.modul
 import { CrmModule } from './modules/crm/crm.module';
 import { HealthModule } from './modules/health/health.module';
 import { KnowledgeModule } from './modules/knowledge/knowledge.module';
+import { LeadImportModule } from './modules/lead-import/lead-import.module';
 import { LeadsModule } from './modules/leads/leads.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OrganizationsModule } from './modules/organizations/organizations.module';
@@ -38,6 +39,7 @@ import { StudioModule } from './modules/studio/studio.module';
     AuthModule,
     OrganizationsModule,
     LeadsModule,
+    LeadImportModule,
     ProspectingModule,
     CrmModule,
     ConversationsModule,

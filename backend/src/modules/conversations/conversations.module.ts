@@ -1,13 +1,14 @@
-import { Body, Controller, Get, Headers, HttpCode, Module, Param, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Get, Header, Headers, HttpCode, Module, Param, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
 
 import { Idempotent } from '../../common/idempotency';
 import { CursorQuery, UuidParam, zp } from '../../common/http';
-import { type Actor, CurrentActor } from '../auth/auth.decorators';
+import { type Actor, CurrentActor, MinRole } from '../auth/auth.decorators';
 import { LeadsModule } from '../leads/leads.module';
 import { SimulatedChannel } from './channel/messaging-channel';
 import { ConversationsService } from './conversations.service';
+import { PairingBody, WhatsAppConnectionService } from './whatsapp/whatsapp-connection';
 import { WhatsAppGatewayChannel } from './whatsapp/whatsapp-gateway.channel';
 import { WhatsAppModule } from './whatsapp/whatsapp.module';
 
@@ -108,14 +109,46 @@ export class ConversationsController {
   }
 }
 
-/** Estado real do canal (FR-INT-001). Só leitura: parear/habilitar envio real exige configuração no servidor. */
+/**
+ * Estado real do canal (FR-INT-001) e conexão da sessão WhatsApp (FR-INT-003). `status` nunca traz QR/código;
+ * habilitar o envio real continua sendo configuração no servidor (MESSAGING_PROVIDER, MESSAGING_MODE).
+ */
 @Controller('messaging')
 export class MessagingController {
-  constructor(private readonly whatsapp: WhatsAppGatewayChannel) {}
+  constructor(
+    private readonly whatsapp: WhatsAppGatewayChannel,
+    private readonly connection: WhatsAppConnectionService,
+  ) {}
 
   @Get('status')
   status(@CurrentActor() actor: Actor) {
     return this.whatsapp.status(actor.organizationId);
+  }
+
+  /** QR/código atuais: credencial temporária, só owner/admin, nunca cacheada nem guardada pela idempotência. */
+  @MinRole('admin')
+  @Get('whatsapp/pairing')
+  @Header('Cache-Control', 'no-store')
+  pairing(@CurrentActor() actor: Actor) {
+    return this.connection.pairing(actor);
+  }
+
+  @MinRole('admin')
+  @Post('whatsapp/pairing')
+  @HttpCode(202)
+  @Header('Cache-Control', 'no-store')
+  @Idempotent()
+  startPairing(@CurrentActor() actor: Actor, @Body(zp(PairingBody)) b: PairingBody) {
+    return this.connection.startPairing(actor, b);
+  }
+
+  @MinRole('admin')
+  @Post('whatsapp/logout')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @Idempotent()
+  logout(@CurrentActor() actor: Actor) {
+    return this.connection.logout(actor);
   }
 }
 

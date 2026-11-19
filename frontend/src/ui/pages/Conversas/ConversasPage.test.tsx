@@ -81,8 +81,8 @@ describe('ConversasPage — Canal WhatsApp', () => {
     renderAt('');
     await userEvent.click(await screen.findByRole('button', { name: 'Canal WhatsApp: simulado' }));
     expect(await screen.findByText('Desabilitado')).toBeInTheDocument();
-    const connect = screen.getByRole('button', { name: /Conectar WhatsApp/ });
-    expect(connect).toHaveAttribute('aria-disabled', 'true');
+    const connect = screen.getByRole('link', { name: /Conectar WhatsApp/ });
+    expect(connect).toHaveAttribute('href', '/configuracoes?tab=whatsapp');
     expect(connect).toHaveAccessibleDescription(/exige aprovação explícita/);
   });
 });

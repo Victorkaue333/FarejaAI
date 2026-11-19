@@ -192,13 +192,13 @@ Todas com Bearer `GATEWAY_INTERNAL_TOKEN`, na rede interna:
 |---|---|
 | `GET /health` (aberta) | liveness |
 | `GET /ready` (aberta) | 200 se o transporte de eventos está pronto e sem falhas; 503 `degraded` caso contrário. Traz `session_state` e `outbox_pending` |
-| `GET /internal/v1/sessions/{sid}/status` | estado, `qr` (só em `qr_pending`), `pairing_code` (só em `pairing_code_pending`), tentativas, último motivo |
+| `GET /internal/v1/sessions/{sid}/status` | estado, `qr` (só em `qr_pending`), `pairing_code` (só em `pairing_code_pending`), `pairing_expires_at` (estimativa de validade do QR/código atual: 1º QR do socket 60 s, renovações 20 s, código 60 s; nulo fora do pareamento), tentativas, último motivo |
 | `GET /internal/v1/sessions/{sid}/sends/{authorization_id}` | resultado do envio daquela autorização (§3.4): `unknown`, `consumed`, `refused` ou `sent`. Só leitura |
-| `POST /internal/v1/sessions/{sid}/pairing` `{method:"qr"}` ou `{method:"code", phone}` | só modo real e sessão sem conexão; apaga credenciais antigas antes. Modo simulado → 409 `PAIRING_NOT_ALLOWED` |
+| `POST /internal/v1/sessions/{sid}/pairing` `{method:"qr"}` ou `{method:"code", phone}` | só modo real e sessão sem conexão (`idle`, `logged_out`, `auth_failed`, `replaced`, `failed`, `stopped` e, desde 2026-11-18, `qr_pending`/`pairing_code_pending` para renovar ou trocar de método); apaga credenciais antigas antes. Modo simulado → 409 `PAIRING_NOT_ALLOWED`; `open`/`connecting`/`reconnecting` → 409 `SESSION_BUSY` |
 | `POST /internal/v1/sessions/{sid}/logout` `{confirm_session_id}` | desvincula o aparelho e apaga credenciais |
 | `POST /internal/v1/sessions/{sid}/wipe` `{confirm_session_id}` | apaga credenciais locais sem falar com o WhatsApp |
 
-O backend deve expor essas ações só a `owner`/`admin`, com auditoria (`core.audit_log`), e exibir o QR apenas na tela de integrações (SCR-071).
+O backend expõe essas ações só a `owner`/`admin`, com auditoria (`core.audit_log`), e exibe o QR apenas em Configurações → WhatsApp (SCR-071): `GET/POST /v1/messaging/whatsapp/pairing` e `POST /v1/messaging/whatsapp/logout` (FR-INT-003, `backend/src/modules/conversations/whatsapp/whatsapp-connection.ts`). QR e código nunca vão para evento, log, banco nem para a resposta guardada pela idempotência.
 
 ## 5. Pendências para o backend
 

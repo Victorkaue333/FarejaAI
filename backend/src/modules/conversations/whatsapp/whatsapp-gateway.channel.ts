@@ -62,7 +62,7 @@ const outcomeUnknown = () =>
   );
 
 /** Estados da sessão do gateway (SessionState, gateways/whatsapp/contracts/events.ts) → contrato /v1/messaging/status. */
-const CONNECTION_FOR: Record<string, MessagingConnection> = {
+export const CONNECTION_FOR: Record<string, MessagingConnection> = {
   open: 'connected',
   connecting: 'connecting',
   reconnecting: 'connecting',

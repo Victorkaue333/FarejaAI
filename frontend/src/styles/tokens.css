@@ -77,6 +77,9 @@
   --elevation-overlay: 0 8px 32px rgb(26 31 43 / 0.16);
   --page-glow: none; /* fundo da página sempre liso (#FFFFFF / #212328) */
   --scrim: rgb(26 31 43 / 0.55);
+  /* QR de pareamento: preto no branco nos dois temas (leitor de QR não lê invertido) */
+  --qr-dark: #000000;
+  --qr-light: #ffffff;
   --map-placeholder: repeating-linear-gradient(
     45deg,
     var(--surface-subtle) 0 12px,
@@ -188,6 +191,8 @@
   --color-sidebar-active-foreground: var(--sidebar-active-foreground);
   --color-sidebar-indicator: var(--sidebar-indicator);
   --color-scrim: var(--scrim);
+  --color-qr-dark: var(--qr-dark);
+  --color-qr-light: var(--qr-light);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);

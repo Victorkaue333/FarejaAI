@@ -66,6 +66,36 @@ describe('SessionManager + BaileysProvider (socket falso)', () => {
     expect(t.session.snapshot().qr).toBeNull();
   });
 
+  it('2c. validade: 1º QR 60 s, renovação 20 s; código 60 s; trocar de método durante o pareamento é permitido', async () => {
+    const t = await setup();
+    await t.session.startPairing({ method: 'qr' });
+    const t0 = Date.now();
+    t.sock.last().ev.emit('connection.update', { qr: 'QR-1' });
+    await flush();
+    const first = Date.parse(t.session.snapshot().pairing_expires_at!);
+    expect(first - t0).toBeGreaterThanOrEqual(59_000);
+    expect(first - t0).toBeLessThanOrEqual(61_000);
+    t.sock.last().ev.emit('connection.update', { qr: 'QR-2' });
+    await flush();
+    expect(t.session.snapshot().qr).toBe('QR-2');
+    expect(Date.parse(t.session.snapshot().pairing_expires_at!) - Date.now()).toBeLessThanOrEqual(20_500);
+
+    // qr_pending → código: socket novo, QR antigo some
+    await t.session.startPairing({ method: 'code', phone: '5511987654321' });
+    expect(t.sock.factory).toHaveBeenCalledTimes(2);
+    expect(t.session.snapshot().qr).toBeNull();
+    t.sock.last().ev.emit('connection.update', { qr: 'QR' });
+    await flush();
+    await flush();
+    expect(t.session.getState()).toBe('pairing_code_pending');
+    expect(Date.parse(t.session.snapshot().pairing_expires_at!) - Date.now()).toBeGreaterThan(55_000);
+
+    t.sock.last().open();
+    await flush();
+    expect(t.session.snapshot().pairing_expires_at).toBeNull();
+    await expect(t.session.startPairing({ method: 'qr' })).rejects.toMatchObject({ code: 'SESSION_BUSY' });
+  });
+
   it('3. conexão bem-sucedida: estado open, contador zerado', async () => {
     const t = await setup();
     await t.session.startPairing({ method: 'qr' });

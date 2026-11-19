@@ -29,7 +29,23 @@ export class SessionError extends Error {
   }
 }
 
-const PAIRABLE: SessionState[] = ['idle', 'logged_out', 'auth_failed', 'replaced', 'failed', 'stopped'];
+// qr_pending/pairing_code_pending ainda não têm credencial registrada: pedir de novo renova o QR/código
+// ou troca o método. open/connecting/reconnecting podem ter credencial válida e ficam de fora.
+const PAIRABLE: SessionState[] = [
+  'idle',
+  'logged_out',
+  'auth_failed',
+  'replaced',
+  'failed',
+  'stopped',
+  'qr_pending',
+  'pairing_code_pending',
+];
+/** Baileys 6.7: o 1º QR de um socket vive 60 s e os seguintes 20 s (Socket/socket.js, qrTimeout). */
+const FIRST_QR_MS = 60_000;
+const NEXT_QR_MS = 20_000;
+// shortcut: o Baileys não informa a validade do código; 60 s é a janela garantida do 1º ref. Medir numa sessão real aprovada.
+const PAIRING_CODE_MS = 60_000;
 
 /**
  * Ciclo de vida da sessão: recuperação a partir do store cifrado, QR/código, reconexão com
@@ -46,6 +62,7 @@ export class SessionManager {
   private freeRestartUsed = false;
   private qr: string | null = null;
   private pairingCode: string | null = null;
+  private pairingExpiresAt: Date | null = null;
   private lastDisconnect: string | null = null;
   private updatedAt: Date;
   private readonly random: () => number;
@@ -153,6 +170,11 @@ export class SessionManager {
       state: this.state,
       qr: this.state === 'qr_pending' ? this.qr : null,
       pairing_code: this.state === 'pairing_code_pending' ? this.pairingCode : null,
+      // Estimativa local de validade do QR/código atual; nulo fora do pareamento.
+      pairing_expires_at:
+        this.state === 'qr_pending' || this.state === 'pairing_code_pending'
+          ? (this.pairingExpiresAt?.toISOString() ?? null)
+          : null,
       reconnect_attempt: this.attempt,
       last_disconnect_reason: this.lastDisconnect,
       updated_at: this.updatedAt.toISOString(),
@@ -163,6 +185,10 @@ export class SessionManager {
 
   private async connect(pairing?: PairingMethod, gen = this.gen): Promise<void> {
     if (gen !== this.gen) return;
+    // Socket novo = sequência nova de QR (o primeiro vive mais); QR/código antigos deixam de valer.
+    this.qr = null;
+    this.pairingCode = null;
+    this.pairingExpiresAt = null;
     await this.transition(this.attempt > 0 ? 'reconnecting' : 'connecting');
     if (gen !== this.gen) return;
     try {
@@ -180,11 +206,13 @@ export class SessionManager {
         if (this.state !== 'reconnecting' && this.state !== 'qr_pending') await this.transition('connecting');
         return;
       case 'qr':
+        this.pairingExpiresAt = new Date(this.now().getTime() + (this.qr === null ? FIRST_QR_MS : NEXT_QR_MS));
         this.qr = e.qr;
         await this.transition('qr_pending');
         return;
       case 'pairing_code':
         this.pairingCode = e.code;
+        this.pairingExpiresAt = new Date(this.now().getTime() + PAIRING_CODE_MS);
         await this.transition('pairing_code_pending');
         return;
       case 'open':
@@ -192,6 +220,7 @@ export class SessionManager {
         this.freeRestartUsed = false;
         this.qr = null;
         this.pairingCode = null;
+        this.pairingExpiresAt = null;
         await this.transition('open');
         this.log.info('session open');
         return;

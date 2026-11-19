@@ -37,7 +37,7 @@ beforeEach(() => {
 });
 
 describe('Sidebar', () => {
-  it('recolhe e expande pelo botão, persiste a escolha e mantém as seis rotas', async () => {
+  it('recolhe e expande pelo botão, persiste a escolha e mantém as sete rotas', async () => {
     const user = userEvent.setup();
     const { unmount } = renderSidebar();
     const toggle = screen.getByRole('button', { name: 'Recolher menu lateral' });
@@ -53,7 +53,15 @@ describe('Sidebar', () => {
     // Recolhida, cada link continua com o nome da rota (rótulo vira texto para leitor de tela)
     const nav = screen.getByRole('navigation', { name: 'Principal' });
     const links = Array.from(nav.querySelectorAll('a')).map((a) => a.textContent);
-    expect(links).toEqual(['Dashboard', 'Prospecção', 'Conversas', 'CRM', 'Agente IA', 'Studio']);
+    expect(links).toEqual([
+      'Dashboard',
+      'Prospecção',
+      'Conversas',
+      'CRM',
+      'Agente IA',
+      'Studio',
+      'Configurações',
+    ]);
     expect(screen.getByRole('link', { name: 'CRM' })).toHaveAttribute('aria-current', 'page');
 
     // Dica com o nome da rota ao focar o ícone (o foco está no botão; o próximo é Dashboard)

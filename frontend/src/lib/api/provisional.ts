@@ -52,8 +52,8 @@ export interface Lead {
   name_review_required?: boolean;
   /** Sugestões para a pessoa confirmar; `google` só enquanto o dado da Google está no prazo. */
   name_candidates?: { whatsapp: string | null; google: string | null };
-  /** GOOGLE_PLACES: número copiado da Google, expira se o cliente não responder. */
-  contact_address_source?: 'GOOGLE_PLACES' | 'CHANNEL' | null;
+  /** GOOGLE_PLACES: número copiado da Google, expira se o cliente não responder; OPENSTREETMAP: dado aberto, não expira. */
+  contact_address_source?: 'GOOGLE_PLACES' | 'CHANNEL' | 'OPENSTREETMAP' | null;
 }
 
 /** Item de GET /v1/opportunities. Estágios de oportunidade × LeadStatus estão PENDENTES

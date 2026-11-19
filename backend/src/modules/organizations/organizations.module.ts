@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Injectable, Module, Post } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Injectable, Module, Patch, Post } from '@nestjs/common';
 import { z } from 'zod';
 
 import { AppError, conflict } from '../../common/errors';
@@ -12,6 +12,26 @@ const CreateOrgBody = z.object({
   name: z.string().trim().min(2).max(120),
   commercial_name: z.string().trim().max(120).optional(),
   timezone: z.string().max(64).optional(),
+});
+/** Só o site: nome comercial e apresentação vivem no contexto do agente (agent-config, etapa organization). */
+const UpdateOrgBody = z.strictObject({
+  website: z
+    .url({ protocol: /^https?$/, error: 'informe um endereço http:// ou https://' })
+    .max(2048)
+    .nullable(),
+});
+const orgView = (o: {
+  id: string;
+  name: string;
+  commercialName: string | null;
+  website: string | null;
+  timezone: string;
+}) => ({
+  id: o.id,
+  name: o.name,
+  commercial_name: o.commercialName,
+  website: o.website,
+  timezone: o.timezone,
 });
 const InviteBody = z.object({
   email: z.email().max(320),
@@ -53,6 +73,29 @@ export class OrganizationsService {
         targetId: org.id,
       });
       return { id: org.id, name: org.name, commercial_name: org.commercialName, timezone: org.timezone, role: 'owner' };
+    });
+  }
+
+  async current(actor: Actor) {
+    return orgView(await this.db.organization.findUniqueOrThrow({ where: { id: actor.organizationId } }));
+  }
+
+  /** FR-ADMIN-003: owner/admin. Auditoria sem o valor (só o campo). */
+  async update(actor: Actor, body: z.infer<typeof UpdateOrgBody>) {
+    return this.db.$transaction(async (tx) => {
+      const org = await tx.organization.update({
+        where: { id: actor.organizationId },
+        data: { website: body.website },
+      });
+      await this.audit.record(tx, {
+        organizationId: actor.organizationId,
+        actorUserId: actor.userId,
+        action: 'organization.updated',
+        targetType: 'organization',
+        targetId: org.id,
+        payload: { fields: ['website'] },
+      });
+      return orgView(org);
     });
   }
 
@@ -116,6 +159,17 @@ export class OrganizationsController {
   @Post()
   create(@CurrentAuth() auth: AuthContext, @Body(zp(CreateOrgBody)) body: z.infer<typeof CreateOrgBody>) {
     return this.orgs.create(auth, body);
+  }
+
+  @Get('current')
+  current(@CurrentActor() actor: Actor) {
+    return this.orgs.current(actor);
+  }
+
+  @MinRole('admin')
+  @Patch('current')
+  update(@CurrentActor() actor: Actor, @Body(zp(UpdateOrgBody)) body: z.infer<typeof UpdateOrgBody>) {
+    return this.orgs.update(actor, body);
   }
 
   @Get('current/members')
