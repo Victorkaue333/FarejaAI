@@ -8,6 +8,7 @@ import type { Actor } from '../auth/auth.decorators';
 import { hasValidPermission, isSuppressed } from '../compliance/suppression';
 import { NotificationsService } from '../notifications/notifications.module';
 import { reviewContactName } from './contact-name-review';
+import { isOsmPlace } from '../../infra/osm/osm-places.client';
 import { resolveLeadIdentity, sanitizeContactName } from './lead-identity';
 import { checkLeadTransition, type Precondition, prospectingStatusFor, type TransitionActor } from './lead-status.fsm';
 
@@ -41,10 +42,14 @@ const LOST_REASONS: readonly LostReason[] = [
   'OTHER',
 ];
 
-/** Conteúdo do Google só é exibido dentro do prazo (expires_at; retenção exata PENDENTE, ADR-04). */
+/**
+ * Conteúdo do Google só é exibido dentro do prazo (expires_at; retenção exata PENDENTE, ADR-04). Conteúdo do
+ * OpenStreetMap (place_id `osm:`, ODbL) não vence: expires_at dele só marca revalidação.
+ */
 export function companyView(c: Company, now = new Date()) {
-  const fresh = !c.expiresAt || c.expiresAt > now;
-  const detailsFresh = !c.detailsExpiresAt || c.detailsExpiresAt > now;
+  const osm = isOsmPlace(c.placeId);
+  const fresh = osm || !c.expiresAt || c.expiresAt > now;
+  const detailsFresh = osm || !c.detailsExpiresAt || c.detailsExpiresAt > now;
   return {
     id: c.id,
     place_id: c.placeId,

@@ -37,7 +37,7 @@ O Fareja.AI é uma plataforma B2B multiorganização. Cada organização (um des
 | Módulo | Escopo | Requisitos | Fase |
 |---|---|---|---|
 | Autenticação e organização | sessão, organização, convites, papéis, auditoria | FR-AUTH-*, FR-USER-001, FR-ACCESS-* | MVP |
-| Prospecção | estimativa de custo, busca em job, mapa, presença digital, proveniência | FR-PROS-001 a FR-PROS-006 | MVP |
+| Prospecção | estimativa de custo, busca em job, mapa, presença digital, proveniência | FR-PROS-001 a FR-PROS-007 | MVP |
 | Leads | importação deduplicada, score, tabela, ciclo de vida | FR-LEAD-001 a FR-LEAD-005 | MVP |
 | Compliance | permissão de contato, opt-out permanente, retenção | FR-COMP-001 a FR-COMP-003 | MVP |
 | Campanhas | elegibilidade, rascunhos por IA, aprovação, agendamento | FR-CAMP-001 a FR-CAMP-003 | MVP |
@@ -200,6 +200,7 @@ Os requisitos são definidos, com prioridade, telas, entidades, endpoints, teste
 - FR-PROS-004 — Resultados em mapa Google com marcadores, seleção, filtros e painel lateral (Deve).
 - FR-PROS-005 — Presença digital sob demanda: Place Details dos selecionados e verificação HTTP própria do site (Deve).
 - FR-PROS-006 — Buscas salvas e histórico de execuções (Pode).
+- FR-PROS-007 — Fonte gratuita OpenStreetMap (`PLACES_PROVIDER=osm`: Nominatim + Overpass), mesma interface do cliente Places; custo 0 com teto diário de chamadas; conteúdo ODbL fora da retenção da Google; dados OSM aparecem em mapa Leaflet com "© OpenStreetMap contributors" (Deve). A regra "dados da Places só em mapa Google" vale só para conteúdo da Google.
 
 **Comportamento:** a prospecção é um módulo do backend (ADR-04), escrito tomando como referência o código do repositório leads-google-automation (grade de pontos e paginação de `places.py`). A busca acontece em duas etapas: `POST /v1/prospecting/estimates` calcula `calls_planned`, SKU e field mask sem chamar o Google; `POST /v1/prospecting/searches` executa a estimativa confirmada em um job BullMQ. A busca inicial pede apenas os campos necessários para mapa e lista; telefone, site, avaliação e contagem de avaliações só são pedidos no Place Details dos candidatos que o usuário selecionar. A verificação do site é uma requisição HTTP própria, com bloqueio de IPs privados e de redirecionamentos para a rede interna.
 
@@ -298,6 +299,7 @@ Os requisitos são definidos, com prioridade, telas, entidades, endpoints, teste
 ### 3.13. Administração (`admin`)
 
 - FR-ADMIN-001 — Configurações da organização: identidade comercial, catálogo de serviços e preços informados por humano, tabela de preços da Places (Deve).
+- FR-ADMIN-003 — Tela Configurações (`/configuracoes`, abas `?tab=`) (Deve): nome do próprio usuário (`PATCH /v1/users/me`), site da organização (`PATCH /v1/organizations/current`, owner/admin) e nome comercial, apresentação e regiões editados no rascunho do agente (FR-ADMIN-002, fonte única, sem segundo cadastro).
 
 **Comportamento:** o catálogo de serviços é a única fonte de preço que o AI Engine recebe (campo `catalog` de `SuggestRequest`). A tabela de preços da Places, mantida por `owner` ou `admin` a partir da tabela oficial vigente, alimenta `estimated_cost`; sem tabela configurada, a estimativa mostra apenas o número de chamadas. Os limites `PROSPECTING_MAX_CALLS_PER_SEARCH` e `PROSPECTING_DAILY_CALL_LIMIT` definem o teto máximo; a organização pode configurar valores menores.
 
@@ -308,6 +310,7 @@ Os requisitos são definidos, com prioridade, telas, entidades, endpoints, teste
 
 - FR-INT-001 — Canal de mensagens via gateway substituível (Deve como interface).
 - FR-INT-002 — Chaves Google separadas: servidor (Places, restrita por IP) e navegador (Maps JavaScript, restrita por referrer) (Deve).
+- FR-INT-003 — Conexão da sessão WhatsApp (Baileys) por QR Code ou código de pareamento (Deve): só owner/admin da organização dona da sessão do gateway; QR e código só em `GET /v1/messaging/whatsapp/pairing` (`Cache-Control: no-store`), nunca em log, banco, Redis ou auditoria; `MESSAGING_PROVIDER=simulated` ou gateway simulado → 409 `REAL_SESSION_DISABLED`; conectar não envia mensagem nem habilita envio.
 
 **Comportamento:** o backend define uma porta `MessagingGateway` com operações de envio e de recebimento normalizado; no MVP técnico existe apenas um adaptador simulado que grava `messaging.delivery_events` sem enviar nada. O provedor real (oficial ou não oficial) depende de ADR-07. A chave de servidor nunca sai do backend; a chave de navegador é a única exposta ao frontend.
 
@@ -921,7 +924,7 @@ O catálogo tem 31 telas, com IDs definidos na [rastreabilidade](rastreabilidade
 
 ### 9.11. Conta e configurações
 
-- **Telas:** SCR-070 (FR-AUTH-003, FR-USER-001, FR-ACCESS-003, FR-ADMIN-001) e SCR-071 (FR-INT-001, FR-INT-002, FR-COMP-001, FR-COMP-002, FR-COMP-003, FR-ADMIN-001).
+- **Telas:** SCR-070 (FR-AUTH-003, FR-USER-001, FR-ACCESS-003, FR-ADMIN-001, FR-ADMIN-003) e SCR-071 (FR-INT-001, FR-INT-002, FR-INT-003, FR-COMP-001, FR-COMP-002, FR-COMP-003, FR-ADMIN-001).
 - **Objetivo:** administrar organização, equipe, perfil, catálogo, limites de custo, integrações e regras de compliance.
 - **Ações:** convidar membro, alterar papel, editar assinatura, manter catálogo e tabela de preços da Places, ver estado das chaves Google e do gateway, consultar supressões e auditoria.
 - **Estados:** vazio no catálogo alertando que a IA não poderá citar preços; carregando por seção; erro `403` explicado quando o papel não permite a alteração.

@@ -27,6 +27,7 @@ import { isMock } from '@/lib/env';
 import { formatDateTime, formatNumber } from '@/lib/format';
 import { newId, useEstimate, useRunSearch } from '../hooks/use-prospecting';
 import { searchFormSchema, type SearchFormValues } from '../schemas/search';
+import { SegmentCombobox } from './segment-combobox';
 
 const RADII = [1, 3, 5, 10, 20, 50];
 
@@ -43,13 +44,17 @@ function EstimateSummary({ estimate }: { estimate: ProspectingEstimate }) {
     <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
       <dt className="text-muted-foreground">Chamadas previstas</dt>
       <dd className="tabular font-semibold">{estimate.calls_planned}</dd>
-      <dt className="text-muted-foreground">SKU</dt>
+      <dt className="text-muted-foreground">
+        {estimate.source === 'openstreetmap' ? 'Fonte' : 'SKU'}
+      </dt>
       <dd>{estimate.sku}</dd>
       <dt className="text-muted-foreground">Custo estimado</dt>
       <dd>
-        {estimate.estimated_cost
-          ? `${new Intl.NumberFormat('pt-BR', { style: 'currency', currency: estimate.estimated_cost.currency }).format(estimate.estimated_cost.amount)} (tabela ${estimate.estimated_cost.price_table_version})`
-          : 'Tabela de preços não configurada pelo admin'}
+        {estimate.source === 'openstreetmap'
+          ? 'Sem custo (OpenStreetMap)'
+          : estimate.estimated_cost
+            ? `${new Intl.NumberFormat('pt-BR', { style: 'currency', currency: estimate.estimated_cost.currency }).format(estimate.estimated_cost.amount)} (tabela ${estimate.estimated_cost.price_table_version})`
+            : 'Tabela de preços não configurada pelo admin'}
       </dd>
       <dt className="text-muted-foreground">Saldo diário</dt>
       <dd>
@@ -122,12 +127,23 @@ export function SearchPanel({
       <form onSubmit={onEstimate} noValidate className="flex flex-col gap-3">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="segment">Segmento</Label>
-          <Input
-            id="segment"
-            aria-invalid={!!errors.segment}
-            aria-describedby="segment-error"
-            {...register('segment')}
+          <Controller
+            control={control}
+            name="segment"
+            render={({ field }) => (
+              <SegmentCombobox
+                id="segment"
+                value={field.value}
+                onChange={field.onChange}
+                onBlur={field.onBlur}
+                invalid={!!errors.segment}
+                describedBy="segment-hint segment-error"
+              />
+            )}
           />
+          <p id="segment-hint" className="text-xs text-muted-foreground">
+            Escolha um nicho sugerido ou digite qualquer outro.
+          </p>
           <FieldError id="segment-error" message={errors.segment?.message} />
         </div>
         <div className="flex flex-col gap-1.5">
@@ -208,9 +224,11 @@ export function SearchPanel({
             <p className="mt-3 text-xs text-muted-foreground">
               {isMock()
                 ? 'Modo demonstração: nenhuma chamada real é feita e os resultados são fictícios.'
-                : simulated
-                  ? 'O servidor está com a Places simulada: a execução gera empresas fictícias, sem chamar o Google e sem custo.'
-                  : 'Executar consome chamadas pagas da Places API dentro do teto acima.'}
+                : estimate.data.source === 'openstreetmap'
+                  ? 'Fonte: OpenStreetMap (dados abertos, sem custo). O teto diário de chamadas continua valendo para não sobrecarregar a API pública.'
+                  : (estimate.data.simulated ?? simulated)
+                    ? 'O servidor está com a Places simulada: a execução gera empresas fictícias, sem chamar o Google e sem custo.'
+                    : 'Executar consome chamadas pagas da Places API dentro do teto acima.'}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button onClick={onConfirm} disabled={runSearch.isPending || runSearch.isSuccess}>

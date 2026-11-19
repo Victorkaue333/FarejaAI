@@ -134,6 +134,11 @@ export function LeadDrawer({
                         Número da Google; expira se o cliente não responder.
                       </span>
                     )}
+                    {lead.contact_address_source === 'OPENSTREETMAP' && (
+                      <span className="block text-xs font-normal text-muted-foreground">
+                        Número do OpenStreetMap (dados abertos).
+                      </span>
+                    )}
                   </dd>
                   <dt className="flex items-center gap-1 text-muted-foreground">
                     <Globe className="size-3.5" aria-hidden="true" /> Site

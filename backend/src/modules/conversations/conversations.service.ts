@@ -32,6 +32,7 @@ import { type Decision, decide } from './decision-engine';
 import { createHandoff, type HandoffInput } from './handoff';
 import { clientFacts, resolveLeadByPhone } from './post-sale';
 import { WhatsAppGatewayChannel } from './whatsapp/whatsapp-gateway.channel';
+import { isOsmPlace } from '../../infra/osm/osm-places.client';
 
 const PLAYBOOK_VERSION = '1';
 const HISTORY_LIMIT = 8;
@@ -165,11 +166,19 @@ export class ConversationsService {
         orderBy: { createdAt: 'desc' },
         select: { contactAddress: true },
       });
+      // OpenStreetMap (ODbL): número não vence nem é apagado pela retenção; rotulado OPENSTREETMAP.
+      const osm = isOsmPlace(lead.company.placeId);
       const phoneExpiry = lead.company.detailsExpiresAt ?? lead.company.expiresAt;
-      const googlePhone = !phoneExpiry || phoneExpiry > new Date() ? lead.company.normalizedPhone : null;
+      const companyPhone = osm || !phoneExpiry || phoneExpiry > new Date() ? lead.company.normalizedPhone : null;
       const address = {
-        contactAddress: known?.contactAddress ?? googlePhone,
-        contactAddressSource: known ? ('CHANNEL' as const) : googlePhone ? ('GOOGLE_PLACES' as const) : null,
+        contactAddress: known?.contactAddress ?? companyPhone,
+        contactAddressSource: known
+          ? ('CHANNEL' as const)
+          : companyPhone
+            ? osm
+              ? ('OPENSTREETMAP' as const)
+              : ('GOOGLE_PLACES' as const)
+            : null,
       };
       const existing = await tx.conversation.findFirst({
         where: { organizationId: actor.organizationId, leadId, state: { not: 'CLOSED' } },

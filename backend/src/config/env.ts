@@ -44,6 +44,13 @@ const EnvSchema = z
      * simulada, para uma chave colada no .env nunca gerar custo sem decisão explícita.
      */
     PLACES_REAL_CALLS_ENABLED: z.enum(['true', 'false']).default('false'),
+    /**
+     * Fonte da prospecção. Ausente = regra antiga (google só com chave + PLACES_REAL_CALLS_ENABLED=true, senão
+     * simulada). `osm` = OpenStreetMap (Nominatim + Overpass), gratuito, ignora a chave do Google.
+     */
+    PLACES_PROVIDER: z.enum(['google', 'osm', 'simulated']).optional(),
+    /** Endpoint Overpass (API pública por padrão; trocar por instância própria se houver volume). */
+    OVERPASS_URL: z.url().default('https://overpass-api.de/api/interpreter'),
     PROSPECTING_MAX_CALLS_PER_SEARCH: z.coerce.number().int().min(1).max(21).default(7),
     PROSPECTING_DAILY_CALL_LIMIT: z.coerce.number().int().min(0).default(50),
     /** Teto de empresas por execução (Text Search devolve no máximo 60 por consulta; 7 pontos × 60). */

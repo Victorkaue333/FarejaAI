@@ -878,7 +878,7 @@ describe('política de dados da Places (retenção)', () => {
     const c = await db.company.findFirstOrThrow({ where: { organizationId: o.org.id, placeId: BOA_MASSA } });
     expect((c.expiresAt!.getTime() - c.fetchedAt!.getTime()) / 3_600_000).toBeCloseTo(24, 3);
     const src = await db.leadSource.findFirstOrThrow({ where: { searchRunId: r1, companyId: c.id } });
-    expect((src.expiresAt.getTime() - src.fetchedAt.getTime()) / 3_600_000).toBeCloseTo(24, 3);
+    expect((src.expiresAt!.getTime() - src.fetchedAt.getTime()) / 3_600_000).toBeCloseTo(24, 3);
     expect(() => loadConfig({ ...process.env, PLACES_CONTENT_TTL_HOURS: '721' })).toThrow(/PLACES_CONTENT_TTL_HOURS/);
   });
 });

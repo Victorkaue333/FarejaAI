@@ -12,11 +12,13 @@ import {
   PLACES_CLIENT,
   PlacesApiError,
   type PlacesClient,
+  type PlacesSource,
   type PlaceSummary,
   SEARCH_FIELD_MASK,
   SEARCH_SKU,
 } from '../../infra/google-places/places.client';
 import { PRISMA, type Db, type Tx } from '../../infra/infra.module';
+import { isOsmPlace, OSM_FIELDS, OSM_REVALIDATE_MS, OSM_SKU } from '../../infra/osm/osm-places.client';
 import { JobRegistry, JobsService } from '../../infra/queue/queue.module';
 import { AuditService } from '../audit/audit.module';
 import type { Actor } from '../auth/auth.decorators';
@@ -106,8 +108,12 @@ const VIEW_WHERE: Record<CandidateView, Prisma.SearchRunResultWhereInput> = {
 const lock = (tx: Tx, key: string) =>
   tx.$queryRaw`SELECT 1 AS ok FROM pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
 
+/** Conteúdo ainda exibível: OSM (ODbL) não vence; o da Google só dentro do prazo. */
+const contentFresh = (c: Company, expiresAt: Date | null, now: Date) =>
+  isOsmPlace(c.placeId) || !expiresAt || expiresAt > now;
+
 function scoreOf(c: Company, now = new Date()) {
-  const fresh = Boolean(c.detailsFetchedAt && (!c.detailsExpiresAt || c.detailsExpiresAt > now));
+  const fresh = Boolean(c.detailsFetchedAt && contentFresh(c, c.detailsExpiresAt, now));
   return scoreV1({
     details: fresh
       ? {
@@ -131,11 +137,12 @@ export function candidateView(
   m: Match & { exclusion: ExclusionReason | null; duplicateOfLeadId?: string | null; simulated: boolean },
   now = new Date(),
 ) {
-  const fresh = !c.expiresAt || c.expiresAt > now;
-  const detailsFresh = Boolean(c.detailsFetchedAt && (!c.detailsExpiresAt || c.detailsExpiresAt > now));
+  const osm = isOsmPlace(c.placeId);
+  const fresh = contentFresh(c, c.expiresAt, now);
+  const detailsFresh = Boolean(c.detailsFetchedAt && contentFresh(c, c.detailsExpiresAt, now));
   const s = scoreOf(c, now);
   return {
-    source: 'google_places' as const,
+    source: osm ? ('openstreetmap' as const) : ('google_places' as const),
     place_id: c.placeId ?? '',
     display_name: fresh ? (c.displayName ?? '') : '',
     formatted_address: fresh ? c.formattedAddress : null,
@@ -144,7 +151,11 @@ export function candidateView(
     business_status: fresh ? c.businessStatus : null,
     fetched_at: (c.fetchedAt ?? c.createdAt).toISOString(),
     expires_at: (c.expiresAt ?? c.createdAt).toISOString(),
-    fields_requested: detailsFresh ? [...SEARCH_FIELD_MASK, ...DETAILS_FIELD_MASK] : [...SEARCH_FIELD_MASK],
+    fields_requested: osm
+      ? [...OSM_FIELDS]
+      : detailsFresh
+        ? [...SEARCH_FIELD_MASK, ...DETAILS_FIELD_MASK]
+        : [...SEARCH_FIELD_MASK],
     details: detailsFresh
       ? {
           website_uri: c.websiteUri,
@@ -174,13 +185,24 @@ export function candidateView(
   };
 }
 
+/** Origem pública da busca: família da fonte + flag de simulada (contrato ProspectingSearch). */
+export interface RunOrigin {
+  simulated: boolean;
+  source: 'google_places' | 'openstreetmap';
+}
+export const originOf = (source: PlacesSource): RunOrigin => ({
+  simulated: source === 'simulated_places',
+  source: source === 'openstreetmap' ? 'openstreetmap' : 'google_places',
+});
+
 /** `simulated`: a execução usou (ou usará) a Places simulada — sem chamada real e sem custo. */
-export function runView(r: SearchRun, simulated: boolean) {
+export function runView(r: SearchRun, origin: RunOrigin) {
   return {
     id: r.id,
     estimate_id: r.id,
     status: r.status ?? 'QUEUED',
-    simulated,
+    simulated: origin.simulated,
+    source: origin.source,
     calls_made: r.callsMade,
     candidates_count: r.candidatesCount,
     new_count: r.newCount,
@@ -239,21 +261,27 @@ export class ProspectingService implements OnModuleInit {
                  WHERE organization_id = $1::uuid AND confirmed_at >= ${DAY_START})::int AS search,
               (SELECT COUNT(*) FROM core.audit_log
                  WHERE organization_id = $1::uuid AND action = 'prospecting.details_fetched'
+                   AND COALESCE(payload->>'place_id', '') NOT LIKE 'osm:%'
                    AND created_at >= ${DAY_START})::int AS details`,
       organizationId,
     );
     return row ?? { search: 0, details: 0 };
   }
 
+  /** Fonte gratuita (OpenStreetMap): sem teto de dinheiro; o teto diário de chamadas continua valendo. */
+  private get free() {
+    return this.places.source === 'openstreetmap';
+  }
+
   /** Teto diário de chamadas ou de dinheiro atingido para a próxima chamada do SKU. */
   private exhausted(l: Limits, used: Usage, sku: string) {
-    return used.search + used.details >= l.daily || overBudget(l.table, used, sku);
+    return used.search + used.details >= l.daily || (!this.free && overBudget(l.table, used, sku));
   }
 
   /** Chamadas de busca restantes hoje: menor entre o teto de chamadas e o que cabe no `daily_budget`. */
   private remainingCalls(l: Limits, used: Usage) {
     const byCalls = Math.max(0, l.daily - used.search - used.details);
-    if (l.table?.daily_budget === undefined) return byCalls;
+    if (this.free || l.table?.daily_budget === undefined) return byCalls;
     let n = 0;
     while (n < byCalls && !overBudget(l.table, { ...used, search: used.search + n }, SEARCH_SKU)) n++;
     return n;
@@ -275,8 +303,9 @@ export class ProspectingService implements OnModuleInit {
     });
   }
 
-  private get contentTtlMs() {
-    return this.config.PLACES_CONTENT_TTL_HOURS * 3_600_000;
+  /** Prazo do conteúdo: Google = PLACES_CONTENT_TTL_HOURS (apagado ao vencer); OSM = revalidação (nunca apagado). */
+  private ttlFor(placeId: string) {
+    return isOsmPlace(placeId) ? OSM_REVALIDATE_MS : this.config.PLACES_CONTENT_TTL_HOURS * 3_600_000;
   }
 
   // --- estimativa e execução ---
@@ -288,8 +317,9 @@ export class ProspectingService implements OnModuleInit {
       this.config.PROSPECTING_MAX_CALLS_PER_SEARCH,
       settings?.maxCallsPerSearch,
     ]);
-    const cost =
-      table && settings?.placesPriceTableVersion
+    const cost = this.free
+      ? { amount: 0, currency: table?.currency ?? 'BRL', price_table_version: 'openstreetmap-sem-custo' }
+      : table && settings?.placesPriceTableVersion
         ? estimateCost(planned, SEARCH_SKU, {
             currency: table.currency,
             version: settings.placesPriceTableVersion,
@@ -306,8 +336,8 @@ export class ProspectingService implements OnModuleInit {
         radiusM: req.radius_m,
         maxCalls: req.max_calls,
         callsPlanned: planned,
-        sku: SEARCH_SKU,
-        fieldMask: [...SEARCH_FIELD_MASK],
+        sku: this.free ? OSM_SKU : SEARCH_SKU,
+        fieldMask: this.free ? [...OSM_FIELDS] : [...SEARCH_FIELD_MASK],
         estimatedCostAmount: cost?.amount ?? null,
         estimatedCostCurrency: cost?.currency ?? null,
         priceTableVersion: cost?.price_table_version ?? null,
@@ -322,7 +352,7 @@ export class ProspectingService implements OnModuleInit {
       field_mask: run.fieldMask,
       estimated_cost: cost,
       daily_budget_remaining_calls: this.remainingCalls(l, used),
-      simulated: this.places.simulated,
+      ...originOf(this.places.source),
       expires_at: run.estimateExpiresAt.toISOString(),
     };
   }
@@ -347,7 +377,12 @@ export class ProspectingService implements OnModuleInit {
         action: 'prospecting.search_confirmed',
         targetType: 'search_run',
         targetId: run.id,
-        payload: { calls_planned: run.callsPlanned, sku: run.sku, simulated: this.places.simulated },
+        payload: {
+          calls_planned: run.callsPlanned,
+          sku: run.sku,
+          simulated: this.places.simulated,
+          source: this.places.source,
+        },
       });
       return tx.searchRun.findUniqueOrThrow({ where: { id: run.id } });
     });
@@ -365,7 +400,7 @@ export class ProspectingService implements OnModuleInit {
       });
       throw new AppError(503, 'QUEUE_UNAVAILABLE', 'Fila de jobs indisponível; tente de novo.');
     }
-    return runView(confirmed, this.places.simulated);
+    return runView(confirmed, originOf(this.places.source));
   }
 
   /** Worker: grade de buscas com tetos → persistência com deduplicação → contagens. */
@@ -375,7 +410,10 @@ export class ProspectingService implements OnModuleInit {
     // RUNNING na entrada = reentrega depois que o worker caiu no meio: não repete chamadas já pagas.
     if (run.status === 'RUNNING') {
       await this.finishInterrupted(run.id, { status: 'RUNNING' });
-      return runView(await this.db.searchRun.findUniqueOrThrow({ where: { id: run.id } }), this.places.simulated);
+      return runView(
+        await this.db.searchRun.findUniqueOrThrow({ where: { id: run.id } }),
+        originOf(this.places.source),
+      );
     }
     // Condicional: a varredura de execuções presas pode ter encerrado esta execução antes.
     const { count: started } = await this.db.searchRun.updateMany({
@@ -409,7 +447,7 @@ export class ProspectingService implements OnModuleInit {
       where: { id: run.id, status: 'RUNNING' },
       data: { ...counts, status, error, finishedAt: new Date() },
     });
-    return runView(await this.db.searchRun.findUniqueOrThrow({ where: { id: run.id } }), this.places.simulated);
+    return runView(await this.db.searchRun.findUniqueOrThrow({ where: { id: run.id } }), originOf(this.places.source));
   }
 
   /**
@@ -420,12 +458,13 @@ export class ProspectingService implements OnModuleInit {
    * (has_website...), score/rules_version, status comercial, *_fetched_at e todo dado do CRM. Telefone e
    * domínio normalizados ficam só em empresa com lead (opt-out, conversa, deduplicação de empresa
    * trabalhada; ponto em aberto no relatório). Idempotente; o worker roda periodicamente.
+   * Conteúdo do OpenStreetMap (place_id `osm:`) é ODbL: nunca é apagado aqui; expires_at só marca revalidação.
    */
   async purgeExpiredPlacesContent() {
     const search = await this.db.$executeRaw`
       UPDATE prospecting.companies SET display_name = NULL, formatted_address = NULL, latitude = NULL,
         longitude = NULL, types = '{}', business_status = NULL, updated_at = now()
-      WHERE expires_at <= now() AND (display_name IS NOT NULL OR formatted_address IS NOT NULL
+      WHERE expires_at <= now() AND place_id NOT LIKE 'osm:%' AND (display_name IS NOT NULL OR formatted_address IS NOT NULL
         OR latitude IS NOT NULL OR longitude IS NOT NULL OR business_status IS NOT NULL OR cardinality(types) > 0)`;
     const details = await this.db.$executeRaw`
       UPDATE prospecting.companies c SET website_uri = NULL, national_phone_number = NULL, rating = NULL,
@@ -440,7 +479,8 @@ export class ProspectingService implements OnModuleInit {
         updated_at = now()
       FROM prospecting.companies c2
         LEFT JOIN prospecting.leads l ON l.organization_id = c2.organization_id AND l.company_id = c2.id
-      WHERE c2.id = c.id AND c.details_expires_at <= now() AND (c.website_uri IS NOT NULL
+      WHERE c2.id = c.id AND c.details_expires_at <= now() AND c.place_id NOT LIKE 'osm:%'
+        AND (c.website_uri IS NOT NULL
         OR c.national_phone_number IS NOT NULL OR c.rating IS NOT NULL OR c.user_rating_count IS NOT NULL
         OR c.photo_count IS NOT NULL
         OR (l.id IS NULL AND (c.normalized_phone IS NOT NULL OR c.normalized_domain IS NOT NULL))
@@ -450,7 +490,7 @@ export class ProspectingService implements OnModuleInit {
       UPDATE prospecting.company_match_reviews r
         SET candidate_data = r.candidate_data - 'display_name' - 'formatted_address', updated_at = now()
       FROM prospecting.companies c
-      WHERE c.id = r.candidate_company_id AND c.expires_at <= now()
+      WHERE c.id = r.candidate_company_id AND c.expires_at <= now() AND c.place_id NOT LIKE 'osm:%'
         AND jsonb_exists_any(r.candidate_data, array['display_name', 'formatted_address'])`;
     // Chaves gravadas em claro antes do hash (mesma fórmula de nameAddressKey).
     const keys = await this.db.$executeRaw`
@@ -538,6 +578,7 @@ export class ProspectingService implements OnModuleInit {
       const identity = resolveIdentity({ byPlaceId: existing, byNameAddress: suspect });
 
       const now = new Date();
+      const expiresAt = new Date(now.getTime() + this.ttlFor(p.id));
       const provisional = scoreV1({
         details: null,
         signals: { hasWebsite: null, websiteIsSocialOnly: null, websiteReachable: null },
@@ -549,7 +590,7 @@ export class ProspectingService implements OnModuleInit {
           score, score_breakdown, rules_version)
         VALUES (${organizationId}::uuid, ${p.id}, ${nak}, ${p.displayName}, ${p.formattedAddress},
           ${p.location?.lat ?? null}::float8, ${p.location?.lng ?? null}::float8, ${p.types}::text[],
-          ${p.businessStatus}, ${now}::timestamptz, ${new Date(now.getTime() + this.contentTtlMs)}::timestamptz,
+          ${p.businessStatus}, ${now}::timestamptz, ${expiresAt}::timestamptz,
           ${provisional.score}, ${JSON.stringify(provisional.breakdown)}::jsonb, ${provisional.rulesVersion})
         ON CONFLICT (organization_id, place_id) DO UPDATE SET
           normalized_name_address_key = EXCLUDED.normalized_name_address_key,
@@ -597,11 +638,11 @@ export class ProspectingService implements OnModuleInit {
             organizationId,
             companyId,
             searchRunId: runId,
-            source: this.places.simulated ? 'simulated_places' : 'google_places',
+            source: this.places.source,
             placeId: p.id,
-            fieldsRequested: [...SEARCH_FIELD_MASK],
+            fieldsRequested: this.free ? [...OSM_FIELDS] : [...SEARCH_FIELD_MASK],
             fetchedAt: now,
-            expiresAt: new Date(now.getTime() + this.contentTtlMs),
+            expiresAt,
           },
         });
       }
@@ -711,19 +752,31 @@ export class ProspectingService implements OnModuleInit {
     return run;
   }
 
-  /** Execução usou a Places simulada? Vem da auditoria da confirmação (append-only), não da config atual. */
-  private async simulatedRuns(ids: string[]) {
+  /**
+   * Origem da execução (simulada? Google ou OpenStreetMap?): vem da auditoria da confirmação (append-only),
+   * não da config atual. Execuções antigas sem `source` no payload eram Google/simulada.
+   */
+  private async runOrigins(ids: string[]) {
     const rows = await this.db.auditLog.findMany({
       where: { action: 'prospecting.search_confirmed', targetType: 'search_run', targetId: { in: ids } },
       select: { targetId: true, payload: true },
     });
-    const byRun = new Map(rows.map((r) => [r.targetId, (r.payload as { simulated?: unknown }).simulated === true]));
-    return (id: string) => byRun.get(id) ?? this.places.simulated;
+    const byRun = new Map(
+      rows.map((r) => {
+        const p = r.payload as { simulated?: unknown; source?: unknown };
+        const origin: RunOrigin = {
+          simulated: p.simulated === true,
+          source: p.source === 'openstreetmap' ? 'openstreetmap' : 'google_places',
+        };
+        return [r.targetId, origin];
+      }),
+    );
+    return (id: string) => byRun.get(id) ?? originOf(this.places.source);
   }
 
   async getRun(actor: Actor, runId: string) {
     const run = await this.confirmedRun(actor.organizationId, runId);
-    return runView(run, (await this.simulatedRuns([run.id]))(run.id));
+    return runView(run, (await this.runOrigins([run.id]))(run.id));
   }
 
   async listRuns(actor: Actor, q: { cursor?: string; limit: number }) {
@@ -734,10 +787,10 @@ export class ProspectingService implements OnModuleInit {
       take: q.limit + 1,
     });
     const items = rows.slice(0, q.limit);
-    const simulated = await this.simulatedRuns(items.map((r) => r.id));
+    const origin = await this.runOrigins(items.map((r) => r.id));
     return {
       items: items.map((r) => ({
-        ...runView(r, simulated(r.id)),
+        ...runView(r, origin(r.id)),
         request: { segment: r.segment, city: r.city, radius_m: r.radiusM, max_calls: r.maxCalls },
       })),
       next_cursor: rows.length > q.limit ? (items.at(-1)?.id ?? null) : null,
@@ -763,7 +816,7 @@ export class ProspectingService implements OnModuleInit {
       include: { suspectedCompany: { select: { lead: { select: { id: true } } } } },
     });
     const now = new Date();
-    const simulated = (await this.simulatedRuns([run.id]))(run.id);
+    const { simulated } = (await this.runOrigins([run.id]))(run.id);
     return {
       items: page.map((r) => {
         const review = reviews.find((v) => v.candidateCompanyId === r.companyId);
@@ -805,18 +858,31 @@ export class ProspectingService implements OnModuleInit {
     });
     if (!company) throw notFound('Candidato');
     const now = new Date();
-    // Details ainda no prazo: não consulta o Google de novo.
+    const osm = isOsmPlace(placeId);
+    // Details ainda no prazo: não consulta o Google de novo (OSM: só revalida depois de 30 dias).
     if (!(company.detailsFetchedAt && company.detailsExpiresAt && company.detailsExpiresAt > now)) {
       const l = await this.limits(org);
       // shortcut: o teto diário dos details é checado antes da chamada sem reserva atômica (ação manual, uma por vez); reservar como na busca se houver uso em lote.
-      if (this.exhausted(l, await this.usedToday(this.db, org), DETAILS_SKU))
+      // OpenStreetMap: detalhes sem custo e fora do teto (uma consulta Overpass por id).
+      if (!osm && this.exhausted(l, await this.usedToday(this.db, org), DETAILS_SKU))
         throw new AppError(429, 'BUDGET_EXCEEDED', 'Teto diário (chamadas ou orçamento) da Places atingido.');
+      // Empresa OSM com o servidor em outra fonte: não manda id do OSM para a Google.
+      if (osm && !this.free)
+        throw new AppError(
+          409,
+          'SOURCE_DISABLED',
+          'Fonte OpenStreetMap desligada (PLACES_PROVIDER); detalhes indisponíveis.',
+        );
       let d;
       try {
         d = await this.places.details(placeId);
       } catch (err) {
         logger.event('warn', 'places_details_failed', { error: (err as Error).message });
-        throw new AppError(503, 'PLACES_UNAVAILABLE', 'Places API indisponível no momento.');
+        throw new AppError(
+          503,
+          'PLACES_UNAVAILABLE',
+          osm ? 'OpenStreetMap (Overpass) indisponível no momento.' : 'Places API indisponível no momento.',
+        );
       }
       if (!d && this.places.simulated) {
         // O FakePlacesClient gera empresas em memória no processo que buscou (worker); a API reidrata
@@ -847,7 +913,7 @@ export class ProspectingService implements OnModuleInit {
           },
           signals: { hasWebsite: Boolean(website), websiteIsSocialOnly: social, websiteReachable: reachable },
         });
-        const expiresAt = new Date(now.getTime() + this.contentTtlMs);
+        const expiresAt = new Date(now.getTime() + this.ttlFor(placeId));
         const updated = await tx.company.update({
           where: { id: company.id },
           data: {
@@ -911,7 +977,12 @@ export class ProspectingService implements OnModuleInit {
           action: 'prospecting.details_fetched',
           targetType: 'company',
           targetId: company.id,
-          payload: { place_id: placeId, simulated: this.places.simulated, website_checked: reachable !== null },
+          payload: {
+            place_id: placeId,
+            simulated: this.places.simulated,
+            source: osm ? 'openstreetmap' : this.places.source,
+            website_checked: reachable !== null,
+          },
         });
       });
     }

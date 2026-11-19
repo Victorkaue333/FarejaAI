@@ -7,7 +7,8 @@ import { logger } from '../../common/logger';
 import { Idempotent } from '../../common/idempotency';
 import { APP_CONFIG, type AppConfig } from '../../config/env';
 import { FakePlacesClient } from '../../infra/google-places/fake-places.client';
-import { HttpPlacesClient, PLACES_CLIENT } from '../../infra/google-places/places.client';
+import { HttpPlacesClient, PLACES_CLIENT, type PlacesClient } from '../../infra/google-places/places.client';
+import { OsmPlacesClient } from '../../infra/osm/osm-places.client';
 import { type Actor, CurrentActor } from '../auth/auth.decorators';
 import { LeadsModule } from '../leads/leads.module';
 import { ProspectingService } from './prospecting.service';
@@ -22,7 +23,8 @@ const SearchRequest = z.strictObject({
 const ConfirmBody = z.object({ estimate_id: z.uuid() });
 const CandidatesQuery = CursorQuery.extend({ view: z.enum(['new', 'previous', 'uncertain']).default('new') });
 const ImportBody = z.object({ place_ids: z.array(z.string().trim().min(1).max(256)).min(1).max(200) });
-const PLACE_ID = /^[A-Za-z0-9_-]{1,256}$/;
+/** place_id da Google/simulada ou do OpenStreetMap (`osm:node/123`; o cliente envia com %2F). */
+const PLACE_ID = /^(?:[A-Za-z0-9_-]{1,256}|osm:(?:node|way|relation)\/\d{1,20})$/;
 
 @Controller('prospecting')
 export class ProspectingController {
@@ -87,12 +89,23 @@ export class ProspectingController {
 
 /**
  * Places real só com chave E PLACES_REAL_CALLS_ENABLED=true; qualquer outro caso = simulada (dev e testes
- * nunca chamam o Google). Loga só o modo, nunca a chave.
+ * nunca chamam o Google). PLACES_PROVIDER=osm usa o OpenStreetMap (gratuito) e ignora a chave; =simulated
+ * força a simulada; =google mantém a mesma trava. Loga só o modo, nunca a chave.
  */
-export function placesClientFor(c: Pick<AppConfig, 'GOOGLE_PLACES_API_KEY' | 'PLACES_REAL_CALLS_ENABLED'>) {
+export function placesClientFor(
+  c: Pick<AppConfig, 'GOOGLE_PLACES_API_KEY' | 'PLACES_REAL_CALLS_ENABLED'> &
+    Partial<Pick<AppConfig, 'PLACES_PROVIDER' | 'OVERPASS_URL'>>,
+): PlacesClient {
+  if (c.PLACES_PROVIDER === 'osm') {
+    logger.event('info', 'places_client', { mode: 'openstreetmap' });
+    return new OsmPlacesClient({ overpassUrl: c.OVERPASS_URL });
+  }
   const key = c.GOOGLE_PLACES_API_KEY?.trim();
-  const real = Boolean(key) && c.PLACES_REAL_CALLS_ENABLED === 'true';
-  if (key && !real) logger.event('warn', 'places_key_ignored', { reason: 'PLACES_REAL_CALLS_ENABLED!=true' });
+  const real = c.PLACES_PROVIDER !== 'simulated' && Boolean(key) && c.PLACES_REAL_CALLS_ENABLED === 'true';
+  if (key && !real)
+    logger.event('warn', 'places_key_ignored', {
+      reason: c.PLACES_PROVIDER === 'simulated' ? 'PLACES_PROVIDER=simulated' : 'PLACES_REAL_CALLS_ENABLED!=true',
+    });
   logger.event('info', 'places_client', { mode: real ? 'real' : 'simulated' });
   return real ? new HttpPlacesClient(key!) : new FakePlacesClient();
 }

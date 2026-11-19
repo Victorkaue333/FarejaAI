@@ -89,7 +89,13 @@ export async function runGridSearch(
       if (err instanceof Stop) throw err;
       // Geocodificação falhou: 1 busca por texto puro (como o places.py).
     }
-    const tiles = (center ? buildGrid(center.lat, center.lng, req.radiusM) : [null]).map((p) => ({
+    // OpenStreetMap: uma consulta Overpass no raio inteiro já cobre a área (os 6 pontos seriam repetidos).
+    const grid = center
+      ? client.source === 'openstreetmap'
+        ? [[center.lat, center.lng, req.radiusM] as GridPoint]
+        : buildGrid(center.lat, center.lng, req.radiusM)
+      : [null];
+    const tiles = grid.map((p) => ({
       bias: p ? { lat: p[0], lng: p[1], radiusM: p[2] } : null,
       token: null as string | null,
       done: false,
@@ -97,7 +103,9 @@ export async function runGridSearch(
     for (let page = 0; page < MAX_PAGES_PER_TILE; page++) {
       for (const t of tiles) {
         if (t.done || found.size >= max) continue;
-        const res = await call(() => client.searchText({ textQuery, bias: t.bias, pageToken: t.token }));
+        const res = await call(() =>
+          client.searchText({ textQuery, segment: req.segment, bias: t.bias, pageToken: t.token }),
+        );
         for (const p of res.places) if (!found.has(p.id) && found.size < max) found.set(p.id, p);
         t.token = res.nextPageToken;
         t.done = !t.token;

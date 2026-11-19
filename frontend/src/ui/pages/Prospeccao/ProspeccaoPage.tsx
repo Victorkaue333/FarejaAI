@@ -4,7 +4,16 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { motion } from 'motion/react';
-import { Building2, CheckCircle2, FlaskConical, Flame, Globe, Layers, Users } from 'lucide-react';
+import {
+  Building2,
+  CheckCircle2,
+  FlaskConical,
+  Flame,
+  Globe,
+  Layers,
+  MapPinned,
+  Users,
+} from 'lucide-react';
 import { DataTable } from '@/components/app/data-table';
 import { InitialsAvatar } from '@/components/app/initials-avatar';
 import { KpiCard } from '@/components/app/kpi-card';
@@ -44,6 +53,8 @@ import {
 import { canContact } from '@/features/prospeccao/lib/eligibility';
 import {
   cityOf,
+  isGooglePlacesContent,
+  isOsmCandidate,
   isSimulatedPlace,
   nicheLabel,
   POTENTIAL_SCORE,
@@ -126,8 +137,10 @@ export function ProspeccaoPage() {
   const openCandidate = items.find((c) => c.place_id === openId) ?? null;
   // Places simulada do backend: empresas fictícias, não é conteúdo do Google.
   const simulated = items.length > 0 && items.every(isSimulatedPlace);
-  // FR-PROS-004: no modo api, dado real da Places só aparece junto do mapa Google.
-  const placesBlocked = !isMock() && !hasMapsKey() && items.length > 0 && !simulated;
+  // Fonte da execução (campo do contrato): OpenStreetMap = dados abertos, sem custo, mapa Leaflet.
+  const osm = run.data?.source === 'openstreetmap' || items.some(isOsmCandidate);
+  // FR-PROS-004: no modo api, conteúdo real da Google só aparece junto do mapa Google; OSM aparece sempre.
+  const placesBlocked = !isMock() && !hasMapsKey() && items.some(isGooglePlacesContent);
 
   const changeView = (next: CandidateView) => {
     setView(next);
@@ -234,11 +247,12 @@ export function ProspeccaoPage() {
             candidates={placesBlocked ? [] : filtered}
             selectedId={openId}
             onSelect={setOpenId}
+            osm={osm}
           />
         </div>
       </div>
 
-      {(run.data || simulated) && (
+      {(run.data || simulated || osm) && (
         <div className="flex flex-col gap-3">
           {run.data && (
             // Sem total conhecido de antemão: status e contadores reais do run, sem porcentagem.
@@ -256,12 +270,28 @@ export function ProspeccaoPage() {
               stage={run.data.error ?? undefined}
               counters={[
                 {
-                  label: simulated ? 'Chamadas simuladas, sem custo' : 'Chamadas usadas',
+                  label: simulated
+                    ? 'Chamadas simuladas, sem custo'
+                    : osm
+                      ? 'Chamadas à API pública, sem custo'
+                      : 'Chamadas usadas',
                   value: formatNumber(run.data.calls_made),
                 },
                 { label: 'Empresas encontradas', value: formatNumber(run.data.candidates_count) },
               ]}
             />
+          )}
+          {osm && !simulated && (
+            <p
+              data-testid="osm-source"
+              className="flex items-start gap-2 rounded-lg border border-border bg-tint-info px-3 py-2 text-sm"
+            >
+              <MapPinned className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <span>
+                <strong>Fonte: OpenStreetMap (dados abertos, sem custo).</strong> Cobertura menor
+                que a do Google e sem nota ou avaliações; dados © OpenStreetMap contributors (ODbL).
+              </span>
+            </p>
           )}
           {simulated && (
             <p className="flex items-start gap-2 rounded-lg border border-dashed border-border-strong bg-tint-highlight px-3 py-2 text-sm">

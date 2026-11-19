@@ -94,11 +94,13 @@ describe('estimativa', () => {
 function stubClient(
   pages: (req: SearchTextRequest, n: number) => { ids: string[]; next: string | null },
   center = true,
+  source: PlacesClient['source'] = 'simulated_places',
 ) {
   const calls: SearchTextRequest[] = [];
   let geocodes = 0;
   const client: PlacesClient = {
-    simulated: true,
+    simulated: source === 'simulated_places',
+    source,
     geocode: () => {
       geocodes++;
       return Promise.resolve(center ? { lat: -8.05, lng: -34.9 } : null);
@@ -188,5 +190,12 @@ describe('execução da grade com tetos', () => {
     const r = await runGridSearch(s.client, req, unlimited);
     expect(r).toMatchObject({ error: 'Places API 403: chave inválida', stopped: null });
     expect(r.places.map((p) => p.id)).toEqual(['p1']);
+  });
+  it('OpenStreetMap: 1 geocode + 1 consulta no raio inteiro (sem os 6 pontos repetidos) e o segmento puro', async () => {
+    const s = stubClient(() => ({ ids: ['osm:node/1', 'osm:way/2'], next: null }), true, 'openstreetmap');
+    const r = await runGridSearch(s.client, req, unlimited);
+    expect(r.calls).toBe(2);
+    expect(s.calls).toHaveLength(1);
+    expect(s.calls[0]).toMatchObject({ segment: 'padaria', bias: { lat: -8.05, lng: -34.9, radiusM: 10000 } });
   });
 });

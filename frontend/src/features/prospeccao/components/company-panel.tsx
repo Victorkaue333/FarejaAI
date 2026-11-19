@@ -27,7 +27,13 @@ import { formatDateTime } from '@/lib/format';
 import { matchConfidenceLabel, matchMethodLabel, prospectingStatusLabel } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 import { canContact } from '../lib/eligibility';
-import { isScoreProvisional, isSimulatedPlace, nicheLabel, siteStatus } from '../lib/display';
+import {
+  isOsmCandidate,
+  isScoreProvisional,
+  isSimulatedPlace,
+  nicheLabel,
+  siteStatus,
+} from '../lib/display';
 
 export function CompanyPanel({
   candidate,
@@ -49,6 +55,7 @@ export function CompanyPanel({
   const imported = candidate.prospecting_status === 'NEW' && !!candidate.duplicate_of_lead_id;
   const provisional = isScoreProvisional(candidate);
   const simulated = isSimulatedPlace(candidate) || candidate.place_id.startsWith('ficticio');
+  const osm = isOsmCandidate(candidate);
 
   return (
     <div className="flex flex-col gap-4">
@@ -137,7 +144,9 @@ export function CompanyPanel({
             <Phone className="size-4" aria-hidden="true" /> Telefone
           </dt>
           <dd className="tabular">
-            {candidate.details?.national_phone_number ?? 'não consultado'}
+            {candidate.details
+              ? (candidate.details.national_phone_number ?? 'não informado')
+              : 'não consultado'}
           </dd>
           <dt className="flex items-center gap-1.5 text-muted-foreground">
             <Star className="size-4" aria-hidden="true" /> Avaliações
@@ -145,15 +154,19 @@ export function CompanyPanel({
           <dd>
             {candidate.details?.rating != null
               ? `${candidate.details.rating.toLocaleString('pt-BR')} (${candidate.details.user_rating_count ?? 0})`
-              : 'não consultado'}
+              : osm
+                ? 'o OpenStreetMap não tem avaliações'
+                : 'não consultado'}
           </dd>
         </dl>
         {!candidate.details && (
           <div className="mt-3 rounded-md bg-subtle p-2.5 text-xs">
             <p>
-              {simulated
-                ? 'Places simulada: a consulta de detalhes gera dados fictícios, sem chamar o Google e sem custo.'
-                : 'Place Details é uma chamada paga por empresa e só é feita para empresas selecionadas (FR-PROS-005).'}
+              {osm
+                ? 'OpenStreetMap: a consulta de detalhes (telefone, site) é sem custo e não conta no teto diário.'
+                : simulated
+                  ? 'Places simulada: a consulta de detalhes gera dados fictícios, sem chamar o Google e sem custo.'
+                  : 'Place Details é uma chamada paga por empresa e só é feita para empresas selecionadas (FR-PROS-005).'}
             </p>
             <Button
               size="sm"
@@ -163,7 +176,7 @@ export function CompanyPanel({
               disabled={fetchingDetails}
             >
               {fetchingDetails && <Spinner decorative />}
-              Buscar detalhes ({simulated ? '1 chamada simulada' : '1 chamada'})
+              Buscar detalhes ({osm ? 'sem custo' : simulated ? '1 chamada simulada' : '1 chamada'})
             </Button>
           </div>
         )}
@@ -175,10 +188,16 @@ export function CompanyPanel({
         </h3>
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
           <dt className="text-muted-foreground">Fonte</dt>
-          <dd>{simulated ? 'Places simulada (empresa fictícia)' : 'Google Places'}</dd>
+          <dd>
+            {osm
+              ? 'OpenStreetMap (dados abertos, sem custo) · © OpenStreetMap contributors, ODbL'
+              : simulated
+                ? 'Places simulada (empresa fictícia)'
+                : 'Google Places'}
+          </dd>
           <dt className="text-muted-foreground">Coletado em</dt>
           <dd>{formatDateTime(candidate.fetched_at)}</dd>
-          <dt className="text-muted-foreground">Expira em</dt>
+          <dt className="text-muted-foreground">{osm ? 'Revalidar em' : 'Expira em'}</dt>
           <dd>{formatDateTime(candidate.expires_at)}</dd>
           <dt className="text-muted-foreground">Campos</dt>
           <dd className="break-all">{candidate.fields_requested.join(', ')}</dd>

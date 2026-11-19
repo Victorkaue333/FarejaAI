@@ -7,8 +7,8 @@
   "additionalProperties": false,
   "required": ["source", "place_id", "display_name", "fetched_at", "expires_at", "fields_requested", "signals", "score", "score_breakdown", "rules_version", "prospecting_status", "exclusion_reason", "match"],
   "properties": {
-    "source": { "const": "google_places" },
-    "place_id": { "type": "string", "minLength": 1, "description": "Identificador estável da Places API; chave de deduplicação por organização." },
+    "source": { "type": "string", "enum": ["google_places", "openstreetmap"], "description": "Fonte do dado. google_places = Places API (ou simulada, ver simulated); openstreetmap = dados abertos (ODbL, sem custo, sem nota/avaliações/fotos; exige atribuição \"© OpenStreetMap contributors\"). Valor openstreetmap adicionado em 2026-11-18 (aditivo)." },
+    "place_id": { "type": "string", "minLength": 1, "description": "Identificador estável da fonte; chave de deduplicação por organização. Google: place_id da Places API. OpenStreetMap: osm:node/<id>, osm:way/<id> ou osm:relation/<id> (enviar codificado na rota de detalhes, %2F)." },
     "display_name": { "type": "string" },
     "formatted_address": { "type": ["string", "null"] },
     "location": {
@@ -23,7 +23,7 @@
     "types": { "type": "array", "items": { "type": "string" } },
     "business_status": { "type": ["string", "null"] },
     "fetched_at": { "type": "string", "format": "date-time" },
-    "expires_at": { "type": "string", "format": "date-time" },
+    "expires_at": { "type": "string", "format": "date-time", "description": "Google: fim do prazo de retenção (conteúdo some depois). OpenStreetMap: só marca a revalidação (30 dias); o conteúdo não é apagado." },
     "fields_requested": {
       "type": "array",
       "description": "Field mask exata usada na chamada que produziu os dados (auditoria de custo).",

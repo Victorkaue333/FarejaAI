@@ -106,15 +106,27 @@ export function scoreV1({ details: d, signals: s }: ScoreInput) {
       { rule: 'HAS_PHONE', points: 0, reason: NA },
     );
   } else {
+    // Fonte sem o dado (ex.: OpenStreetMap não tem nota/avaliações/fotos): 0 ponto e o motivo diz isso, sem inventar valor.
+    const NO_DATA = 'sem dado na fonte';
     const reviews = d.userRatingCount ?? 0;
-    if (reviews > 50) breakdown.push({ rule: 'REVIEWS_HIGH', points: 40, reason: `${reviews} avaliações (> 50)` });
+    if (d.userRatingCount === null && d.rating === null)
+      breakdown.push({ rule: 'REVIEWS', points: 0, reason: `avaliações: ${NO_DATA}` });
+    else if (reviews > 50) breakdown.push({ rule: 'REVIEWS_HIGH', points: 40, reason: `${reviews} avaliações (> 50)` });
     else if (reviews > 10)
       breakdown.push({ rule: 'REVIEWS_MEDIUM', points: 20, reason: `${reviews} avaliações (> 10)` });
     else breakdown.push({ rule: 'REVIEWS', points: 0, reason: `${reviews} avaliações (≤ 10)` });
     const rating = d.rating ?? 0;
-    breakdown.push({ rule: 'RATING_GOOD', points: rating >= 4 ? 20 : 0, reason: `nota ${rating} (meta ≥ 4,0)` });
+    breakdown.push({
+      rule: 'RATING_GOOD',
+      points: rating >= 4 ? 20 : 0,
+      reason: d.rating === null ? `nota: ${NO_DATA}` : `nota ${rating} (meta ≥ 4,0)`,
+    });
     const photos = d.photoCount ?? 0;
-    breakdown.push({ rule: 'PHOTOS', points: photos > 2 ? 20 : 0, reason: `${photos} fotos (meta > 2)` });
+    breakdown.push({
+      rule: 'PHOTOS',
+      points: photos > 2 ? 20 : 0,
+      reason: d.photoCount === null ? `fotos: ${NO_DATA}` : `${photos} fotos (meta > 2)`,
+    });
     // Presença do telefone, não validade (comportamento fixado no golden do repositório de referência).
     const phone = Boolean(d.phone?.trim());
     breakdown.push({ rule: 'HAS_PHONE', points: phone ? 20 : 0, reason: phone ? 'telefone presente' : 'sem telefone' });

@@ -80,6 +80,8 @@ services:
       GOOGLE_PLACES_API_KEY: ${GOOGLE_PLACES_API_KEY:-}
       # Trava da Places real: só a chave não basta (places.md §0).
       PLACES_REAL_CALLS_ENABLED: ${PLACES_REAL_CALLS_ENABLED:-false}
+      PLACES_PROVIDER: ${PLACES_PROVIDER:-}
+      OVERPASS_URL: ${OVERPASS_URL:-https://overpass-api.de/api/interpreter}
       PLACES_CONTENT_TTL_HOURS: ${PLACES_CONTENT_TTL_HOURS:-24}
       PROSPECTING_MAX_CALLS_PER_SEARCH: ${PROSPECTING_MAX_CALLS_PER_SEARCH:-8}
       PROSPECTING_MAX_RESULTS_PER_SEARCH: ${PROSPECTING_MAX_RESULTS_PER_SEARCH:-80}
@@ -210,7 +212,7 @@ services:
     depends_on:
       redis: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3100/health"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3102/health"]
       interval: 10s
       timeout: 3s
       retries: 6

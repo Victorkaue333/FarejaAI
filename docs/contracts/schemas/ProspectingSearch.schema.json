@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://fareja.ai/contracts/v1/ProspectingSearch.schema.json",
   "title": "ProspectingSearch",
-  "description": "Busca de prospecção em duas etapas: estimativa (sem chamada ao Google) e execução confirmada em job. Valores monetários vêm da tabela de preços configurada pelo admin a partir da tabela oficial; o contrato não fixa preços.",
+  "description": "Busca de prospecção em duas etapas: estimativa (sem chamada à fonte) e execução confirmada em job. Fonte: Google Places (paga) ou OpenStreetMap (gratuita), conforme PLACES_PROVIDER. Valores monetários vêm da tabela de preços configurada pelo admin a partir da tabela oficial; o contrato não fixa preços.",
   "$defs": {
     "request": {
       "type": "object",
@@ -38,6 +38,7 @@
         },
         "daily_budget_remaining_calls": { "type": ["integer", "null"], "minimum": 0 },
         "simulated": { "type": "boolean", "description": "true quando a busca usará a Places simulada (sem chave): sem chamada real e sem custo." },
+        "source": { "type": "string", "enum": ["google_places", "openstreetmap"], "description": "Fonte que a execução usará (PLACES_PROVIDER). openstreetmap: sem custo (estimated_cost.amount = 0), teto diário de chamadas continua valendo. Aditivo (2026-11-18)." },
         "expires_at": { "type": "string", "format": "date-time" }
       }
     },
@@ -55,6 +56,7 @@
         "filtered_count": { "type": "integer", "minimum": 0, "description": "Empresas já prospectadas, removidas da lista padrão." },
         "uncertain_count": { "type": "integer", "minimum": 0, "description": "Possíveis duplicatas aguardando revisão humana." },
         "simulated": { "type": "boolean", "description": "true quando a execução usou a Places simulada." },
+        "source": { "type": "string", "enum": ["google_places", "openstreetmap"], "description": "Fonte usada pela execução (gravada na confirmação). Aditivo (2026-11-18)." },
         "filtered_by_reason": {
           "type": "object",
           "additionalProperties": { "type": "integer", "minimum": 0 },

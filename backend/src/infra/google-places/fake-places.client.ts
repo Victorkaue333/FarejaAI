@@ -248,6 +248,7 @@ const toSummary = (b: FakeBusiness): PlaceSummary => ({
 /** Determinística: mesma consulta → mesmas páginas; o locationBias não muda o resultado. */
 export class FakePlacesClient implements PlacesClient {
   readonly simulated = true;
+  readonly source = 'simulated_places' as const;
   private readonly byId = new Map<string, FakeBusiness>(FAKE_BUSINESSES.map((b) => [b.id, b]));
 
   geocode(text: string): Promise<LatLng | null> {

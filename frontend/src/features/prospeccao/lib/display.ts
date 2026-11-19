@@ -17,6 +17,36 @@ const NICHES: Record<string, string> = {
   real_estate_agency: 'Imobiliária',
   florist: 'Floricultura',
   supermarket: 'Supermercado',
+  // Valores de tag do OpenStreetMap (amenity/shop/office/...).
+  dentist: 'Dentista',
+  doctors: 'Clínica médica',
+  clinic: 'Clínica',
+  physiotherapist: 'Fisioterapia',
+  psychotherapist: 'Psicologia',
+  veterinary: 'Veterinária',
+  pet: 'Pet shop',
+  hairdresser: 'Salão/barbearia',
+  beauty: 'Estética',
+  fitness_centre: 'Academia',
+  lawyer: 'Advocacia',
+  accountant: 'Contabilidade',
+  estate_agent: 'Imobiliária',
+  architect: 'Arquitetura',
+  construction_company: 'Construtora',
+  carpenter: 'Marcenaria',
+  pharmacy: 'Farmácia',
+  optician: 'Ótica',
+  cafe: 'Cafeteria',
+  fast_food: 'Lanchonete',
+  bar: 'Bar',
+  hotel: 'Hotel',
+  guest_house: 'Pousada',
+  school: 'Escola',
+  language_school: 'Escola de idiomas',
+  clothes: 'Loja de roupas',
+  events_venue: 'Eventos',
+  car_wash: 'Lava-jato',
+  car_parts: 'Autopeças',
 };
 
 // Tipos genéricos da Places que não dizem o nicho.
@@ -42,6 +72,14 @@ export const cityOf = (c: Pick<LeadCandidate, 'formatted_address'>) => {
 export const isSimulatedPlace = (c: Pick<LeadCandidate, 'place_id'>) =>
   c.place_id.startsWith('sim_');
 
+/** Dado do OpenStreetMap (dados abertos, sem custo): vem do campo `source` do contrato. */
+export const isOsmCandidate = (c: Pick<LeadCandidate, 'source'>) => c.source === 'openstreetmap';
+
+/** Conteúdo real da Google: só ele exige o mapa Google com atribuição (termos da Places API). */
+export const isGooglePlacesContent = (
+  c: Pick<LeadCandidate, 'source' | 'place_id' | 'simulated'>,
+) => c.source === 'google_places' && !c.simulated && !isSimulatedPlace(c);
+
 /** Score ainda sem Place Details (avaliações, nota, fotos, telefone): a UI rotula como provisório. */
 export const isScoreProvisional = (c: Pick<LeadCandidate, 'score_is_provisional' | 'details'>) =>
   c.score_is_provisional === true || c.details == null;
@@ -59,7 +97,7 @@ export function siteStatus(c: LeadCandidate): {
       label: 'Não verificado',
       tone: 'muted',
       icon: HelpCircle,
-      detail: 'Ainda não verificado: depende da consulta de detalhes (Place Details).',
+      detail: 'Ainda não verificado: depende da consulta de detalhes da empresa.',
     };
   if (!s.has_website)
     return {

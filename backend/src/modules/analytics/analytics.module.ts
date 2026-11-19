@@ -188,7 +188,7 @@ export class AnalyticsController {
         WITH ${bounds(p)}
         SELECT coalesce(
                  nullif(btrim(sr.segment), ''),
-                 CASE WHEN co.expires_at IS NULL OR co.expires_at > now() THEN (
+                 CASE WHEN co.expires_at IS NULL OR co.expires_at > now() OR co.place_id LIKE 'osm:%' THEN (
                    SELECT t FROM unnest(co.types) AS t WHERE t NOT IN ('point_of_interest', 'establishment') LIMIT 1
                  ) END
                ) AS niche,

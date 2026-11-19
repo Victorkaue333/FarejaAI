@@ -53,6 +53,7 @@ As permissões são aplicadas no backend e isoladas por organização (FR-ACCESS
 | FR-PROS-004 | Resultados em mapa Google com marcadores, seleção, filtros e painel lateral | Deve |
 | FR-PROS-005 | Presença digital sob demanda: Place Details dos selecionados + verificação HTTP própria do site | Deve |
 | FR-PROS-006 | Buscas salvas e histórico de execuções | Pode |
+| FR-PROS-007 | Fonte gratuita OpenStreetMap (dados abertos, sem custo) até haver faturamento na Google; mapa Leaflet com atribuição (decisão do Victor, 2026-11-18) | Deve |
 | FR-LEAD-001 | Importar candidatos como leads, deduplicando por `place_id` na organização | Deve |
 | FR-LEAD-002 | Score explicável com regras versionadas; ausência de site é sinal, não filtro | Deve |
 | FR-LEAD-003 | Tabela de leads com tags, notas, filtros e ordenação | Deve |
@@ -81,8 +82,10 @@ As permissões são aplicadas no backend e isoladas por organização (FR-ACCESS
 | FR-STUDIO-001 | Instanciar template próprio/licenciado e exportar código | Pós-MVP |
 | FR-STUDIO-002 | Associar oportunidade ganha a um template, criando o projeto do cliente (sem editor) | Deve |
 | FR-ADMIN-001 | Configurações da organização: identidade comercial, catálogo de serviços e preços informados por humano, tabela de preços da Places | Deve |
+| FR-ADMIN-003 | Tela Configurações: perfil (nome), empresa (site, nome comercial, apresentação e regiões no contexto do agente), catálogo comercial e WhatsApp | Deve |
 | FR-INT-001 | Canal de mensagens via gateway substituível | Deve (interface) |
 | FR-INT-002 | Chaves Google: servidor (Places, restrita por IP) e navegador (Maps JS, restrita por referrer) | Deve |
+| FR-INT-003 | Conexão da sessão WhatsApp (Baileys) por QR Code ou código de pareamento, só pelo dono/admin, sem enviar mensagem | Deve |
 | FR-EVT-001 | Outbox de eventos de domínio e jobs BullMQ idempotentes | Deve |
 | FR-SRCH-001 | Busca global em leads, oportunidades e conversas | Pode |
 | FR-ANALYTICS-001 | Painel com métricas derivadas de eventos reais | Deve |

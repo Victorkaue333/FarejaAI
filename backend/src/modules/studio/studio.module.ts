@@ -6,6 +6,7 @@ import { AppError, notFound } from '../../common/errors';
 import { CursorQuery, zp } from '../../common/http';
 import { Idempotent } from '../../common/idempotency';
 import { PRISMA, type Db } from '../../infra/infra.module';
+import { isOsmPlace } from '../../infra/osm/osm-places.client';
 import { AuditService } from '../audit/audit.module';
 import { type Actor, CurrentActor } from '../auth/auth.decorators';
 
@@ -70,7 +71,7 @@ export class StudioController {
     return this.db.$transaction(async (tx) => {
       const opp = await tx.opportunity.findFirst({
         where: { id: b.opportunity_id, organizationId: actor.organizationId },
-        include: { lead: { include: { company: { select: { displayName: true, expiresAt: true } } } } },
+        include: { lead: { include: { company: { select: { displayName: true, expiresAt: true, placeId: true } } } } },
       });
       if (!opp) throw notFound('Oportunidade');
       if (opp.stage !== 'WON')
@@ -100,7 +101,8 @@ export class StudioController {
           // Nome da Places só se ainda no prazo (política de retenção); senão o título da oportunidade (dado do CRM).
           companyName:
             b.company_name ??
-            (opp.lead.company.expiresAt && opp.lead.company.expiresAt > new Date()
+            (isOsmPlace(opp.lead.company.placeId) ||
+            (opp.lead.company.expiresAt && opp.lead.company.expiresAt > new Date())
               ? opp.lead.company.displayName
               : null) ??
             opp.title,

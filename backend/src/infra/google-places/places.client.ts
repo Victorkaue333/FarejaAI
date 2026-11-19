@@ -56,6 +56,8 @@ export interface PlaceDetails extends PlaceSummary {
 }
 export interface SearchTextRequest {
   textQuery: string;
+  /** Segmento puro (sem " em cidade"); o cliente OpenStreetMap mapeia para tags, a Google ignora. */
+  segment?: string;
   /** Círculo de locationBias (centro + raio em metros); nulo = texto puro. */
   bias?: (LatLng & { radiusM: number }) | null;
   pageToken?: string | null;
@@ -65,9 +67,13 @@ export interface SearchPage {
   nextPageToken: string | null;
 }
 
+/** Proveniência gravada em lead_sources.source. */
+export type PlacesSource = 'google_places' | 'simulated_places' | 'openstreetmap';
+
 export interface PlacesClient {
   /** true = dados fictícios (FakePlacesClient); a UI deve rotular. */
   readonly simulated: boolean;
+  readonly source: PlacesSource;
   geocode(text: string): Promise<LatLng | null>;
   searchText(req: SearchTextRequest): Promise<SearchPage>;
   details(placeId: string): Promise<PlaceDetails | null>;
@@ -140,6 +146,7 @@ export interface HttpPlacesOptions {
  */
 export class HttpPlacesClient implements PlacesClient {
   readonly simulated = false;
+  readonly source = 'google_places' as const;
   private readonly fetch: typeof fetch;
   private readonly sleep: (ms: number) => Promise<unknown>;
   private readonly attempts: number;

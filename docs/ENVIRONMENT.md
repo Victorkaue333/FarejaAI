@@ -24,9 +24,11 @@ Variáveis de autenticação de usuário (segredo de sessão, credenciais de pro
 | `REDIS_URL` | `.env` | backend, worker | sim | `redis://redis:6379/0` | filas BullMQ e cache |
 | `AI_ENGINE_URL` | `.env` | backend, worker | sim | `http://ai-engine:8000` | só na rede interna Docker |
 | `AI_INTERNAL_TOKEN` | `.env` e `ai_engine/.env` | backend, worker, ai-engine | sim | `<gerado localmente>` | mesmo valor nos dois arquivos; ver runbook abaixo |
+| `PLACES_PROVIDER` | `.env` | backend, worker | não | vazio | `osm` = OpenStreetMap (Nominatim + Overpass), gratuito e sem chave, ignora a chave do Google; `google` = Places com a mesma trava; `simulated` = fictícia; vazio = regra antiga (FR-PROS-007) |
+| `OVERPASS_URL` | `.env` | backend, worker | não | `https://overpass-api.de/api/interpreter` | endpoint Overpass; trocar por instância própria se o volume crescer |
 | `GOOGLE_PLACES_API_KEY` | `.env` | backend, worker | só para busca real | vazio | chave de servidor; testes usam Places mockada |
 | `PLACES_REAL_CALLS_ENABLED` | `.env` | backend, worker | não | `false` | trava da Places real: só com chave **e** `true` (Fase 1.3, `places.md` §0) |
-| `PLACES_CONTENT_TTL_HOURS` | `.env` | backend, worker | não | `24` | prazo do conteúdo da Places (máx. 720); job de retenção apaga o vencido |
+| `PLACES_CONTENT_TTL_HOURS` | `.env` | backend, worker | não | `24` | prazo do conteúdo da Places (máx. 720); job de retenção apaga o vencido. Não vale para o OpenStreetMap (ODbL): conteúdo `osm:` fica, revalidado em 30 dias |
 | `PROSPECTING_MAX_CALLS_PER_SEARCH` | `.env` | backend | sim | `8` | teto por busca (8 = geocode + 1ª página dos 7 pontos); o contrato aceita no máximo 21 |
 | `PROSPECTING_MAX_RESULTS_PER_SEARCH` | `.env` | backend, worker | não | `80` | teto de resultados (1–420), aplicado antes de gastar mais páginas |
 | `PROSPECTING_DAILY_CALL_LIMIT` | `.env` | backend, worker | sim | `50` | teto diário por organização (FR-PROS-002) |
@@ -56,6 +58,8 @@ DATABASE_URL=postgresql://fareja:<senha-local>@postgres:5432/fareja
 REDIS_URL=redis://redis:6379/0
 AI_ENGINE_URL=http://ai-engine:8000
 AI_INTERNAL_TOKEN=
+PLACES_PROVIDER=
+OVERPASS_URL=https://overpass-api.de/api/interpreter
 GOOGLE_PLACES_API_KEY=
 PLACES_REAL_CALLS_ENABLED=false
 PLACES_CONTENT_TTL_HOURS=24

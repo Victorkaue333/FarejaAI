@@ -52,7 +52,7 @@ export const wire = {
     contact: opt(
       z.object({
         is_simulated: z.boolean().nullish(),
-        address_source: z.enum(['GOOGLE_PLACES', 'CHANNEL']).nullish(),
+        address_source: z.enum(['GOOGLE_PLACES', 'CHANNEL', 'OPENSTREETMAP']).nullish(),
       }),
     ),
     confirmed_name: opt(text),
