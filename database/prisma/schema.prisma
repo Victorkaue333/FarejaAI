@@ -216,9 +216,11 @@ enum Channel {
 /// Origem do contact_address da conversa (ADR-04, complemento 2). GOOGLE_PLACES = copiado da empresa
 /// (conteúdo da Google): expira com ela enquanto o cliente não responder. CHANNEL = o próprio cliente
 /// escreveu no canal (evento de entrada) ou já respondeu na conversa: dado próprio do CRM.
+/// OPENSTREETMAP = copiado de empresa do OpenStreetMap (ODbL): não vence nem é apagado pela retenção.
 enum ContactAddressSource {
   GOOGLE_PLACES
   CHANNEL
+  OPENSTREETMAP
 
   @@map("contact_address_source")
   @@schema("messaging")
@@ -469,6 +471,8 @@ model Organization {
   name           String
   /// Identidade comercial usada nas mensagens.
   commercialName String?  @map("commercial_name")
+  /// Site da empresa (http/https, até 2048), editado em Configurações → Empresa (FR-ADMIN-003).
+  website        String?
   timezone       String   @default("America/Sao_Paulo")
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -485,6 +489,7 @@ model Organization {
   companies           Company[]
   companyMatchReviews CompanyMatchReview[]
   leadSources         LeadSource[]
+  leadImports         LeadImport[]
   leads               Lead[]
   opportunities       Opportunity[]
   stageHistory        StageHistory[]
@@ -912,22 +917,48 @@ model LeadSource {
   organizationId  String   @map("organization_id") @db.Uuid
   companyId       String   @map("company_id") @db.Uuid
   searchRunId     String?  @map("search_run_id") @db.Uuid
+  /// Lote de importação CSV (FR-LEAD-006); nulo para Places.
+  leadImportId    String?  @map("lead_import_id") @db.Uuid
   source          String   @default("google_places")
   placeId         String?  @map("place_id")
   fieldsRequested String[] @map("fields_requested")
   fetchedAt       DateTime @map("fetched_at") @db.Timestamptz(6)
-  expiresAt       DateTime @map("expires_at") @db.Timestamptz(6)
+  /// Prazo do conteúdo do Google; nulo = dado próprio do usuário (csv_import), sem retenção da Places.
+  expiresAt       DateTime? @map("expires_at") @db.Timestamptz(6)
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   company      Company      @relation(fields: [organizationId, companyId], references: [organizationId, id], onDelete: Restrict)
   searchRun    SearchRun?   @relation(fields: [searchRunId], references: [id], onDelete: Restrict)
+  leadImport   LeadImport?  @relation(fields: [leadImportId], references: [id], onDelete: Restrict)
 
   @@index([organizationId, companyId])
   @@index([searchRunId])
   @@index([expiresAt])
   @@map("lead_sources")
+  @@schema("prospecting")
+}
+
+/// Lote de importação de leads por CSV (FR-LEAD-006). Não guarda o arquivo: só a impressão digital
+/// (sha256 do conteúdo + mapeamento + segmento) para reenvio idempotente e o relatório sem dado pessoal.
+model LeadImport {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String    @map("organization_id") @db.Uuid
+  /// Quem importou (sem FK: o autor também fica no audit_log).
+  createdByUserId String?   @map("created_by_user_id") @db.Uuid
+  fingerprint     String    @db.Char(64)
+  rowCount        Int       @map("row_count")
+  /// Contagens e linhas não criadas (número da linha, resultado, motivo, ids); nunca valores do CSV.
+  report          Json?
+  completedAt     DateTime? @map("completed_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  leadSources  LeadSource[]
+
+  @@unique([organizationId, fingerprint])
+  @@map("lead_imports")
   @@schema("prospecting")
 }
 
