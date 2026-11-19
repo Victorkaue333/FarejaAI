@@ -61,9 +61,11 @@ export class IdempotencyInterceptor implements NestInterceptor {
     }
     const scope = req.auth?.organizationId ?? req.auth?.userId ?? 'anon';
     const redisKey = `idem:${scope}:${req.method}:${req.baseUrl + req.path}:${createHash('sha256').update(key).digest('hex')}`;
-    const hash = createHash('sha256')
-      .update(JSON.stringify(req.body ?? {}))
-      .digest('hex');
+    const hasher = createHash('sha256').update(JSON.stringify(req.body ?? {}));
+    // Upload multipart (interceptor de arquivo antes deste): o arquivo também é parte do corpo.
+    const file = (req as { file?: { buffer?: Buffer } }).file;
+    if (file?.buffer) hasher.update(file.buffer);
+    const hash = hasher.digest('hex');
 
     return from(this.begin(redisKey, hash)).pipe(
       switchMap((replay) => {

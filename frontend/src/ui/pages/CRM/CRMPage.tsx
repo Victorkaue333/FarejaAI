@@ -54,6 +54,7 @@ import type { Lead } from '@/lib/api/provisional';
 import { isMock } from '@/lib/env';
 import { formatBRL, formatNumber, formatRelative } from '@/lib/format';
 import { leadStatusLabel } from '@/lib/labels';
+import { ImportCsvDialog } from './sections/ImportCsvDialog';
 import { Kanban } from './sections/Kanban';
 import { LeadDrawer } from './sections/LeadDrawer';
 import { MoveMenu } from './sections/MoveMenu';
@@ -299,6 +300,7 @@ function CRMContent() {
       <PageHeader
         title="CRM"
         description="Organize leads, negociações e clientes em um funil único"
+        actions={<ImportCsvDialog />}
       />
 
       {leads.data && (

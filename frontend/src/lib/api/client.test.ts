@@ -29,6 +29,16 @@ describe('apiFetch (openapi.backend.v1.yaml)', () => {
     expect(init.body).toBe('{"place_ids":["p1"]}');
   });
 
+  it('FormData (upload de CSV) vai como está, sem Content-Type JSON', async () => {
+    const fetchMock = stubFetch(new Response('{}'));
+    const form = new FormData();
+    form.append('text', 'Nome;Telefone');
+    await apiFetch('/v1/leads/imports/preview', { method: 'POST', body: form });
+    const [, init] = fetchMock.mock.calls[0]!;
+    expect(init.body).toBe(form);
+    expect(init.headers['Content-Type']).toBeUndefined();
+  });
+
   it('não envia Idempotency-Key em leitura e monta a query', async () => {
     const fetchMock = stubFetch(
       new Response('{"items":[],"counts":{"new":0,"previous":0,"uncertain":0}}'),

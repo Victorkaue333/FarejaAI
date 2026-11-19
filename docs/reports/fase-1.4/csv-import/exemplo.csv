@@ -1,0 +1,9 @@
+Nome;Telefone;Endereço;Bairro;Cidade;UF;Categoria;Site;Instagram;E-mail;CNPJ;Observação
+Padaria Pão Quente (fictícia);(11) 90000-0001;Rua das Flores, 10;Centro;São Paulo;SP;Padaria;;@paoquente.ficticia;;;"Prefere contato à tarde; só WhatsApp"
+Oficina do Zé (fictícia);(11) 3000-0002;Av. Brasil, 200;Lapa;São Paulo;SP;Oficina mecânica;;;;;
+Salão Bela (fictícia);11900000003;Rua A, 5;Pinheiros;São Paulo;SP;Salão de beleza;https://instagram.com/salaobela.ficticia;;contato@salaobela.example;;
+Padaria Pão Quente (fictícia);(11) 90000-0001;Rua das Flores, 10;Centro;São Paulo;SP;Padaria;;;;;linha repetida
+Só Nome (fictícia);;;;;;;;;;;
+;(11) 90000-0009;Rua B, 1;;;;;;;;;
+Pet Shop Amigo (fictício);(11) 1234;Rua C, 3;;Campinas;SP;Pet shop;;;;;
+Loja Com Site (fictícia);(19) 98888-0004;"Rua D, 4";Centro;Campinas;SP;Loja;https://lojacomsite.example;;;11.222.333/0001-81;

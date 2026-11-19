@@ -2,7 +2,7 @@ import { API_URL } from '@/lib/env';
 import type { ProblemDetails } from './contracts';
 import { ApiError } from './errors';
 
-type Method = 'GET' | 'POST' | 'PATCH';
+type Method = 'GET' | 'POST' | 'PATCH' | 'PUT';
 
 export interface RequestOptions {
   method?: Method;
@@ -28,14 +28,20 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
 
   const requestId = newId();
   const headers: Record<string, string> = { Accept: 'application/json', 'X-Request-ID': requestId };
-  if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+  // FormData (upload multipart): o navegador define Content-Type com o boundary.
+  const form = options.body instanceof FormData;
+  if (options.body !== undefined && !form) headers['Content-Type'] = 'application/json';
   if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
 
   const response = await fetch(url, {
     method: options.method ?? 'GET',
     headers,
     credentials: 'include',
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    body: form
+      ? (options.body as FormData)
+      : options.body === undefined
+        ? undefined
+        : JSON.stringify(options.body),
     signal: options.signal,
   });
 

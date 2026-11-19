@@ -43,6 +43,9 @@ export interface ProblemDetails {
 
 /* ---------- ProspectingSearch ---------- */
 
+/** Fonte dos dados: Google Places (paga; simulada quando `simulated`) ou OpenStreetMap (dados abertos, sem custo). */
+export type ProspectingSource = 'google_places' | 'openstreetmap';
+
 export interface ProspectingSearchRequest {
   segment: string;
   city: string;
@@ -58,6 +61,9 @@ export interface ProspectingEstimate {
   field_mask: string[];
   estimated_cost?: { amount: number; currency: string; price_table_version: string } | null;
   daily_budget_remaining_calls?: number | null;
+  /** true quando o servidor usa a Places simulada (sem custo, empresas fictícias). */
+  simulated?: boolean;
+  source?: ProspectingSource;
   expires_at: string;
 }
 
@@ -74,6 +80,8 @@ export interface ProspectingRun {
   filtered_count?: number;
   uncertain_count?: number;
   filtered_by_reason?: Record<string, number>;
+  simulated?: boolean;
+  source?: ProspectingSource;
   error?: string | null;
   created_at: string;
   finished_at?: string | null;
@@ -106,7 +114,9 @@ export type MatchMethod = 'PLACE_ID' | 'CNPJ' | 'DOMAIN_PHONE' | 'NAME_ADDRESS' 
 export type MatchConfidence = 'HIGH' | 'MEDIUM' | 'LOW' | 'NONE';
 
 export interface LeadCandidate {
-  source: 'google_places';
+  source: ProspectingSource;
+  /** true quando veio da Places simulada (empresa fictícia). */
+  simulated?: boolean;
   place_id: string;
   display_name: string;
   formatted_address?: string | null;
@@ -284,4 +294,56 @@ export interface MessagingStatus {
     | 'unreachable';
   session_id?: string | null;
   checked_at?: string;
+}
+
+/** Importação de leads por CSV (FR-LEAD-006; components.schemas LeadImport* no OpenAPI). */
+export const LEAD_IMPORT_FIELDS = [
+  'name',
+  'phone',
+  'address',
+  'district',
+  'city',
+  'state',
+  'category',
+  'website',
+  'instagram',
+  'email',
+  'cnpj',
+  'notes',
+  'place_id',
+] as const;
+export type LeadImportField = (typeof LEAD_IMPORT_FIELDS)[number];
+/** Índice (0-based) da coluna de cada campo; null = não importar. */
+export type LeadImportMapping = Partial<Record<LeadImportField, number | null>>;
+
+export interface LeadImportPreview {
+  encoding: 'utf-8' | 'windows-1252';
+  delimiter: ',' | ';' | 'tab';
+  has_header: boolean;
+  columns: { index: number; name: string }[];
+  sample_rows: { line: number; cells: string[] }[];
+  total_rows: number;
+  suggested_mapping: LeadImportMapping;
+}
+
+export interface LeadImportReportRow {
+  line: number;
+  outcome: 'duplicate' | 'review' | 'suppressed' | 'invalid';
+  reason: string;
+  existing_lead_id?: string | null;
+  first_line?: number;
+}
+
+export interface LeadImportReport {
+  import_id: string;
+  replayed: boolean;
+  total_rows: number;
+  counts: {
+    created: number;
+    duplicates: number;
+    review: number;
+    suppressed: number;
+    invalid: number;
+  };
+  rows: LeadImportReportRow[];
 }

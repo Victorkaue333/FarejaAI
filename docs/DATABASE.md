@@ -103,7 +103,7 @@ Catálogo completo das entidades canônicas. Em relação às versões anteriore
 
 | Schema | Entidade | Responsabilidade | Requisitos | Fase |
 |---|---|---|---|---|
-| core | `organizations` | tenant e dados da organização | FR-AUTH-002 | MVP |
+| core | `organizations` | tenant e dados da organização (`website` nulo, http/https até 2048, migration `20261118230200_settings`) | FR-AUTH-002, FR-ADMIN-003 | MVP |
 | core | `users` | identidade da pessoa e perfil comercial | FR-AUTH-001, FR-USER-001 | MVP |
 | core | `memberships` | papel do usuário em cada organização | FR-AUTH-002, FR-AUTH-003, FR-ACCESS-001 | MVP |
 | core | `audit_log` | trilha de ações sensíveis | FR-ACCESS-003, FR-ANALYTICS-001 | MVP |
@@ -115,7 +115,8 @@ Catálogo completo das entidades canônicas. Em relação às versões anteriore
 | core | `enums` | enums compartilhados (tipos, não tabela) | sem linha própria na matriz; usado por FR-LEAD-004, FR-MSG-001 e FR-MSG-004 | MVP |
 | prospecting | `search_runs` | execução de busca, chamadas feitas e custo | FR-PROS-001, FR-PROS-002, FR-PROS-006 | MVP |
 | prospecting | `companies` | empresa encontrada, com campos do Google e `expires_at` | FR-PROS-004, FR-PROS-005, FR-LEAD-001, FR-COMP-003 | MVP |
-| prospecting | `lead_sources` | proveniência: fonte, `place_id`, field mask, `fetched_at`, `expires_at` | FR-PROS-003, FR-COMP-003 | MVP |
+| prospecting | `lead_sources` | proveniência: fonte (`google_places`, `simulated_places`, `csv_import`), `place_id`, field mask, `fetched_at`, `expires_at` (nulo = dado próprio do usuário, sem retenção da Places), `lead_import_id` | FR-PROS-003, FR-COMP-003, FR-LEAD-006 | MVP |
+| prospecting | `lead_imports` | lote de importação CSV: impressão digital (sha256 do arquivo + mapeamento), contagens e relatório sem dado pessoal; o arquivo não é gravado (migration `20261118230100_lead_import`) | FR-LEAD-006 | MVP |
 | prospecting | `leads` | empresa importada no funil, com `LeadStatus` | FR-LEAD-001, FR-LEAD-003, FR-LEAD-004 | MVP |
 | crm | `campaigns` | campanha, aprovação e agenda | FR-CAMP-001, FR-CAMP-003 | MVP |
 | crm | `campaign_leads` | lead participante e rascunho | FR-CAMP-001, FR-CAMP-002 | MVP |
