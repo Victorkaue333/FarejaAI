@@ -77,7 +77,7 @@ CMD ["node", "dist/src/main.js"]
 | `WA_SESSION_ID` | sim | — | `^[a-z0-9][a-z0-9-]{0,63}$` |
 | `WA_DATA_DIR` | não | `./data` | volume `/data` no container |
 | `WA_CREDENTIALS_KEY` | só no modo real | — | 32 bytes base64 (AES-256-GCM). Sem ela no simulado, o outbox usa chave efêmera |
-| `GATEWAY_HOST` / `GATEWAY_PORT` | não | `127.0.0.1` / `3100` | `0.0.0.0` no container, sem publicar porta |
+| `GATEWAY_HOST` / `GATEWAY_PORT` | não | `127.0.0.1` / `3102` | `0.0.0.0` no container, sem publicar porta |
 | `GATEWAY_INTERNAL_TOKEN` | sim | — | ≥32 caracteres; também configurado no backend |
 | `GATEWAY_SEND_SIGNING_SECRET` | sim | — | ≥32 caracteres; também no backend |
 | `BACKEND_INTERNAL_URL` | sim | — | base do callback de verificação |

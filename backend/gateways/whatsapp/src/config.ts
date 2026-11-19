@@ -15,7 +15,7 @@ const Env = z.object({
   // 32 bytes em base64 (openssl rand -base64 32). Obrigatória no modo real.
   WA_CREDENTIALS_KEY: z.string().optional(),
   GATEWAY_HOST: z.string().default('127.0.0.1'),
-  GATEWAY_PORT: z.coerce.number().int().min(1).max(65535).default(3100),
+  GATEWAY_PORT: z.coerce.number().int().min(1).max(65535).default(3102),
   GATEWAY_INTERNAL_TOKEN: z.string().min(32),
   GATEWAY_SEND_SIGNING_SECRET: z.string().min(32),
   BACKEND_INTERNAL_URL: z.url(),

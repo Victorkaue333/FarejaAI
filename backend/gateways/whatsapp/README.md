@@ -199,7 +199,7 @@ da raiz (modelo em [`.env.example`](../../../.env.example)). Em container, o com
 | `WA_DATA_DIR` | não | `./data` | sessão e outbox; no host `backend/gateways/whatsapp/data`, em container o volume `/data` |
 | `WA_CREDENTIALS_KEY` | só no modo real | vazia | 32 bytes em base64 (`openssl rand -base64 32`); AES-256-GCM; sem ela no simulado o outbox é efêmero |
 | `GATEWAY_HOST` | não | `127.0.0.1` | |
-| `GATEWAY_PORT` | não | `3100` | |
+| `GATEWAY_PORT` | não | `3102` | |
 | `GATEWAY_INTERNAL_TOKEN` | sim | n/a | mínimo 32 caracteres; Bearer das rotas internas |
 | `GATEWAY_SEND_SIGNING_SECRET` | sim | n/a | mínimo 32 caracteres; chave do HMAC de envio |
 | `BACKEND_INTERNAL_URL` | sim | `http://localhost:3101` no `.env.example` | em container, `http://backend:3101` |
@@ -282,7 +282,7 @@ não oficial: há risco de banimento do número e de quebra por mudança de prot
    volume `whatsapp_sessions`.
 6. `MESSAGING_MODE=baileys` **e** `WA_REAL_SESSION_ENABLED=true`.
 7. Backend com o `verify` validado ponta a ponta (opt-out, handoff e limites comerciais).
-8. Pareamento por operador autorizado via `POST /internal/v1/sessions/{id}/pairing`, vendo o QR só no `status`.
+8. Pareamento por owner/admin em **Configurações → WhatsApp** do frontend (QR Code ou código de 8 caracteres), que usa `POST/GET /v1/messaging/whatsapp/pairing` do backend → `POST .../pairing` e `GET .../status` deste gateway. O QR é gerado no navegador e nunca é logado nem persistido.
 9. Começar com volume mínimo, monitorando `whatsapp.session.*` e o rate limit; nada de envio em massa.
 
 ## Riscos conhecidos

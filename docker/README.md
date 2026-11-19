@@ -110,7 +110,7 @@ flowchart LR
   subgraph internal["rede internal - internal true, sem saida"]
     postgres[("postgres<br/>:5432")]
     redis[("redis<br/>:6379")]
-    gateway["whatsapp-gateway<br/>:3100 - perfil whatsapp"]
+    gateway["whatsapp-gateway<br/>:3102 - perfil whatsapp"]
     ollama["ollama<br/>:11434 - perfil ollama"]
     aieng["ai-engine<br/>:8000 - perfil ai"]
   end
@@ -194,7 +194,7 @@ flowchart TD
   wk["worker<br/>sem healthcheck"]
   fe["frontend<br/>GET 127.0.0.1:3100/<br/>10s, 6 retries, start 20s"]
   ai["ai-engine<br/>GET 127.0.0.1:8000/health via python<br/>10s, 6 retries, start 30s"]
-  gw["whatsapp-gateway<br/>GET 127.0.0.1:3100/health<br/>10s, 6 retries, start 15s"]
+  gw["whatsapp-gateway<br/>GET 127.0.0.1:3102/health<br/>10s, 6 retries, start 15s"]
   ol["ollama<br/>ollama list<br/>15s, 5 retries, start 20s"]
 
   pg -->|"service_healthy"| be
@@ -217,7 +217,7 @@ O que significa "healthy" em cada um:
 | worker | não há healthcheck; o `ps` mostra apenas `Up` (critério ainda a definir com o entrypoint) |
 | frontend | `GET /` responde |
 | ai-engine | `GET /health` responde (não prova que o Ollama está acessível) |
-| whatsapp-gateway | `GET /health` na porta 3100 |
+| whatsapp-gateway | `GET /health` na porta 3102 |
 | ollama | `ollama list` executa |
 
 Nota: o worker, sem healthcheck, conta como pronto assim que o container inicia (comportamento esperado do `up --wait`, não testado aqui).

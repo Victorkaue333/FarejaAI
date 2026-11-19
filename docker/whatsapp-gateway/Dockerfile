@@ -14,11 +14,11 @@ RUN pnpm build && pnpm prune --prod
 
 FROM ${NODE_IMAGE} AS runtime
 WORKDIR /app
-ENV NODE_ENV=production GATEWAY_HOST=0.0.0.0 GATEWAY_PORT=3100 WA_DATA_DIR=/data
+ENV NODE_ENV=production GATEWAY_HOST=0.0.0.0 GATEWAY_PORT=3102 WA_DATA_DIR=/data
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/package.json ./
 RUN mkdir -p /data && chown node:node /data
 USER node
-EXPOSE 3100
+EXPOSE 3102
 CMD ["node", "dist/src/main.js"]
