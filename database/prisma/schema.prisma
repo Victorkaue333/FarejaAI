@@ -409,6 +409,8 @@ enum AiRunKind {
   CLASSIFY
   SUGGEST_REPLY
   SIMULATION
+  /// Rascunho de primeira mensagem de campanha (FR-CAMP-002).
+  CAMPAIGN_DRAFT
 
   @@map("ai_run_kind")
   @@schema("core")
@@ -512,6 +514,10 @@ model Organization {
   trainingScenarios   TrainingScenario[]
   templates           TemplateCatalog[]
   clientSites         ClientSite[]
+  brand               OrganizationBrand?
+  documentSequences   DocumentSequence[]
+  contracts           Contract[]
+  contractVersions    ContractVersion[]
 
   @@map("organizations")
   @@schema("core")
@@ -548,6 +554,7 @@ model User {
   proposals               Proposal[]
   campaignsCreated        Campaign[]           @relation("CampaignCreatedBy")
   campaignsApproved       Campaign[]           @relation("CampaignApprovedBy")
+  campaignLeadsApproved   CampaignLead[]       @relation("CampaignLeadApprovedBy")
   assignedConversations   Conversation[]
   conversationMemberships ConversationMember[]
   messages                Message[]
@@ -772,6 +779,10 @@ model SearchRun {
   /// Contagem por ExclusionReason.
   filteredByReason      Json             @default("{}") @map("filtered_by_reason")
   error                 String?
+  /// maps_scraper (FR-PROS-008): { mode, enrich_contacts, read_reviews }; nulo nas outras fontes.
+  options               Json?
+  /// maps_scraper: ScraperProgress (etapa, percentual, lugares, registro "Ao vivo"); nulo nas outras fontes.
+  progress              Json?
   startedAt             DateTime?        @map("started_at") @db.Timestamptz(6)
   finishedAt            DateTime?        @map("finished_at") @db.Timestamptz(6)
   createdAt             DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -846,6 +857,8 @@ model Company {
   photoCount               Int?              @map("photo_count")
   detailsFetchedAt         DateTime?         @map("details_fetched_at") @db.Timestamptz(6)
   detailsExpiresAt         DateTime?         @map("details_expires_at") @db.Timestamptz(6)
+  /// maps_scraper (conteúdo do Google Maps): categoria, link, horário, e-mails, redes — vence com details_expires_at.
+  scrapedExtras            Json?             @map("scraped_extras")
   // Sinais próprios (verificação HTTP do backend, FR-PROS-005).
   hasWebsite               Boolean?          @map("has_website")
   websiteIsSocialOnly      Boolean?          @map("website_is_social_only")
@@ -913,20 +926,20 @@ model CompanyMatchReview {
 
 /// Proveniência (FR-PROS-003, FR-COMP-003).
 model LeadSource {
-  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  organizationId  String   @map("organization_id") @db.Uuid
-  companyId       String   @map("company_id") @db.Uuid
-  searchRunId     String?  @map("search_run_id") @db.Uuid
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String    @map("organization_id") @db.Uuid
+  companyId       String    @map("company_id") @db.Uuid
+  searchRunId     String?   @map("search_run_id") @db.Uuid
   /// Lote de importação CSV (FR-LEAD-006); nulo para Places.
-  leadImportId    String?  @map("lead_import_id") @db.Uuid
-  source          String   @default("google_places")
-  placeId         String?  @map("place_id")
-  fieldsRequested String[] @map("fields_requested")
-  fetchedAt       DateTime @map("fetched_at") @db.Timestamptz(6)
+  leadImportId    String?   @map("lead_import_id") @db.Uuid
+  source          String    @default("google_places")
+  placeId         String?   @map("place_id")
+  fieldsRequested String[]  @map("fields_requested")
+  fetchedAt       DateTime  @map("fetched_at") @db.Timestamptz(6)
   /// Prazo do conteúdo do Google; nulo = dado próprio do usuário (csv_import), sem retenção da Places.
   expiresAt       DateTime? @map("expires_at") @db.Timestamptz(6)
-  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   company      Company      @relation(fields: [organizationId, companyId], references: [organizationId, id], onDelete: Restrict)
@@ -1167,13 +1180,20 @@ model Proposal {
   validUntil      DateTime?      @map("valid_until") @db.Timestamptz(6)
   status          ProposalStatus @default(DRAFT)
   createdByUserId String         @map("created_by_user_id") @db.Uuid
+  /// Numeração por organização e ano (PROP-2026-0001), só nas propostas montadas do catálogo (FR-CRM-004).
+  number          String?
+  /// Snapshot da proposta montada (cliente, itens com "inclui", desconto, pagamento, validade, observações).
+  details         Json?
+  sentAt          DateTime?      @map("sent_at") @db.Timestamptz(6)
   createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   opportunity  Opportunity  @relation(fields: [opportunityId], references: [id], onDelete: Restrict)
   createdBy    User         @relation(fields: [createdByUserId], references: [id], onDelete: Restrict)
+  contracts    Contract[]
 
+  @@unique([organizationId, number])
   @@index([opportunityId])
   @@map("proposals")
   @@schema("crm")
@@ -1195,6 +1215,24 @@ model Campaign {
   windowStartMinute  Int?           @map("window_start_minute")
   windowEndMinute    Int?           @map("window_end_minute")
   rateLimitPerHour   Int?           @map("rate_limit_per_hour")
+  /// Filtros da seleção diária: niches, city, statuses, website ('ANY'|'NO_WEBSITE'|'SOCIAL_ONLY'|'NO_SITE_OR_SOCIAL'), min_score.
+  filters            Json           @default("{}")
+  perNicheLimit      Int            @default(5) @map("per_niche_limit")
+  dailyCap           Int            @default(20) @map("daily_cap")
+  /// [{start,end}] em minutos do dia no fuso da organização; o teto do dia é dividido entre as janelas.
+  sendWindows        Json           @default("[{\"start\":540,\"end\":720},{\"start\":840,\"end\":1080}]") @map("send_windows")
+  minIntervalSeconds Int            @default(180) @map("min_interval_seconds")
+  /// AUTO = worker envia; MANUAL = o dono copia o texto e marca como enviado.
+  sendMode           String         @default("AUTO") @map("send_mode")
+  recontactDays      Int            @default(30) @map("recontact_days")
+  maxDailyFailures   Int            @default(3) @map("max_daily_failures")
+  /// Justificativa do interesse legítimo B2B registrada pelo dono na aprovação.
+  legalBasisNote     String?        @map("legal_basis_note")
+  /// Pausada (manual ou automática) enquanto não nulo.
+  pausedAt           DateTime?      @map("paused_at") @db.Timestamptz(6)
+  pauseReason        String?        @map("pause_reason")
+  /// Última retomada: falhas contam a partir daqui (ou da meia-noite local, o que for mais recente).
+  resumedAt          DateTime?      @map("resumed_at") @db.Timestamptz(6)
   createdAt          DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -1211,25 +1249,39 @@ model Campaign {
 }
 
 model CampaignLead {
-  id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  organizationId  String             @map("organization_id") @db.Uuid
-  campaignId      String             @map("campaign_id") @db.Uuid
-  leadId          String             @map("lead_id") @db.Uuid
-  status          CampaignLeadStatus @default(PENDING_DRAFT)
-  draftText       String?            @map("draft_text")
-  editedText      String?            @map("edited_text")
-  aiRunId         String?            @map("ai_run_id") @db.Uuid
-  rejectionReason String?            @map("rejection_reason")
-  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id               String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId   String             @map("organization_id") @db.Uuid
+  campaignId       String             @map("campaign_id") @db.Uuid
+  leadId           String             @map("lead_id") @db.Uuid
+  status           CampaignLeadStatus @default(PENDING_DRAFT)
+  draftText        String?            @map("draft_text")
+  editedText       String?            @map("edited_text")
+  aiRunId          String?            @map("ai_run_id") @db.Uuid
+  rejectionReason  String?            @map("rejection_reason")
+  niche            String?
+  /// AI = IA local; TEMPLATE = modelo com variáveis (IA fora), sempre para revisão.
+  draftSource      String?            @map("draft_source")
+  needsReview      Boolean            @default(false) @map("needs_review")
+  reviewNotes      String[]           @default([]) @map("review_notes")
+  approvedByUserId String?            @map("approved_by_user_id") @db.Uuid
+  approvedAt       DateTime?          @map("approved_at") @db.Timestamptz(6)
+  messageId        String?            @map("message_id") @db.Uuid
+  sentAt           DateTime?          @map("sent_at") @db.Timestamptz(6)
+  sentManually     Boolean            @default(false) @map("sent_manually")
+  failureCode      String?            @map("failure_code")
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   campaign     Campaign     @relation(fields: [organizationId, campaignId], references: [organizationId, id], onDelete: Restrict)
   lead         Lead         @relation(fields: [organizationId, leadId], references: [organizationId, id], onDelete: Restrict)
   aiRun        AiRun?       @relation(fields: [aiRunId], references: [id], onDelete: Restrict)
+  approvedBy   User?        @relation("CampaignLeadApprovedBy", fields: [approvedByUserId], references: [id], onDelete: Restrict)
+  message      Message?     @relation(fields: [messageId], references: [id], onDelete: Restrict)
 
   @@unique([campaignId, leadId])
   @@index([leadId])
+  @@index([organizationId, status, sentAt])
   @@map("campaign_leads")
   @@schema("crm")
 }
@@ -1328,6 +1380,7 @@ model Message {
   authorUser     User?           @relation(fields: [authorUserId], references: [id], onDelete: Restrict)
   aiRun          AiRun?          @relation("MessageAiRun", fields: [aiRunId], references: [id], onDelete: Restrict)
   deliveryEvents DeliveryEvent[]
+  campaignLeads  CampaignLead[]
 
   @@unique([organizationId, channel, externalMessageId])
   @@index([conversationId, createdAt])
@@ -1573,4 +1626,118 @@ model ClientSite {
   @@unique([organizationId, opportunityId])
   @@map("client_sites")
   @@schema("studio")
+}
+
+// ===========================================================================
+// documentos comerciais (FR-ADMIN-004, FR-CRM-004/005/006)
+// ===========================================================================
+
+enum ContractStatus {
+  DRAFT
+  ISSUED
+  SIGNED
+  CANCELLED
+
+  @@map("contract_status")
+  @@schema("core")
+}
+
+/// Marca e dados de emissão das propostas e contratos (FR-ADMIN-004). Logo PNG/JPG até 1 MB no próprio banco.
+model OrganizationBrand {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String   @unique @map("organization_id") @db.Uuid
+  legalName       String?  @map("legal_name")
+  tradeName       String?  @map("trade_name")
+  /// CNPJ ou CPF (só dígitos), opcional.
+  taxId           String?  @map("tax_id")
+  city            String?
+  state           String?  @db.Char(2)
+  email           String?
+  whatsapp        String?
+  website         String?
+  pixKey          String?  @map("pix_key")
+  primaryColor    String   @default("#1F6F5C") @map("primary_color")
+  logo            Bytes?
+  logoMime        String?  @map("logo_mime")
+  /// Sem FK: o autor também fica no audit_log.
+  updatedByUserId String?  @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@map("organization_brands")
+  @@schema("core")
+}
+
+/// Contador da numeração sequencial por organização, tipo (PROP/CONT) e ano; incremento atômico por upsert.
+model DocumentSequence {
+  organizationId String @map("organization_id") @db.Uuid
+  kind           String
+  year           Int
+  lastValue      Int    @map("last_value")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@id([organizationId, kind, year])
+  @@map("document_sequences")
+  @@schema("crm")
+}
+
+/// Contrato gerado de proposta aceita (FR-CRM-005). Nunca apagado depois de emitido (trigger); versões emitidas
+/// ficam em contract_versions, imutáveis. lead/opportunity são cópia da proposta (filtro), sem FK própria.
+model Contract {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String         @map("organization_id") @db.Uuid
+  proposalId      String         @map("proposal_id") @db.Uuid
+  opportunityId   String         @map("opportunity_id") @db.Uuid
+  leadId          String         @map("lead_id") @db.Uuid
+  /// CONT-2026-0001
+  number          String
+  status          ContractStatus @default(DRAFT)
+  /// Campos editáveis do rascunho (o PDF emitido guarda o snapshot em contract_versions).
+  fields          Json
+  /// Última versão emitida (0 = nunca emitido).
+  currentVersion  Int            @default(0) @map("current_version")
+  signedPdf       Bytes?         @map("signed_pdf")
+  signedPdfSha256 String?        @map("signed_pdf_sha256") @db.Char(64)
+  signedAt        DateTime?      @map("signed_at") @db.Timestamptz(6)
+  cancelledAt     DateTime?      @map("cancelled_at") @db.Timestamptz(6)
+  cancelReason    String?        @map("cancel_reason")
+  /// Sem FK: o autor também fica no audit_log.
+  createdByUserId String         @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  proposal     Proposal          @relation(fields: [proposalId], references: [id], onDelete: Restrict)
+  versions     ContractVersion[]
+
+  @@unique([organizationId, number])
+  @@index([organizationId, status, updatedAt(sort: Desc)])
+  @@index([leadId])
+  @@index([proposalId])
+  @@map("contracts")
+  @@schema("crm")
+}
+
+/// Versão emitida: PDF guardado e SHA-256 dele. Append-only (trigger bloqueia UPDATE e DELETE).
+model ContractVersion {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  contractId     String   @map("contract_id") @db.Uuid
+  version        Int
+  fields         Json
+  pdf            Bytes
+  pdfSha256      String   @map("pdf_sha256") @db.Char(64)
+  /// Sem FK: o autor também fica no audit_log.
+  issuedByUserId String   @map("issued_by_user_id") @db.Uuid
+  issuedAt       DateTime @default(now()) @map("issued_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  contract     Contract     @relation(fields: [contractId], references: [id], onDelete: Restrict)
+
+  @@unique([contractId, version])
+  @@map("contract_versions")
+  @@schema("crm")
 }
