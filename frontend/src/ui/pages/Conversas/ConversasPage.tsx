@@ -24,20 +24,25 @@ import { ChatPanel, type Draft } from './sections/ChatPanel';
 import { ConversationList } from './sections/ConversationList';
 import { InsightsPanel } from './sections/InsightsPanel';
 
-const LIST_SKELETON = 'rounded-xl border border-border bg-card md:max-w-80';
-/** Altura útil abaixo do header do AppShell (h-16 + py-6 do <main>): cada coluna rola sozinha. */
-const WORKSPACE_HEIGHT = 'h-[calc(100dvh-7rem)] min-h-[30rem]';
+const LIST_SKELETON = 'flex-1 md:max-w-96 md:border-r md:border-border';
 
+/**
+ * Tela cheia no estilo de mensageiro: `data-layout="full"` faz o AppShell tirar a margem e limitar a
+ * altura (cada coluna rola sozinha); `conversas-theme` aplica a paleta local (tokens.css).
+ */
 export function ConversasPage() {
   return (
-    <>
+    <div
+      data-layout="full"
+      className="conversas-theme flex min-h-0 flex-1 flex-col bg-background text-foreground"
+    >
       <h1 className="sr-only">Conversas</h1>
       <Suspense
         fallback={<ListSkeleton rows={6} label="Carregando conversas" className={LIST_SKELETON} />}
       >
         <ConversasWorkspace />
       </Suspense>
-    </>
+    </div>
   );
 }
 
@@ -71,16 +76,19 @@ function ConversasWorkspace() {
   }, [leadParam, openFor]);
 
   return (
-    <div className={cn('flex flex-col gap-2', WORKSPACE_HEIGHT)}>
+    <div className="flex min-h-0 flex-1 flex-col">
       {open.isPending && (
-        <p role="status" className="shrink-0 text-sm text-muted-foreground">
+        <p
+          role="status"
+          className="shrink-0 border-b border-border bg-subtle px-4 py-2 text-sm text-muted-foreground"
+        >
           Abrindo a conversa do lead…
         </p>
       )}
       {open.isError && (
         <div
           role="alert"
-          className="flex shrink-0 items-start gap-3 rounded-lg border border-border bg-tint-danger p-3 text-sm"
+          className="flex shrink-0 items-start gap-3 border-b border-border bg-tint-danger px-4 py-3 text-sm"
         >
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           <div>
@@ -115,7 +123,10 @@ function ConversasWorkspace() {
           return (
             <>
               {cParam && !fromLink && (
-                <p role="status" className="shrink-0 text-sm text-muted-foreground">
+                <p
+                  role="status"
+                  className="shrink-0 border-b border-border bg-subtle px-4 py-2 text-sm text-muted-foreground"
+                >
                   A conversa indicada no link não foi encontrada. Escolha uma na lista.
                 </p>
               )}
@@ -168,7 +179,7 @@ function Workspace({
   return (
     <div
       data-view={selected ? 'chat' : 'list'}
-      className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-hidden rounded-xl border border-border bg-card shadow-card md:grid-cols-[minmax(0,17rem)_minmax(0,1fr)] lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,17rem)_minmax(0,1fr)_minmax(0,18rem)] 2xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)_minmax(0,24rem)]"
+      className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-hidden md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,20rem)_minmax(0,1fr)_minmax(0,19rem)] 2xl:grid-cols-[minmax(0,26rem)_minmax(0,1fr)_minmax(0,24rem)]"
     >
       <ConversationList
         conversations={conversations}
@@ -190,7 +201,7 @@ function Workspace({
           />
           <aside
             aria-label="Painel do Agente IA"
-            className="hidden min-h-0 min-w-0 overflow-y-auto border-l border-border p-4 xl:block"
+            className="hidden min-h-0 min-w-0 overflow-y-auto border-l border-border bg-background p-4 xl:block"
           >
             <InsightsPanel
               key={selected.id}
@@ -200,7 +211,7 @@ function Workspace({
           </aside>
           <Sheet open={insightsOpen} onOpenChange={setInsightsOpen}>
             <SheetContent
-              className="w-full overflow-y-auto sm:max-w-md"
+              className="conversas-theme w-full overflow-y-auto sm:max-w-md"
               onCloseAutoFocus={(e) => {
                 if (draft?.conversationId !== selected.id) return;
                 e.preventDefault();

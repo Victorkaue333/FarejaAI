@@ -6,11 +6,15 @@ import {
   AlertTriangle,
   ArrowLeft,
   Bot,
+  Check,
+  CheckCheck,
+  CircleAlert,
+  Clock,
   History,
   Lock,
   Send,
   ShieldAlert,
-  Sparkles,
+  type LucideIcon,
 } from 'lucide-react';
 import { InitialsAvatar } from '@/components/app/initials-avatar';
 import { ActionIcon, SkeletonRegion } from '@/components/app/loading';
@@ -30,7 +34,7 @@ import {
 } from '@/features/conversas/hooks/use-conversas';
 import type { GuardrailFlag } from '@/lib/api/contracts';
 import { describeError, isSendOutcomeUncertain } from '@/lib/api/errors';
-import type { Conversation, Message } from '@/lib/api/provisional';
+import type { Conversation, Message, MessageStatus } from '@/lib/api/provisional';
 import { isMock } from '@/lib/env';
 import { formatTime } from '@/lib/format';
 import { guardrailLabel } from '@/lib/labels';
@@ -73,7 +77,7 @@ export function ChatPanel({
       aria-labelledby="chat-titulo"
       className={cn('flex min-h-0 min-w-0 flex-col', className)}
     >
-      <header className="flex shrink-0 flex-col gap-2 border-b border-border px-3 py-2.5 sm:px-4">
+      <header className="flex shrink-0 flex-col gap-1.5 border-b border-border bg-subtle px-3 py-2 sm:px-4">
         <div className="flex items-center gap-2 sm:gap-3">
           <Button
             variant="ghost"
@@ -84,14 +88,14 @@ export function ChatPanel({
           >
             <ArrowLeft aria-hidden="true" />
           </Button>
-          <InitialsAvatar name={conv.company_name} className="hidden size-10 sm:inline-flex" />
+          <InitialsAvatar name={conv.company_name} className="size-9 sm:size-10" />
           <div className="min-w-0 flex-1">
             <h2
               id="chat-titulo"
               title={conv.company_name}
               className={cn(
-                'truncate leading-tight font-semibold',
-                conv.identity_source === 'unidentified' && 'text-muted-foreground italic',
+                'truncate font-sans text-base leading-tight font-medium',
+                conv.identity_source === 'unidentified' && 'text-muted-foreground',
               )}
             >
               {conv.company_name}
@@ -105,23 +109,19 @@ export function ChatPanel({
               />
             </p>
           </div>
+          <ChannelStatus />
           <Button variant="ghost" size="sm" onClick={() => setHistoryOpen(true)}>
             <History aria-hidden="true" />
-            <span className="sr-only lg:not-sr-only xl:sr-only 2xl:not-sr-only">
-              Histórico comercial
-            </span>
+            <span className="sr-only 2xl:not-sr-only">Histórico comercial</span>
           </Button>
-          <Button variant="outline" size="sm" className="xl:hidden" onClick={onOpenInsights}>
-            <Sparkles aria-hidden="true" />
+          <Button variant="ghost" size="sm" className="xl:hidden" onClick={onOpenInsights}>
+            <Bot aria-hidden="true" />
             <span className="sr-only sm:not-sr-only">Agente IA</span>
           </Button>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <ConversationStateBadge state={conv.state} className="xl:hidden" />
-          <LeadStatusBadge status={conv.lead_status} className="xl:hidden" />
-          <span className="ml-auto">
-            <ChannelStatus />
-          </span>
+        <div className="flex flex-wrap items-center gap-2 xl:hidden">
+          <ConversationStateBadge state={conv.state} />
+          <LeadStatusBadge status={conv.lead_status} />
         </div>
       </header>
 
@@ -150,6 +150,20 @@ function authorName(m: Message, conv: Conversation) {
   return conv.contact_name ?? 'Contato';
 }
 
+/** Estado de entrega no balão enviado; sem status informado, nada é afirmado. */
+const deliveryStatus: Partial<Record<MessageStatus, [LucideIcon, string]>> = {
+  QUEUED: [Clock, 'Na fila'],
+  SENT: [Check, 'Enviada'],
+  DELIVERED: [CheckCheck, 'Entregue'],
+  FAILED: [CircleAlert, 'Falhou'],
+};
+
+/* Balão com "rabicho" no primeiro de cada sequência: triângulo na quina de cima (clip-path). */
+const TAIL_IN =
+  "rounded-tl-none before:absolute before:top-0 before:-left-2 before:size-2 before:bg-bubble-in before:content-[''] before:[clip-path:polygon(0_0,100%_0,100%_100%)]";
+const TAIL_OUT =
+  "rounded-tr-none before:absolute before:top-0 before:-right-2 before:size-2 before:bg-bubble-out before:content-[''] before:[clip-path:polygon(0_0,100%_0,0_100%)]";
+
 /** Separador por dia, como em apps de mensagem: "Hoje", "Ontem" ou a data. */
 function dayLabel(iso: string) {
   const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -167,7 +181,7 @@ function TimelineSkeleton() {
   return (
     <SkeletonRegion label="Carregando mensagens" className="flex flex-col gap-3">
       {['self-start w-3/5', 'self-end w-1/2', 'self-start w-2/5', 'self-end w-3/5'].map((c) => (
-        <Skeleton key={c} className={cn('h-12 rounded-2xl', c)} />
+        <Skeleton key={c} className={cn('h-12 rounded-lg', c)} />
       ))}
     </SkeletonRegion>
   );
@@ -184,7 +198,10 @@ function Timeline({ conversation: conv }: { conversation: Conversation }) {
   }, [count, conv.id]);
 
   return (
-    <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto bg-subtle px-3 py-4 sm:px-6">
+    <div
+      ref={scroller}
+      className="min-h-0 flex-1 overflow-y-auto bg-chat-bg px-3 py-4 sm:px-8 lg:px-14"
+    >
       <QueryState
         query={messages}
         loading={<TimelineSkeleton />}
@@ -197,32 +214,41 @@ function Timeline({ conversation: conv }: { conversation: Conversation }) {
         }
       >
         {(items) => (
-          <ol aria-label="Mensagens da conversa" className="flex flex-col gap-1.5">
+          <ol aria-label="Mensagens da conversa" className="flex flex-col gap-1">
             {items.map((m, i) => {
               const inbound = m.direction === 'INBOUND';
+              const system = m.author === 'SYSTEM';
+              const prev = items[i - 1];
               const day = dayLabel(m.created_at);
-              const newDay = i === 0 || dayLabel(items[i - 1]!.created_at) !== day;
+              const newDay = !prev || dayLabel(prev.created_at) !== day;
+              const tail =
+                !system &&
+                (!prev || newDay || prev.direction !== m.direction || prev.author === 'SYSTEM');
+              const [DeliveryIcon, deliveryLabel] =
+                (!inbound && !system && m.status && deliveryStatus[m.status]) || [];
               return (
-                <li key={m.id} className="flex flex-col">
+                <li key={m.id} className={cn('flex flex-col', tail && i > 0 && 'mt-2')}>
                   {newDay && (
-                    <span className="my-2 self-center rounded-full border border-border bg-card px-2.5 py-0.5 text-xs text-muted-foreground">
+                    <span className="my-2 self-center rounded-lg bg-card px-3 py-1 text-xs text-muted-foreground shadow-xs">
                       {day}
                     </span>
                   )}
                   <div
                     className={cn(
-                      'flex max-w-[85%] flex-col gap-0.5 rounded-2xl border px-3 py-1.5 text-sm sm:max-w-[75%]',
-                      m.author === 'SYSTEM'
-                        ? 'self-center border-dashed border-border bg-card text-muted-foreground'
+                      'relative flex max-w-[85%] flex-col gap-0.5 rounded-lg px-2.5 pt-1.5 pb-1 text-sm shadow-xs sm:max-w-[65%]',
+                      system
+                        ? 'self-center border border-dashed border-border-strong bg-card text-muted-foreground'
                         : inbound
-                          ? 'self-start rounded-tl-sm border-border bg-card'
-                          : m.author === 'AI'
-                            ? 'self-end rounded-tr-sm border-border bg-tint-info'
-                            : 'self-end rounded-tr-sm border-border bg-tint-primary',
+                          ? cn('self-start bg-bubble-in', tail && TAIL_IN)
+                          : // texto secundário do balão verde usa o tom próprio (contraste AA)
+                            cn(
+                              'self-end bg-bubble-out [--muted-foreground:var(--bubble-out-muted)]',
+                              tail && TAIL_OUT,
+                            ),
                     )}
                   >
                     {/* Saída mostra quem escreveu (IA ou equipe); a entrada é sempre do contato. */}
-                    <span className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+                    <span className="flex flex-wrap items-center gap-2 text-xs font-medium">
                       {m.author === 'AI' && <Bot className="size-3.5" aria-hidden="true" />}
                       <span className={cn(inbound && 'sr-only')}>{authorName(m, conv)}</span>
                       {m.simulated && <Pill tone="muted">Simulada</Pill>}
@@ -234,12 +260,15 @@ function Timeline({ conversation: conv }: { conversation: Conversation }) {
                     </span>
                     <p className="break-words whitespace-pre-wrap">{m.text}</p>
                     {m.status === 'OUTCOME_UNKNOWN' && <SendReview message={m} />}
-                    <time
-                      dateTime={m.created_at}
-                      className="self-end text-[11px] leading-none text-muted-foreground"
-                    >
-                      {formatTime(m.created_at)}
-                    </time>
+                    <span className="flex items-center gap-1 self-end text-[11px] leading-none text-muted-foreground">
+                      <time dateTime={m.created_at}>{formatTime(m.created_at)}</time>
+                      {DeliveryIcon && (
+                        <>
+                          <DeliveryIcon className="size-3.5" aria-hidden="true" />
+                          <span className="sr-only">{deliveryLabel}</span>
+                        </>
+                      )}
+                    </span>
                   </div>
                 </li>
               );
@@ -277,7 +306,7 @@ function SendReview({ message: m }: { message: Message }) {
   return (
     <div className="flex flex-col gap-1 text-xs">
       <p>Confira no WhatsApp se esta mensagem chegou ao contato. Não reenvie antes disso.</p>
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-2">
         <Button
           size="xs"
           variant="outline"
@@ -296,7 +325,7 @@ function SendReview({ message: m }: { message: Message }) {
         </Button>
       </div>
       {error && (
-        <p role="alert" className="text-danger">
+        <p role="alert" className="rounded-md bg-tint-danger px-2 py-1 text-foreground">
           {error}
         </p>
       )}
@@ -337,7 +366,7 @@ function Composer({
 
   return (
     <form
-      className="flex shrink-0 flex-col gap-2 border-t border-border px-3 py-2.5 sm:px-4"
+      className="flex shrink-0 flex-col gap-2 bg-subtle px-3 py-2.5 sm:px-4"
       onSubmit={(e) => {
         e.preventDefault();
         setStatus(null);
@@ -390,23 +419,24 @@ function Composer({
               flags,
             })
           }
-          className="max-h-40 min-h-10 resize-none bg-background"
+          className="max-h-40 min-h-10 resize-none rounded-lg border-transparent bg-field shadow-none"
         />
         <Button
           type="submit"
-          className="h-10"
+          size="icon-lg"
+          className="shrink-0 rounded-full"
           disabled={blocked !== null || !text.trim() || mustEdit || send.isPending}
         >
           <ActionIcon icon={Send} busy={send.isPending} />
-          <span className="sr-only sm:not-sr-only">{send.isPending ? 'Enviando…' : 'Enviar'}</span>
+          <span className="sr-only">{send.isPending ? 'Enviando…' : 'Enviar'}</span>
         </Button>
       </div>
-      <p id={hintId} className="flex items-start gap-1.5 text-xs text-muted-foreground">
+      <p id={hintId} className="flex items-start gap-2 text-xs text-muted-foreground">
         {blocked && <Lock className="mt-px size-3.5 shrink-0" aria-hidden="true" />}
         {blocked ??
           (mustEdit
-            ? 'Edite o texto sugerido antes de enviar.'
-            : 'O envio passa pela política do backend antes de chegar ao contato.')}
+            ? 'Edite o texto sugerido antes de enviar'
+            : 'O envio passa pela política do backend antes de chegar ao contato')}
       </p>
       <div aria-live="polite" role="status" className="text-sm">
         {status && (

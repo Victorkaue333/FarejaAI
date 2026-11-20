@@ -67,27 +67,28 @@ export function ConversationList({
   );
   const secondaryActive = (SECONDARY as StateFilter[]).includes(filter);
 
+  // Pílula: ativa ganha contorno e peso, além da cor (estado nunca só por cor).
   const chip = (active: boolean) =>
     cn(
-      'rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors',
+      'rounded-full border px-3 py-1 text-sm whitespace-nowrap transition-colors',
       active
-        ? 'border-transparent bg-primary text-primary-foreground'
-        : 'border-border bg-background text-foreground hover:bg-accent',
+        ? 'border-primary/50 bg-chip-active font-semibold text-chip-active-foreground'
+        : 'border-transparent bg-subtle font-medium text-muted-foreground hover:bg-accent hover:text-foreground',
     );
 
   return (
     <section
       aria-labelledby="conversas-lista-titulo"
-      className={cn('min-h-0 min-w-0 flex-col', className)}
+      className={cn('min-h-0 min-w-0 flex-col bg-background', className)}
     >
-      <div className="flex shrink-0 flex-col gap-2.5 border-b border-border p-3">
-        <h2 id="conversas-lista-titulo" className="px-1 text-base font-semibold">
+      <div className="flex shrink-0 flex-col gap-3 px-3 pt-3 pb-2">
+        <h2 id="conversas-lista-titulo" className="px-1 text-xl font-bold">
           Conversas{' '}
           <span className="font-normal text-muted-foreground">({conversations.length})</span>
         </h2>
         <div className="relative">
           <Search
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+            className="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted-foreground"
             aria-hidden="true"
           />
           <label htmlFor="conversas-busca" className="sr-only">
@@ -98,14 +99,14 @@ export function ConversationList({
             type="search"
             value={term}
             onChange={(e) => setTerm(e.target.value)}
-            placeholder="Buscar empresa, contato ou mensagem"
-            className="h-9 bg-subtle pl-9"
+            placeholder="Pesquisar ou começar uma nova conversa"
+            className="h-10 rounded-full border-transparent bg-subtle pl-11 shadow-none"
           />
         </div>
         <div
           role="group"
           aria-label="Filtrar por estado da conversa"
-          className="flex flex-wrap items-center gap-1.5"
+          className="flex flex-wrap items-center gap-2"
         >
           {PRIMARY.map((f) => (
             <button
@@ -124,7 +125,7 @@ export function ConversationList({
                 variant="ghost"
                 size="xs"
                 aria-pressed={secondaryActive}
-                className={cn(chip(secondaryActive), 'h-auto gap-1')}
+                className={cn(chip(secondaryActive), 'h-auto gap-1 px-3')}
               >
                 <ListFilter aria-hidden="true" />
                 {secondaryActive
@@ -133,7 +134,7 @@ export function ConversationList({
                 <ChevronDown aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-56">
+            <DropdownMenuContent align="start" className="conversas-theme w-56">
               <DropdownMenuLabel>Outros estados</DropdownMenuLabel>
               <DropdownMenuRadioGroup
                 value={filter}
@@ -163,32 +164,31 @@ export function ConversationList({
           }
         />
       ) : (
-        <ul
-          aria-label="Lista de conversas"
-          className="min-h-0 flex-1 divide-y divide-border overflow-y-auto"
-        >
+        <ul aria-label="Lista de conversas" className="min-h-0 flex-1 overflow-y-auto">
           {visible.map((c) => {
             const selected = c.id === selectedId;
             const unread = c.unread_count > 0;
             return (
               <li key={c.id}>
+                {/* Linha de mensageiro: avatar fora do divisor, que corre só sob o texto */}
                 <button
                   type="button"
                   onClick={() => onSelect(c.id)}
                   aria-current={selected ? 'true' : undefined}
                   className={cn(
-                    'flex w-full items-start gap-3 px-3 py-2.5 text-left transition-colors hover:bg-accent',
+                    'flex w-full items-center gap-3 pl-3 text-left transition-colors hover:bg-accent focus-visible:-outline-offset-2',
                     selected && 'bg-tint-primary hover:bg-tint-primary',
                   )}
                 >
-                  <InitialsAvatar name={c.company_name} className="mt-0.5 size-10" />
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <InitialsAvatar name={c.company_name} className="size-12 text-sm" />
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5 border-b border-border py-3 pr-3">
                     <span className="flex items-baseline justify-between gap-2">
                       <span
                         title={c.company_name}
                         className={cn(
-                          'truncate font-medium',
-                          c.identity_source === 'unidentified' && 'text-muted-foreground italic',
+                          'truncate text-base',
+                          unread && 'font-semibold',
+                          c.identity_source === 'unidentified' && 'text-muted-foreground',
                         )}
                       >
                         {c.company_name}
@@ -203,11 +203,17 @@ export function ConversationList({
                         {formatWhen(c.last_message_at)}
                       </time>
                     </span>
-                    {c.last_message_preview && (
-                      <span className="truncate text-sm text-muted-foreground">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
                         {c.last_message_preview}
                       </span>
-                    )}
+                      {unread && (
+                        <span className="tabular flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold text-primary-foreground">
+                          {c.unread_count}
+                          <span className="sr-only"> não lidas</span>
+                        </span>
+                      )}
+                    </span>
                     <span className="flex min-w-0 items-center gap-2">
                       <ConversationStateBadge state={c.state} className="px-1.5 py-0 text-[11px]" />
                       <IdentityHint
@@ -215,12 +221,6 @@ export function ConversationList({
                         simulated={c.channel === 'SIMULATED'}
                         className="inline truncate"
                       />
-                      {unread && (
-                        <span className="tabular ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold text-primary-foreground">
-                          {c.unread_count}
-                          <span className="sr-only"> não lidas</span>
-                        </span>
-                      )}
                     </span>
                   </span>
                 </button>

@@ -8,7 +8,12 @@ import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { NAV_ITEMS } from './nav-items';
-import { SIDEBAR_STORAGE_KEY, SIDEBAR_WIDE_QUERY, sidebarInitScript } from './sidebar-state';
+import {
+  SIDEBAR_STORAGE_KEY,
+  SIDEBAR_WIDE_QUERY,
+  isCollapsedRoute,
+  sidebarInitScript,
+} from './sidebar-state';
 
 /*
  * `data-sidebar` no <html> é a fonte da verdade visual (largura, rótulos, logotipo via CSS);
@@ -16,6 +21,10 @@ import { SIDEBAR_STORAGE_KEY, SIDEBAR_WIDE_QUERY, sidebarInitScript } from './si
  * (expandida) evita aviso de hidratação, como em theme.tsx.
  */
 const listeners = new Set<() => void>();
+const notifyAll = () => listeners.forEach((notify) => notify());
+
+/** Enquanto a rota recolhe a barra sozinha (Conversas), o botão muda só a tela e não grava preferência. */
+let routeCollapsed = false;
 
 function subscribe(notify: () => void) {
   listeners.add(notify);
@@ -42,18 +51,38 @@ function resolveSidebarState() {
       : window.matchMedia(SIDEBAR_WIDE_QUERY).matches
         ? 'expanded'
         : 'collapsed';
-  listeners.forEach((notify) => notify());
+  notifyAll();
 }
 
 export function setSidebarCollapsed(collapsed: boolean) {
   const value = collapsed ? 'collapsed' : 'expanded';
   document.documentElement.dataset.sidebar = value;
-  try {
-    localStorage.setItem(SIDEBAR_STORAGE_KEY, value);
-  } catch {
-    /* armazenamento bloqueado: a escolha vale só para esta página */
+  if (!routeCollapsed) {
+    try {
+      localStorage.setItem(SIDEBAR_STORAGE_KEY, value);
+    } catch {
+      /* armazenamento bloqueado: a escolha vale só para esta página */
+    }
   }
-  listeners.forEach((notify) => notify());
+  notifyAll();
+}
+
+/**
+ * Conversas em tela cheia: recolhe ao entrar (o script inline já faz isso na primeira pintura) e,
+ * ao sair, devolve o estado salvo ou o padrão pela largura. Expandir lá dentro vale até sair.
+ */
+function useRouteCollapse(active: boolean) {
+  useLayoutEffect(() => {
+    if (!active) return;
+    routeCollapsed = true;
+    document.documentElement.dataset.sidebar = 'collapsed';
+    notifyAll();
+    return () => {
+      routeCollapsed = false;
+      delete document.documentElement.dataset.sidebar;
+      resolveSidebarState();
+    };
+  }, [active]);
 }
 
 const noSubscribe = () => () => {};
@@ -142,6 +171,7 @@ export function NavList({
 /** Barra lateral azul-carbono nos dois temas; por isso usa sempre o logotipo -dark (DESIGN §13). */
 export function Sidebar() {
   const collapsed = useSidebarCollapsed();
+  useRouteCollapse(isCollapsedRoute(usePathname() ?? ''));
   const toggleLabel = collapsed ? 'Expandir menu lateral' : 'Recolher menu lateral';
   return (
     <aside

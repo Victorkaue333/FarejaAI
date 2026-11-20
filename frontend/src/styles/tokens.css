@@ -29,6 +29,10 @@
   --border-strong: #80858e; /* contorno de campos e controles */
   --skeleton: #e4e7ec;
   --skeleton-highlight: #f1f3f6;
+  /* Papel impresso (prévia do PDF): igual nos dois temas, porque o PDF é sempre branco */
+  --paper: #ffffff;
+  --paper-foreground: #171717;
+  --paper-muted: #525252;
 
   /* Ações e estados */
   --primary: var(--brand-turquoise);
@@ -85,8 +89,14 @@
     var(--surface-subtle) 0 12px,
     var(--surface) 12px 24px
   );
+}
 
-  /* Aliases esperados pelo shadcn/ui — nunca valores próprios */
+/*
+ * Aliases esperados pelo shadcn/ui — nunca valores próprios. Repetidos no escopo de Conversas
+ * porque `var()` resolve onde é declarado: sem isso, trocar `--bg` lá não mudaria `--background`.
+ */
+:root,
+.conversas-theme {
   --background: var(--bg);
   --foreground: var(--text);
   --card: var(--surface);
@@ -139,6 +149,57 @@
   --scrim: rgb(0 0 0 / 0.65);
 }
 
+/*
+ * Conversas (DESIGN §3, "Paleta local de Conversas"): cores de mensageiro só dentro da tela,
+ * aplicadas pela classe `conversas-theme` na raiz da tela e nas gavetas/menus dela (portais).
+ * Onde o tom de referência reprovava AA, o valor foi escurecido/clareado e anotado.
+ */
+.conversas-theme {
+  --bg: #ffffff; /* colunas: lista e Agente IA */
+  --surface: #ffffff;
+  --surface-subtle: #f0f2f5; /* cabeçalhos, busca, chips, barra do campo de mensagem */
+  --surface-overlay: #ffffff;
+  --hover: #f5f6f6;
+  --tint-primary: #f0f2f5; /* conversa selecionada */
+  --text: #111b21;
+  --text-muted: #54656f; /* #667781 da referência dava 4,14:1 sobre #F0F2F5 */
+  --border: #e9edef;
+  --border-strong: #667781;
+  --primary: #008069;
+  --primary-foreground: #ffffff;
+  --focus-ring: #008069;
+  --chat-bg: #efeae2;
+  --bubble-in: #ffffff;
+  --bubble-out: #d9fdd3;
+  --bubble-out-muted: #54656f;
+  --field: #ffffff; /* caixa de texto do campo de mensagem */
+  --chip-active: #e7fce3;
+  --chip-active-foreground: #008069;
+}
+
+.dark .conversas-theme {
+  --bg: #111b21;
+  --surface: #202c33;
+  --surface-subtle: #202c33;
+  --surface-overlay: #233138;
+  --hover: #2a3942;
+  --tint-primary: #2a3942;
+  --text: #e9edef;
+  --text-muted: #99a6ae; /* #8696A0 da referência dava 3,91:1 sobre #2A3942 */
+  --border: #222d34;
+  --border-strong: #8696a0;
+  --primary: #00a884;
+  --primary-foreground: #111b21; /* branco sobre #00A884 dava 3,0:1 */
+  --focus-ring: #00a884;
+  --chat-bg: #0b141a;
+  --bubble-in: #202c33;
+  --bubble-out: #005c4b;
+  --bubble-out-muted: #b5cbc6;
+  --field: #2a3942;
+  --chip-active: #0a332c;
+  --chip-active-foreground: #00a884;
+}
+
 @theme inline {
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-heading: var(--font-sora), var(--font-inter), ui-sans-serif, system-ui, sans-serif;
@@ -166,6 +227,9 @@
   --color-surface-overlay: var(--surface-overlay);
   --color-skeleton: var(--skeleton);
   --color-skeleton-highlight: var(--skeleton-highlight);
+  --color-paper: var(--paper);
+  --color-paper-foreground: var(--paper-foreground);
+  --color-paper-muted: var(--paper-muted);
   --color-subtle: var(--surface-subtle);
   --color-border-strong: var(--border-strong);
   --color-link: var(--link);
@@ -198,6 +262,14 @@
   --color-chart-3: var(--chart-3);
   --color-chart-grid: var(--chart-grid);
   --color-chart-area: var(--chart-area);
+  /* Só existem dentro de `.conversas-theme` */
+  --color-chat-bg: var(--chat-bg);
+  --color-bubble-in: var(--bubble-in);
+  --color-bubble-out: var(--bubble-out);
+  --color-bubble-out-muted: var(--bubble-out-muted);
+  --color-field: var(--field);
+  --color-chip-active: var(--chip-active);
+  --color-chip-active-foreground: var(--chip-active-foreground);
   /* Paleta crua para ilustrações do Studio e selos de nicho (nunca texto sobre branco) */
   --color-brand-carbon: var(--brand-carbon);
   --color-brand-petroleum: var(--brand-petroleum);

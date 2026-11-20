@@ -13,7 +13,6 @@ import {
   Send,
   ShieldAlert,
   ShoppingCart,
-  Sparkles,
   Undo2,
   UserCheck,
   type LucideIcon,
@@ -118,16 +117,11 @@ export function InsightsPanel({
   return (
     <section aria-labelledby={`insights-${uid}`} className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex items-start gap-3">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-tint-highlight">
-            <Sparkles className="size-5" aria-hidden="true" />
-          </span>
-          <div>
-            <h2 id={`insights-${uid}`} className="text-lg leading-tight font-semibold">
-              Agente IA
-            </h2>
-            <p className="text-sm text-muted-foreground">Análise da conversa e próximas ações</p>
-          </div>
+        <div>
+          <h2 id={`insights-${uid}`} className="text-lg leading-tight font-semibold">
+            Agente IA
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">Análise da conversa e próximas ações</p>
         </div>
       </div>
 
@@ -145,7 +139,7 @@ export function InsightsPanel({
 
       {conv.state === 'HUMAN_PENDING' && conv.handoff && (
         <div className="rounded-lg border border-border bg-tint-attention p-3 text-sm">
-          <p className="flex items-center gap-1.5 font-medium">
+          <p className="flex items-center gap-2 font-medium">
             <Hand className="size-4" aria-hidden="true" /> Handoff pendente:{' '}
             {handoffReasonLabel[conv.handoff.reason]}
           </p>
@@ -294,7 +288,7 @@ function ClassificationView({ classification: c }: { classification: AIClassific
 
       <div className="rounded-lg border border-border p-3">
         <h3 className="text-sm font-semibold">Sinais</h3>
-        <dl className="mt-1 flex flex-col gap-1.5 text-sm">
+        <dl className="mt-1 flex flex-col gap-2 text-sm">
           {signals.map(([on, label, icon, tone]) => (
             <div key={label} className="flex items-center justify-between gap-2">
               <dt>{label}</dt>
@@ -318,7 +312,7 @@ function ClassificationView({ classification: c }: { classification: AIClassific
 function SuggestionView({ suggestion: s }: { suggestion: SuggestedReply }) {
   return (
     <div className="rounded-lg border-2 border-dashed border-border-strong bg-subtle p-3">
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+      <h3 className="flex items-center gap-2 text-sm font-semibold">
         <Bot className="size-4" aria-hidden="true" /> Sugestão da IA — não enviada
       </h3>
       {s.text ? (
@@ -328,7 +322,7 @@ function SuggestionView({ suggestion: s }: { suggestion: SuggestedReply }) {
           A IA não propôs texto para esta mensagem.
         </p>
       )}
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap gap-2">
         {s.guardrail_flags.map((f) => (
           <Pill key={f} tone="attention" icon={ShieldAlert}>
             {guardrailLabel[f]}
@@ -345,7 +339,7 @@ function SuggestionView({ suggestion: s }: { suggestion: SuggestedReply }) {
           </Pill>
         )}
       </div>
-      <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+      <p className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
         <BookOpen className="size-3.5" aria-hidden="true" />
         {s.citations.length === 1 ? '1 fonte citada' : `${s.citations.length} fontes citadas`} da
         base de conhecimento · confiança {pct(s.confidence)}

@@ -51,7 +51,7 @@ export function ChannelStatus() {
           <span className="sr-only sm:not-sr-only">WhatsApp: {summary}</span>
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80" aria-label="Canal WhatsApp">
+      <PopoverContent align="end" className="conversas-theme w-80" aria-label="Canal WhatsApp">
         <p className="text-sm font-semibold">Canal WhatsApp</p>
         <div aria-live="polite" className="mt-2 text-sm">
           {query.isPending ? (

@@ -29,7 +29,7 @@ export function CommercialHistory({
 }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-md">
+      <SheetContent className="conversas-theme w-full overflow-y-auto sm:max-w-md">
         <SheetHeader>
           <SheetTitle>Histórico comercial</SheetTitle>
           <SheetDescription>

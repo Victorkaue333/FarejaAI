@@ -8,18 +8,23 @@ import { THEME_COLOR } from './theme-color';
  * atinge WCAG AA e nenhum componente usa cor fora de tokens.css.
  */
 const SRC = join(__dirname, '..');
-const css = readFileSync(join(__dirname, 'tokens.css'), 'utf8');
+const css = readFileSync(join(__dirname, 'tokens.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
+/** Variáveis de todas as regras cuja lista de seletores contém `selector` (ex.: `:root, .x`). */
 function block(selector: string): Record<string, string> {
-  const start = css.indexOf(`${selector} {`);
-  const body = css.slice(start, css.indexOf('\n}', start));
   const vars: Record<string, string> = {};
-  for (const m of body.matchAll(/--([\w-]+):\s*([^;]+);/g)) vars[m[1]!] = m[2]!.trim();
+  for (const rule of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    if (!rule[1]!.split(',').some((s) => s.trim() === selector)) continue;
+    for (const m of rule[2]!.matchAll(/--([\w-]+):\s*([^;]+);/g)) vars[m[1]!] = m[2]!.trim();
+  }
   return vars;
 }
 
 const light = block(':root');
 const dark = { ...light, ...block('.dark') };
+// Paleta local de Conversas (escopo `.conversas-theme`), por cima do tema do app
+const conversasLight = { ...light, ...block('.conversas-theme') };
+const conversasDark = { ...dark, ...block('.conversas-theme'), ...block('.dark .conversas-theme') };
 
 function resolve(theme: Record<string, string>, name: string): string {
   let value = theme[name];
@@ -141,6 +146,40 @@ describe.each([
   });
 
   it.each(pairs)('%s sobre %s atinge %s:1', (fg, bg, min) => {
+    const ratio = contrast(resolve(theme, fg), resolve(theme, bg));
+    expect(ratio, `${fg}/${bg} = ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(min);
+  });
+});
+
+// Conversas: todos os pares do app + chat, balões, campo e chip ativo.
+const conversasPairs: [string, string, number][] = [
+  ...pairs,
+  ...['chat-bg', 'bubble-in', 'field'].flatMap((bg): [string, string, number][] => [
+    ['text', bg, 4.5],
+    ['text-muted', bg, 4.5],
+  ]),
+  ['text', 'bubble-out', 4.5],
+  ['bubble-out-muted', 'bubble-out', 4.5],
+  ['chip-active-foreground', 'chip-active', 4.5],
+  // erro da revisão de envio no balão verde vai sobre --tint-danger (danger/bubble-out = 3,3:1)
+  ['danger', 'bubble-in', 4.5],
+  ['focus-ring', 'chat-bg', 3],
+  ['focus-ring', 'surface-subtle', 3],
+];
+
+describe.each([
+  ['claro', conversasLight],
+  ['escuro', conversasDark],
+])('paleta de Conversas no tema %s', (_name, theme) => {
+  it.each(REQUIRED)('--%s resolve para hex', (name) => {
+    expect(() => resolve(theme, name)).not.toThrow();
+  });
+
+  it('esqueleto visível sobre o cartão', () => {
+    expect(contrast(resolve(theme, 'skeleton'), resolve(theme, 'surface'))).toBeGreaterThan(1.15);
+  });
+
+  it.each(conversasPairs)('%s sobre %s atinge %s:1', (fg, bg, min) => {
     const ratio = contrast(resolve(theme, fg), resolve(theme, bg));
     expect(ratio, `${fg}/${bg} = ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(min);
   });

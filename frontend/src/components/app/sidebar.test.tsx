@@ -6,9 +6,10 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Sidebar, SidebarInitScript } from './sidebar';
-import { SIDEBAR_STORAGE_KEY } from './sidebar-state';
+import { SIDEBAR_STORAGE_KEY, sidebarInitScript } from './sidebar-state';
 
-vi.mock('next/navigation', () => ({ usePathname: () => '/crm' }));
+const route = vi.hoisted(() => ({ path: '/crm' }));
+vi.mock('next/navigation', () => ({ usePathname: () => route.path }));
 
 function mockWideScreen(wide: boolean) {
   window.matchMedia = vi.fn().mockReturnValue({
@@ -26,6 +27,7 @@ const renderSidebar = () =>
   );
 
 beforeEach(() => {
+  route.path = '/crm';
   localStorage.clear();
   delete document.documentElement.dataset.sidebar;
   window.ResizeObserver ??= class {
@@ -56,8 +58,10 @@ describe('Sidebar', () => {
     expect(links).toEqual([
       'Dashboard',
       'Prospecção',
+      'Campanhas',
       'Conversas',
       'CRM',
+      'Documentos',
       'Agente IA',
       'Studio',
       'Configurações',
@@ -110,5 +114,49 @@ describe('Sidebar', () => {
     mockWideScreen(false);
     renderSidebar();
     expect(document.documentElement.dataset.sidebar).toBe('collapsed');
+  });
+
+  it('Conversas recolhe ao entrar, aceita expandir lá dentro e restaura ao sair sem gravar', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem(SIDEBAR_STORAGE_KEY, 'expanded');
+    const { rerender } = renderSidebar();
+    expect(document.documentElement.dataset.sidebar).toBe('expanded');
+
+    route.path = '/conversas';
+    rerender(
+      <TooltipProvider>
+        <Sidebar />
+      </TooltipProvider>,
+    );
+    expect(document.documentElement.dataset.sidebar).toBe('collapsed');
+
+    await user.click(screen.getByRole('button', { name: 'Expandir menu lateral' }));
+    expect(document.documentElement.dataset.sidebar).toBe('expanded');
+    await user.click(screen.getByRole('button', { name: 'Recolher menu lateral' }));
+    expect(localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('expanded'); // nada gravado em Conversas
+
+    route.path = '/crm';
+    rerender(
+      <TooltipProvider>
+        <Sidebar />
+      </TooltipProvider>,
+    );
+    expect(document.documentElement.dataset.sidebar).toBe('expanded');
+    expect(screen.getByRole('button', { name: 'Recolher menu lateral' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+  });
+
+  it('script de início já recolhe em /conversas sem tocar na preferência', () => {
+    localStorage.setItem(SIDEBAR_STORAGE_KEY, 'expanded');
+    window.history.pushState({}, '', '/conversas?c=1');
+    new Function(sidebarInitScript)();
+    expect(document.documentElement.dataset.sidebar).toBe('collapsed');
+    window.history.pushState({}, '', '/crm');
+    delete document.documentElement.dataset.sidebar;
+    new Function(sidebarInitScript)();
+    expect(document.documentElement.dataset.sidebar).toBe('expanded');
+    expect(localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('expanded');
   });
 });
