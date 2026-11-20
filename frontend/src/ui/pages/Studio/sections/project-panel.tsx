@@ -95,7 +95,7 @@ function ProjectForm({
           A oportunidade do link não está como Ganho no CRM. Escolha uma oportunidade ganha abaixo.
         </p>
       )}
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-2">
         <Label htmlFor="project-opportunity">Oportunidade ganha</Label>
         <Controller
           control={control}
@@ -142,7 +142,7 @@ function ProjectForm({
         )}
       </div>
 
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-2">
         <p className="text-sm font-medium">Template</p>
         {template ? (
           <div className="flex items-center gap-3 rounded-lg border border-border p-2">
@@ -160,7 +160,7 @@ function ProjectForm({
             </div>
           </div>
         ) : templateMissing ? (
-          <p role="alert" className="flex items-center gap-1.5 text-sm font-medium text-danger">
+          <p role="alert" className="flex items-center gap-2 text-sm font-medium text-danger">
             <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
             Escolha um template na biblioteca antes de criar o projeto.
           </p>
@@ -171,7 +171,7 @@ function ProjectForm({
         )}
       </div>
 
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-2">
         <Label htmlFor="project-company">Nome da empresa</Label>
         <Input
           id="project-company"

@@ -90,7 +90,7 @@ export function FunnelChart({
                     />
                   )}
                 </span>
-                <span className="tabular w-10 text-right text-sm font-semibold">
+                <span className="tabular w-10 text-right text-sm font-medium">
                   {formatNumber(stage.count)}
                 </span>
                 <ChevronRight
@@ -105,7 +105,7 @@ export function FunnelChart({
                     'Nenhuma entrada nesta etapa no período'
                   ) : (
                     <span>
-                      <span className="tabular font-semibold text-foreground">
+                      <span className="tabular font-medium text-foreground">
                         {pct.format(step.rate)}
                       </span>{' '}
                       avançaram ({formatNumber(step.advanced)} de {formatNumber(step.entered)})

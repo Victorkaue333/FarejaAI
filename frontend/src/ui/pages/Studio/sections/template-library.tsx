@@ -139,7 +139,7 @@ export function TemplateLibrary({
                       variant={active ? 'default' : 'outline'}
                       aria-pressed={active}
                       onClick={() => setNiche(value)}
-                      className="rounded-full"
+                      className="rounded-md"
                     >
                       <NicheIcon niche={value} /> {label} ({count})
                     </Button>
@@ -185,7 +185,7 @@ export function TemplateLibrary({
               </motion.ul>
               {isMock() && (
                 <p className="text-xs text-muted-foreground">
-                  Catálogo fictício — modo demonstração.
+                  Catálogo fictício — modo demonstração
                 </p>
               )}
             </div>

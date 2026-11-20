@@ -1,22 +1,7 @@
 'use client';
 
 import { useId, useState } from 'react';
-import {
-  ArrowRight,
-  BarChart3,
-  Bot,
-  Database,
-  FileStack,
-  FolderOpen,
-  Gauge,
-  Layers,
-  MessagesSquare,
-  Plug,
-  RefreshCw,
-  Target,
-  Zap,
-  type LucideIcon,
-} from 'lucide-react';
+import { ArrowRight, BarChart3, Database, RefreshCw } from 'lucide-react';
 import { ActionIcon, CardGridSkeleton, TextSkeleton } from '@/components/app/loading';
 import { SectionCard } from '@/components/app/section-card';
 import { EmptyState, QueryState } from '@/components/app/states';
@@ -56,41 +41,18 @@ import { ConversationLab, EvaluationTrendChart, trendLoading } from './simulatio
 
 export type AgenteTab = 'overview' | 'models' | 'knowledge' | 'playbook' | 'simulations';
 
-// Tons suaves do mock (verde, azul, laranja, amarelo); texto sempre --text/--text-muted (AA testado).
-const tint = {
-  primary: 'bg-tint-primary',
-  info: 'bg-tint-info',
-  attention: 'bg-tint-attention',
-  highlight: 'bg-tint-highlight',
-} as const;
-
-function StatusCard({
-  title,
-  icon: Icon,
-  tone,
-  children,
-}: {
-  title: string;
-  icon: LucideIcon;
-  tone: keyof typeof tint;
-  children: React.ReactNode;
-}) {
+// Superfície neutra, como o KpiCard: a cor fica só nos selos de estado.
+function StatusCard({ title, children }: { title: string; children: React.ReactNode }) {
   const mock = isMock();
   return (
     <div
       className={cn(
-        'flex min-w-0 flex-col gap-2 rounded-xl border p-4',
-        tint[tone],
+        'flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-4 shadow-card',
         mock ? 'border-dashed border-border-strong' : 'border-border',
       )}
     >
-      <div className="flex items-center gap-2">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-card">
-          <Icon className="size-5" aria-hidden="true" />
-        </span>
-        <h3 className="font-semibold">{title}</h3>
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5">{children}</div>
+      <h3 className="font-semibold">{title}</h3>
+      <div className="flex min-w-0 flex-1 flex-col gap-2">{children}</div>
       {mock && <FictitiousNote>Status fictício — modo demonstração</FictitiousNote>}
     </div>
   );
@@ -102,7 +64,7 @@ function TestConnection() {
   const { allowed, hint } = usePermission('admin');
   const hintId = useId();
   return (
-    <div className="mt-1 flex flex-col gap-1.5">
+    <div className="mt-1 flex flex-col gap-2">
       <p className="text-xs text-muted-foreground">
         O endereço do Ollama vem da variável de ambiente do servidor (OLLAMA_BASE_URL) e não pode
         ser editado aqui.
@@ -146,9 +108,9 @@ export function AiStatusCards({ onNavigate }: { onNavigate: (tab: AgenteTab) => 
           const [ollamaTone, ollamaIcon, ollamaLabel] = ollamaStyle[data.ollama];
           return (
             <div className={grid}>
-              <StatusCard title="Ollama" icon={Plug} tone="primary">
+              <StatusCard title="Ollama">
                 <p className="text-sm text-muted-foreground">Servidor local de modelos</p>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
                   <Pill tone={ollamaTone} icon={ollamaIcon}>
                     {ollamaLabel}
                   </Pill>
@@ -158,8 +120,8 @@ export function AiStatusCards({ onNavigate }: { onNavigate: (tab: AgenteTab) => 
                 </div>
                 <TestConnection />
               </StatusCard>
-              <StatusCard title="Modelo atual" icon={Bot} tone="info">
-                <p className="font-mono text-base font-semibold break-all">
+              <StatusCard title="Modelo atual">
+                <p className="font-mono text-base font-medium break-all">
                   {data.model ?? 'Não informado'}
                 </p>
                 <p className="text-sm text-muted-foreground">Configurado em OLLAMA_MODEL.</p>
@@ -172,11 +134,11 @@ export function AiStatusCards({ onNavigate }: { onNavigate: (tab: AgenteTab) => 
                   Ver modelos <ArrowRight aria-hidden="true" />
                 </Button>
               </StatusCard>
-              <StatusCard title="Latência média" icon={Zap} tone="attention">
+              <StatusCard title="Latência média">
                 <Unavailable reason="O status do AI Engine ainda não informa tempo de resposta." />
               </StatusCard>
-              <StatusCard title="Embedding" icon={Layers} tone="highlight">
-                <p className="font-mono text-base font-semibold break-all">
+              <StatusCard title="Embedding">
+                <p className="font-mono text-base font-medium break-all">
                   {data.embed_model ?? 'Não informado'}
                 </p>
                 {data.index && (
@@ -194,20 +156,17 @@ export function AiStatusCards({ onNavigate }: { onNavigate: (tab: AgenteTab) => 
 }
 
 function MiniStat({
-  icon: Icon,
   value,
   label,
   children,
 }: {
-  icon: LucideIcon;
   value: React.ReactNode;
   label: string;
   children?: React.ReactNode;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-subtle p-3">
-      <Icon className="size-5" aria-hidden="true" />
-      <p className="tabular font-heading text-xl font-semibold">{value}</p>
+      <p className="tabular font-heading text-xl font-medium">{value}</p>
       <p className="text-xs text-muted-foreground">{label}</p>
       {children}
     </div>
@@ -252,17 +211,14 @@ function SemanticBase({ onNavigate }: { onNavigate: (tab: AgenteTab) => void }) 
             <div className="flex flex-col gap-4">
               <div className="grid grid-cols-1 gap-3 @md:grid-cols-3">
                 <MiniStat
-                  icon={FileStack}
                   value={formatNumber(latest.filter((d) => d.index_status === 'INDEXED').length)}
                   label={`Documentos indexados (de ${formatNumber(latest.length)})`}
                 />
                 <MiniStat
-                  icon={FolderOpen}
                   value={formatNumber(collections.length)}
                   label="Coleções (por tipo de documento)"
                 />
                 <MiniStat
-                  icon={RefreshCw}
                   value={updated ? <time dateTime={updated}>{formatRelative(updated)}</time> : '—'}
                   label="Última versão enviada"
                 >
@@ -289,7 +245,6 @@ function SemanticBase({ onNavigate }: { onNavigate: (tab: AgenteTab) => void }) 
                         key={c.kind}
                         className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm"
                       >
-                        <FolderOpen className="size-4 shrink-0" aria-hidden="true" />
                         <span className="min-w-0 flex-1 font-medium">
                           {knowledgeKindLabel[c.kind]}
                         </span>
@@ -317,22 +272,10 @@ function SemanticBase({ onNavigate }: { onNavigate: (tab: AgenteTab) => void }) 
   );
 }
 
-function SideMetric({
-  icon: Icon,
-  tone,
-  label,
-  children,
-}: {
-  icon: LucideIcon;
-  tone: keyof typeof tint;
-  label: string;
-  children: React.ReactNode;
-}) {
+function SideMetric({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className={cn('flex min-w-0 flex-col gap-1.5 rounded-lg p-3', tint[tone])}>
-      <p className="flex items-center gap-1.5 text-sm font-medium">
-        <Icon className="size-4 shrink-0" aria-hidden="true" /> {label}
-      </p>
+    <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-subtle p-3">
+      <p className="text-sm font-medium">{label}</p>
       {children}
     </div>
   );
@@ -342,7 +285,7 @@ function SideMetric({
 function RegressionMetric() {
   const scenarios = useSimulationScenarios();
   return (
-    <SideMetric icon={Target} tone="highlight" label="Cenários aprovados">
+    <SideMetric label="Cenários aprovados">
       <QueryState
         query={scenarios}
         loading={<TextSkeleton lines={2} />}
@@ -354,8 +297,8 @@ function RegressionMetric() {
           const failing = data.filter((s) => s.critical && s.last_result === 'FAIL');
           const [tone, icon, label] = scenarioResultStyle[failing.length ? 'FAIL' : 'PASS'];
           return (
-            <div className="flex flex-col gap-1.5">
-              <p className="tabular font-heading text-xl font-semibold">
+            <div className="flex flex-col gap-2">
+              <p className="tabular font-heading text-xl font-medium">
                 {passed} de {data.length}
               </p>
               <Pill tone={tone} icon={icon}>
@@ -402,10 +345,10 @@ function AgentPerformance({ onNavigate }: { onNavigate: (tab: AgenteTab) => void
         </QueryState>
         <div className="grid grid-cols-1 gap-3 @lg:grid-cols-3">
           <RegressionMetric />
-          <SideMetric icon={Gauge} tone="primary" label="Taxa de resolução">
+          <SideMetric label="Taxa de resolução">
             <Unavailable reason="Sem fonte de dados no contrato da API." />
           </SideMetric>
-          <SideMetric icon={MessagesSquare} tone="attention" label="Turnos médios">
+          <SideMetric label="Turnos médios">
             <Unavailable reason="Sem fonte de dados no contrato da API." />
           </SideMetric>
         </div>

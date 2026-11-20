@@ -13,7 +13,6 @@ import {
   PlayCircle,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   TrendingUp,
   User,
 } from 'lucide-react';
@@ -54,7 +53,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
-      <dd className="flex flex-wrap gap-1.5 text-sm">{children}</dd>
+      <dd className="flex flex-wrap gap-2 text-sm">{children}</dd>
     </div>
   );
 }
@@ -133,14 +132,13 @@ function SuggestionBubble({ outcome }: { outcome: SimulationOutcome }) {
   const text = outcome.kind === 'result' ? outcome.result.suggestion?.text : null;
   return (
     <div className="flex max-w-[92%] items-start gap-2 self-start">
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-tint-primary">
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-subtle">
         <Bot className="size-4" aria-hidden="true" />
       </span>
       <div className="min-w-0 rounded-lg border border-dashed border-border-strong bg-card px-3 py-2">
         {outcome.kind === 'result' && (
-          <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
-            <Sparkles className="size-3.5" aria-hidden="true" /> Sugestão da IA — rascunho, não
-            enviado
+          <p className="mb-1 text-xs font-medium text-muted-foreground">
+            Sugestão da IA — rascunho, não enviado
           </p>
         )}
         <p className="text-sm">

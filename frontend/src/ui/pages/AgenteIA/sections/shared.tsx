@@ -77,7 +77,7 @@ export function FictitiousNote({
 export function Unavailable({ reason }: { reason: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
-      <p className="inline-flex items-center gap-1.5 text-sm font-semibold">
+      <p className="inline-flex items-center gap-2 text-sm font-medium">
         <Clock className="size-4 shrink-0" aria-hidden="true" /> Ainda não disponível
       </p>
       <p className="text-xs text-muted-foreground">{reason}</p>

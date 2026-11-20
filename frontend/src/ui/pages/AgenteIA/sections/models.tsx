@@ -35,7 +35,7 @@ export function ModelsSection() {
                   key={name}
                   className="flex flex-wrap items-center justify-between gap-2 px-4 py-3"
                 >
-                  <span className="min-w-0 font-mono text-sm font-semibold break-all">{name}</span>
+                  <span className="min-w-0 font-mono text-sm font-medium break-all">{name}</span>
                   <span className="flex flex-wrap gap-2">
                     {name === data.model && (
                       <Pill tone="info" icon={MessageSquare}>

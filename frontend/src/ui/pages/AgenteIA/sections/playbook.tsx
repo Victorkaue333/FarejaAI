@@ -6,7 +6,6 @@ import {
   CornerDownRight,
   FileText,
   ListChecks,
-  MessageSquareQuote,
   Route,
   ShieldAlert,
   ShieldCheck,
@@ -68,7 +67,7 @@ function CheckList({ items, icon: Icon }: { items: string[]; icon: LucideIcon })
   if (!items.length)
     return <p className="text-sm text-muted-foreground">Nenhum item nesta parte do playbook.</p>;
   return (
-    <ul className="flex flex-col gap-2.5">
+    <ul className="flex flex-col gap-2">
       {items.map((item) => (
         <li key={item} className="flex items-start gap-2 text-sm">
           <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -83,10 +82,8 @@ function Objections({ items }: { items: Playbook['objections'] }) {
   return (
     <ul className="grid grid-cols-1 gap-3 @xl:grid-cols-2">
       {items.map((o) => (
-        <li key={o.objection} className="flex flex-col gap-1.5 text-sm">
-          <p className="w-fit rounded-lg bg-tint-attention px-3 py-1.5 font-medium">
-            “{o.objection}”
-          </p>
+        <li key={o.objection} className="flex flex-col gap-2 text-sm">
+          <p className="font-medium">“{o.objection}”</p>
           <p className="flex items-start gap-2 rounded-lg border border-dashed border-border-strong bg-subtle px-3 py-2">
             <CornerDownRight className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <span>
@@ -159,10 +156,7 @@ export function PlaybookCard() {
                 <CheckList items={data.rules} icon={CheckCircle2} />
               </TabsContent>
               <TabsContent value="objections">
-                <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold">
-                  <MessageSquareQuote className="size-4" aria-hidden="true" /> Exemplos de
-                  tratamento de objeções
-                </h3>
+                <h3 className="mb-3 text-sm font-semibold">Exemplos de tratamento de objeções</h3>
                 <Objections items={data.objections} />
               </TabsContent>
               <TabsContent value="approach">

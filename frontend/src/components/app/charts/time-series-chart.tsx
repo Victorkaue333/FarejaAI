@@ -331,7 +331,7 @@ export function TimeSeriesChart({
                     />
                     {s.label}
                   </span>
-                  <span className="tabular font-semibold">{value(s, tip)}</span>
+                  <span className="tabular font-medium">{value(s, tip)}</span>
                 </li>
               ))}
             </ul>

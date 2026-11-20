@@ -103,7 +103,7 @@ function KpiSlot<T>({
   };
   children: (data: T) => ReactNode;
 }) {
-  if (query.isPending) return <Skeleton className="h-[150px] rounded-xl" />;
+  if (query.isPending) return <Skeleton className="h-32 rounded-xl" />;
   if (query.isError || query.data === undefined)
     return (
       <div className="rounded-xl border border-border bg-card">
@@ -327,7 +327,7 @@ function SalesFunnel({ period }: { period: Period }) {
                 >
                   {formatNumber(count('OPTED_OUT'))} descadastrados
                 </Link>
-                {isMock() && ' · Dados fictícios.'}
+                {isMock() && ' · Dados fictícios'}
               </p>
             </>
           );
@@ -440,7 +440,7 @@ function Goals() {
                 <li key={goal.key} className="rounded-lg border border-border bg-subtle p-4">
                   <div className="flex items-baseline justify-between gap-2">
                     <p className="font-medium">{goal.label}</p>
-                    <span className="tabular text-sm font-semibold">{pct}%</span>
+                    <span className="tabular text-sm font-medium">{pct}%</span>
                   </div>
                   <p className="text-sm text-muted-foreground">
                     {goal.current} de {goal.target} {goal.unit}
@@ -488,7 +488,7 @@ function HotOpportunities() {
         empty={
           <EmptyState
             title="Nenhuma oportunidade aberta"
-            description="Envie empresas da Prospecção para o CRM."
+            description="Envie empresas da Prospecção para o CRM"
           />
         }
       >
@@ -505,7 +505,7 @@ function HotOpportunities() {
                 <li key={o.id}>
                   <Link
                     href={`/crm?lead=${o.lead_id}`}
-                    className="flex items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-accent"
+                    className="flex items-center gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-accent"
                   >
                     <InitialsAvatar name={o.lead.company_name} />
                     <span className="min-w-0 flex-1">
@@ -519,7 +519,7 @@ function HotOpportunities() {
                       </span>
                     </span>
                     <LeadStatusBadge status={o.lead.status} className="hidden sm:inline-flex" />
-                    <span className="tabular w-24 text-right text-sm font-semibold">
+                    <span className="tabular w-24 text-right text-sm font-medium">
                       {o.value_amount ? (
                         formatBRL(o.value_amount)
                       ) : (
@@ -558,9 +558,10 @@ function Activities() {
               const Icon = activityIcons[a.kind];
               return (
                 <li key={a.id} className="flex items-start gap-3 py-3">
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-tint-primary">
-                    <Icon className="size-4" aria-hidden="true" />
-                  </span>
+                  <Icon
+                    className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium">{a.title}</p>
                     <p className="text-sm text-muted-foreground">{a.detail}</p>

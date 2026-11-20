@@ -87,7 +87,7 @@ export function LoginPage() {
         />
         <h1 className="mt-4 text-center text-xl font-semibold">Entrar</h1>
         <p className="mt-1 text-center text-sm text-muted-foreground">
-          Acesse sua conta da Fareja.AI
+          Prospecção, conversas e CRM da sua equipe
         </p>
         {isMock() && (
           <div className="mt-3 flex justify-center">
@@ -105,7 +105,7 @@ export function LoginPage() {
           </Button>
         )}
         <form onSubmit={onSubmit} noValidate className="mt-6 flex flex-col gap-4">
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-2">
             <Label htmlFor="email">E-mail</Label>
             <Input
               id="email"
@@ -121,7 +121,7 @@ export function LoginPage() {
               </p>
             )}
           </div>
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-2">
             <Label htmlFor="password">Senha</Label>
             <Input
               id="password"

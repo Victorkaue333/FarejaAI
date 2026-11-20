@@ -98,7 +98,7 @@ export function UploadDialog({
         if (!next) upload.reset();
       }}
     >
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-2">
         <DialogTrigger asChild>
           <Button
             variant={variant}
@@ -119,7 +119,7 @@ export function UploadDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-2">
             <Label htmlFor="doc-title">Título</Label>
             <Input
               id="doc-title"
@@ -129,7 +129,7 @@ export function UploadDialog({
             />
             <FieldError id="doc-title-error" message={errors.title?.message} />
           </div>
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-2">
             <Label htmlFor="doc-kind">Tipo</Label>
             <Controller
               control={control}
@@ -151,7 +151,7 @@ export function UploadDialog({
             />
             <FieldError id="doc-kind-error" message={errors.kind?.message} />
           </div>
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-2">
             <Label htmlFor="doc-content">Conteúdo</Label>
             <Textarea
               id="doc-content"

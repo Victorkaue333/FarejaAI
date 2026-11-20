@@ -3,27 +3,19 @@ import { ArrowDownRight, ArrowUpRight, ChevronRight, type LucideIcon } from 'luc
 import { formatDeltaPct } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
-// Cor da marca só no ícone; o cartão fica na superfície neutra (DESIGN §2, UI-01).
-const tones = {
-  primary: 'bg-tint-primary',
-  info: 'bg-tint-info',
-  attention: 'bg-tint-attention',
-  highlight: 'bg-tint-highlight',
-} as const;
-
 /**
  * Cartão de indicador (DESIGN §6). Com `fictitious`, o cartão ganha borda tracejada e a
  * legenda "valor fictício" para que um número de mock nunca pareça resultado real.
  * Com `href`, o cartão inteiro vira um link acessível (nome = rótulo + valor + escopo).
  * `scope` diz se o número é foto do momento ("agora") ou do período ("últimos 7 dias").
+ * Cartão de indicador é só número (unslop): `icon` e `tone` continuam aceitos por compatibilidade,
+ * mas não são mais desenhados.
  */
 export function KpiCard({
   label,
   value,
   delta,
   deltaCaption = 'vs. semana anterior',
-  icon: Icon,
-  tone = 'primary',
   fictitious = false,
   scope,
   href,
@@ -32,8 +24,10 @@ export function KpiCard({
   value: string;
   delta?: number | null;
   deltaCaption?: string;
-  icon: LucideIcon;
-  tone?: keyof typeof tones;
+  /** Aceito por compatibilidade; não é exibido. */
+  icon?: LucideIcon;
+  /** Aceito por compatibilidade; não é exibido. */
+  tone?: 'primary' | 'info' | 'attention' | 'highlight';
   fictitious?: boolean;
   scope?: string;
   href?: string;
@@ -42,41 +36,25 @@ export function KpiCard({
   const Arrow = up ? ArrowUpRight : ArrowDownRight;
   const body = (
     <>
-      <div className="flex items-center justify-between gap-2">
-        <span
-          className={cn(
-            'flex size-9 shrink-0 items-center justify-center rounded-lg text-foreground',
-            tones[tone],
+      {/* flex-wrap: em cartão estreito o escopo desce para a linha de baixo em vez de sobrepor */}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+        <p className="flex min-w-0 items-center gap-1 text-sm font-medium">
+          {label}
+          {href && (
+            <ChevronRight
+              className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none"
+              aria-hidden="true"
+            />
           )}
-        >
-          <Icon className="size-5" aria-hidden="true" />
-        </span>
-        <span className="flex flex-col items-end gap-0.5 text-right">
-          {scope && (
-            <span className="rounded-full bg-subtle px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-muted-foreground">
-              {scope}
-            </span>
-          )}
-          {fictitious && (
-            <span className="text-[11px] font-medium text-muted-foreground">valor fictício</span>
-          )}
-        </span>
-      </div>
-      <p className="flex items-center gap-1 text-sm font-medium">
-        {label}
-        {href && (
-          <ChevronRight
-            className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none"
-            aria-hidden="true"
-          />
+        </p>
+        {scope && (
+          <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">{scope}</span>
         )}
-      </p>
+      </div>
       <div className="flex flex-wrap items-baseline gap-x-2">
-        <span className="tabular font-heading text-xl font-semibold sm:text-2xl 2xl:text-3xl">
-          {value}
-        </span>
+        <span className="tabular font-heading text-xl font-medium sm:text-2xl">{value}</span>
         {delta !== undefined && delta !== null && (
-          <span className="inline-flex items-center text-sm font-medium">
+          <span className="tabular inline-flex items-center text-sm font-medium">
             <Arrow className="size-4" aria-hidden="true" />
             <span className="sr-only">{up ? 'alta de' : 'queda de'} </span>
             {formatDeltaPct(delta)}
@@ -86,6 +64,7 @@ export function KpiCard({
       {delta !== undefined && delta !== null && (
         <p className="text-xs text-muted-foreground">{deltaCaption}</p>
       )}
+      {fictitious && <p className="text-xs text-muted-foreground">valor fictício</p>}
     </>
   );
   const className = cn(
@@ -95,7 +74,7 @@ export function KpiCard({
   return href ? (
     <Link
       href={href}
-      // nome acessível começa pelo rótulo (o selo de escopo vem antes no visual)
+      // nome acessível: rótulo, valor, escopo e aviso de mock numa frase só
       aria-label={`${label}: ${value}${scope ? ` (${scope})` : ''}${fictitious ? ', valor fictício' : ''}`}
       className={cn(
         className,

@@ -45,7 +45,7 @@ Limites usados: 4,5:1 para texto normal, 3:1 para texto grande (a partir de 24 p
 
 ### Superfície, borda e texto
 
-Implementado em `frontend/src/styles/tokens.css` (2026-11-18, UI-01) e verificado por `frontend/src/styles/tokens.test.ts` nos dois temas. Tema claro: branco, limpo e minimalista. Tema escuro: fundo `#212328` (obrigatório) e degraus neutros pouco mais claros para dar elevação. Regra: cartão de indicador (KPI) usa a superfície neutra `bg-card`, com a cor da marca só no ícone ou no indicador. **PENDENTE:** `frontend/src/components/app/kpi-card.tsx` ainda aplica `bg-tint-*` e precisa ser ajustado pelo dono do componente.
+Implementado em `frontend/src/styles/tokens.css` (2026-11-18, UI-01) e verificado por `frontend/src/styles/tokens.test.ts` nos dois temas. Tema claro: branco, limpo e minimalista. Tema escuro: fundo `#212328` (obrigatório) e degraus neutros pouco mais claros para dar elevação. Regra: cartão de indicador (KPI) usa a superfície neutra `bg-card`, com a cor da marca só no ícone ou no indicador. `frontend/src/components/app/kpi-card.tsx` já segue a regra: desde 2026-11-19 o cartão é só rótulo, número, variação e escopo, sem ícone (as props `icon` e `tone` são aceitas e ignoradas).
 
 | Token (`tokens.css` → utilidade) | Tema claro | Tema escuro | Contraste calculado (claro / escuro) |
 |---|---|---|---|
@@ -70,6 +70,23 @@ Implementado em `frontend/src/styles/tokens.css` (2026-11-18, UI-01) e verificad
 Os aliases do shadcn/ui (`--background`, `--foreground`, `--card`, `--popover`, `--muted`, `--accent`, `--destructive`, `--input`, `--ring`…) apontam para esses tokens e são expostos ao Tailwind 4 pelo bloco `@theme inline`. O `viewport.themeColor` usa `frontend/src/styles/theme-color.ts`, que o teste mantém igual a `--bg`.
 
 Texto branco sobre turquesa (3,32:1) não atinge AA para texto normal; o rótulo de botão primário usa azul-carbono.
+
+### Paleta local de Conversas
+
+Exceção pedida pelo Victor (2026-11-20): a tela Conversas usa cores de mensageiro (referência visual do WhatsApp Web, sem logotipo, nome ou ícone da marca) nos dois temas. Os valores ficam no bloco `.conversas-theme` / `.dark .conversas-theme` de `tokens.css`, que redefine os tokens neutros e repete os aliases do shadcn/ui (o `var()` resolve onde é declarado). A classe vai na raiz da tela e nas gavetas, menus e popovers dela (portais). O resto do app mantém a marca. `tokens.test.ts` roda todos os pares do app mais os pares abaixo nos dois temas.
+
+| Papel (token) | Claro | Escuro | Observação |
+|---|---|---|---|
+| colunas `--bg` / cabeçalhos, busca, chips `--surface-subtle` | `#FFFFFF` / `#F0F2F5` | `#111B21` / `#202C33` | |
+| hover `--hover` / selecionada `--tint-primary` | `#F5F6F6` / `#F0F2F5` | `#2A3942` / `#2A3942` | |
+| texto `--text` / secundário `--text-muted` | `#111B21` / `#54656F` | `#E9EDEF` / `#99A6AE` | referência `#667781` (4,14:1 sobre `#F0F2F5`) e `#8696A0` (3,91:1 sobre `#2A3942`) reprovavam AA |
+| acento `--primary` / texto sobre ele | `#008069` / `#FFFFFF` | `#00A884` / `#111B21` | branco sobre `#00A884` daria 3,0:1 |
+| fundo do chat `--chat-bg` | `#EFEAE2` | `#0B141A` | |
+| balão recebido `--bubble-in` / enviado `--bubble-out` | `#FFFFFF` / `#D9FDD3` | `#202C33` / `#005C4B` | hora e estado no balão enviado usam `--bubble-out-muted` (`#54656F` / `#B5CBC6`) |
+| campo de mensagem `--field` | `#FFFFFF` | `#2A3942` | |
+| chip ativo `--chip-active` / texto | `#E7FCE3` / `#008069` | `#0A332C` / `#00A884` | ativo também ganha contorno e peso (não só cor) |
+
+Layout: a raiz da tela tem `data-layout="full"`; o `AppShell` reage por `:has()` (altura da janela, `main` sem margem), então as colunas encostam nas bordas e cada uma rola sozinha. Ao entrar em Conversas a barra lateral recolhe sem gravar preferência (script inline na primeira pintura e `useRouteCollapse` na navegação); expandir lá dentro vale até sair, e ao sair volta a preferência salva ou o padrão pela largura.
 
 ### Semântica, ícone e status comercial
 
@@ -242,4 +259,5 @@ Não há aplicação de administração separada. As configurações são rotas 
 - **Verificação em tela:** os contrastes deste documento são calculados, não medidos em componentes reais; a verificação com axe está PENDENTE.
 - **Favicon em WebP:** os arquivos existentes são WebP; navegadores que não aceitam WebP como favicon exigiriam uma versão derivada, que só pode ser gerada a partir do arquivo aprovado, nunca redesenhada.
 - **Cores do logotipo:** na inspeção visual, o laranja e o amarelo do símbolo parecem mais saturados que `#F4A261` e `#E9C46A`; a diferença não foi medida e não autoriza alterar os arquivos aprovados.
+- **Campos sem contorno em Conversas:** a busca e o campo de mensagem seguem o visual de mensageiro, sem borda (só preenchimento, ícone e texto de exemplo). Isso não cumpre o 3:1 de contorno de componente desta seção; o foco continua visível. Se a revisão de acessibilidade exigir, volta `border-input`.
 - **UI Lab:** a versão anterior deste documento citava um laboratório de componentes, que não consta do plano da fundação; a forma de revisar componentes isolados está PENDENTE.

@@ -19,10 +19,10 @@ export function BarList({
       {items.map((item) => (
         <li key={item.key} className="flex flex-col gap-1">
           <div className="flex items-baseline justify-between gap-2 text-sm">
-            <span className={cn('truncate', item.muted && 'text-muted-foreground italic')}>
+            <span className={cn('truncate', item.muted && 'text-muted-foreground')}>
               {item.label}
             </span>
-            <span className="tabular shrink-0 font-semibold">{item.display}</span>
+            <span className="tabular shrink-0 font-medium">{item.display}</span>
           </div>
           <span className="h-2 rounded-sm bg-subtle" aria-hidden="true">
             {item.value > 0 && (
