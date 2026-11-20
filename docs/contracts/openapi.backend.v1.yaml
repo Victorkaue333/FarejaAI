@@ -21,6 +21,7 @@ tags:
   - { name: compliance }
   - { name: campaigns }
   - { name: crm }
+  - { name: documents }
   - { name: conversations }
   - { name: ai }
   - { name: knowledge }
@@ -184,11 +185,35 @@ paths:
       responses:
         '201': { description: Convite criado }
         '403': { $ref: '#/components/responses/Problem' }
+  /v1/prospecting/source:
+    get:
+      tags: [prospecting]
+      operationId: getProspectingSource
+      summary: Fonte de prospecção configurada no servidor e cota da coleta maps_scraper (FR-PROS-007, FR-PROS-008)
+      description: Lido antes da estimativa para a tela mostrar as opções da fonte. scraper_quota só em maps_scraper (coleta automatizada do Google Maps, não oficial; ADR-13).
+      responses:
+        '200':
+          description: Fonte e cota
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [source, simulated, scraper_quota]
+                properties:
+                  source: { type: string, enum: [google_places, openstreetmap, maps_scraper] }
+                  simulated: { type: boolean }
+                  scraper_quota:
+                    $ref: './schemas/ProspectingSearch.schema.json#/$defs/estimate/properties/scraper_quota'
   /v1/prospecting/estimates:
     post:
       tags: [prospecting]
       operationId: estimateSearch
       summary: Estima chamadas e custo sem chamar o Google (FR-PROS-002)
+      description: >-
+        Em maps_scraper (FR-PROS-008) confere a cota antes de criar a estimativa (de novo na confirmação, sob lock):
+        503 SCRAPER_BLOCKED (pausa após captcha), 409 SCRAPER_BUSY (1 por vez), 429 SCRAPER_DAILY_LIMIT,
+        429 SCRAPER_INTERVAL e 422 NEIGHBORHOOD_MODE_DISABLED.
       requestBody:
         required: true
         content:
@@ -202,7 +227,10 @@ paths:
             application/json:
               schema:
                 $ref: './schemas/ProspectingSearch.schema.json#/$defs/estimate'
+        '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/prospecting/searches:
     post:
       tags: [prospecting]
@@ -286,6 +314,7 @@ paths:
       tags: [prospecting]
       operationId: fetchCandidateDetails
       summary: Place Details sob demanda + verificação HTTP do site (FR-PROS-005)
+      description: Em maps_scraper os detalhes já vêm com a busca; vencidos (retenção), 409 SCRAPER_REFETCH_REQUIRED (refazer a busca).
       parameters:
         - { name: placeId, in: path, required: true, description: 'place_id da Google/simulada ou osm:(node|way|relation)/<id> do OpenStreetMap, codificado (%3A, %2F)', schema: { type: string } }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -489,43 +518,250 @@ paths:
     get:
       tags: [campaigns]
       operationId: listCampaigns
+      summary: Campanhas da organização com contagem por status dos itens (FR-CAMP-001)
       responses:
-        '200': { description: Campanhas }
+        '200':
+          description: Campanhas
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/Campaign'
+                        - type: object
+                          properties:
+                            counts: { type: object, additionalProperties: { type: integer } }
     post:
       tags: [campaigns]
       operationId: createCampaign
-      summary: Cria campanha só com leads CONTACT_ALLOWED sem supressão (FR-CAMP-001)
+      summary: Cria a campanha diária (filtros, tamanho por nicho, teto, janelas, intervalo, modo) (FR-CAMP-001)
+      description: >-
+        Só grava a configuração (status DRAFT); a seleção do dia acontece em /drafts. Canal WHATSAPP só para a
+        organização dona da sessão do gateway; as demais usam SIMULATED. Divergência registrada com o texto
+        original do FR-CAMP-001: a SELEÇÃO aceita NEW/RESEARCHED/QUALIFIED (decisão do dono, 2026-11-19); o ENVIO
+        continua exigindo CONTACT_ALLOWED, alcançado na aprovação com base legal explícita.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CampaignConfig' }
       responses:
-        '201': { description: Criada }
+        '201':
+          description: Criada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Campaign' }
+        '403': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
+  /v1/campaigns/preview:
+    post:
+      tags: [campaigns]
+      operationId: previewCampaign
+      summary: Prévia da lista do dia por nicho (top N pelo score), sem gravar nada (FR-CAMP-001)
+      description: >-
+        Exclui sempre supressão/opt-out, DO_NOT_CONTACT, cliente (WON), conversa em HUMAN_PENDING/HUMAN_ACTIVE,
+        contato nos últimos recontact_days, lead em outra campanha viva, telefone sem E.164 brasileiro válido,
+        sem score, abaixo do score mínimo e fora do filtro de site. `excluded` conta por motivo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CampaignConfig' }
+      responses:
+        '200':
+          description: Seleção por nicho
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CampaignSelection' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/campaigns/{campaignId}:
+    get:
+      tags: [campaigns]
+      operationId: getCampaign
+      summary: Campanha, itens (rascunhos) e painel do dia (enviados, agendados, respostas, opt-outs, próxima janela)
+      parameters:
+        - $ref: '#/components/parameters/CampaignId'
+      responses:
+        '200':
+          description: Campanha com itens
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CampaignDetail' }
+        '404': { $ref: '#/components/responses/Problem' }
   /v1/campaigns/{campaignId}/drafts:
     post:
       tags: [campaigns]
       operationId: generateDrafts
-      summary: Gera rascunhos com IA local para revisão humana (FR-CAMP-002)
+      summary: Seleciona o lote do dia e enfileira os rascunhos pela IA local para revisão humana (FR-CAMP-002)
+      description: >-
+        Um texto diferente por lead, em primeira pessoa e assinado pelo nome do Perfil de quem pediu, pelo AI
+        Engine local (POST /v1/outreach-draft). IA fora → modelo com variáveis e variação, marcado para revisão
+        (draft_source TEMPLATE). Nada é enviado. A geração roda no worker (job campaign.drafts).
       parameters:
         - $ref: '#/components/parameters/CampaignId'
       responses:
-        '202': { description: Geração enfileirada }
+        '202':
+          description: Geração enfileirada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, selected, pending]
+                properties:
+                  status: { const: DRAFTS_QUEUED }
+                  selected: { type: integer }
+                  pending: { type: integer }
+                  by_niche:
+                    type: array
+                    items: { type: object, properties: { niche: { type: string }, count: { type: integer } } }
+                  excluded: { type: object, additionalProperties: { type: integer } }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/campaigns/{campaignId}/leads/{campaignLeadId}:
+    patch:
+      tags: [campaigns]
+      operationId: updateCampaignLead
+      summary: Edita o texto (volta a exigir aprovação), descarta ou restaura um rascunho (FR-CAMP-002)
+      parameters:
+        - $ref: '#/components/parameters/CampaignId'
+        - $ref: '#/components/parameters/CampaignLeadId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                text: { type: string, minLength: 10, maxLength: 2000 }
+                action: { type: string, enum: [REJECT, RESTORE] }
+      responses:
+        '200': { description: Item atualizado (review_notes recalculadas no texto editado) }
+        '409': { $ref: '#/components/responses/Problem' }
   /v1/campaigns/{campaignId}/approval:
     post:
       tags: [campaigns]
       operationId: approveCampaign
-      summary: Aprovação humana obrigatória dos rascunhos (FR-CAMP-002)
+      summary: Aprovação humana obrigatória dos rascunhos, com base legal explícita (FR-CAMP-002); owner/admin
+      description: >-
+        Por item, na mesma transação: texto final validado (sem link, com frase de saída, sem preço/prazo/desconto
+        fora do catálogo), lead ainda elegível, permissão LEGITIMATE_INTEREST registrada com a justificativa do
+        dono (evidence_type CAMPAIGN_B2B_LEGITIMATE_INTEREST, auditada) e lead levado a CONTACT_ALLOWED pela FSM
+        como o aprovador. Item que falha volta em `rejected` com o motivo; os outros seguem.
       parameters:
         - $ref: '#/components/parameters/CampaignId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [campaign_lead_ids, legal_basis]
+              properties:
+                campaign_lead_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: { type: string, format: uuid }
+                legal_basis:
+                  type: object
+                  additionalProperties: false
+                  required: [basis, justification, opt_out_in_message]
+                  properties:
+                    basis: { const: LEGITIMATE_INTEREST }
+                    justification: { type: string, minLength: 30, maxLength: 1000 }
+                    opt_out_in_message: { const: true }
       responses:
-        '200': { description: Aprovada }
+        '200':
+          description: Aprovados e recusados (com motivo)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [approved, rejected]
+                properties:
+                  approved: { type: array, items: { type: string, format: uuid } }
+                  rejected:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, code, detail]
+                      properties: { id: { type: string }, code: { type: string }, detail: { type: string } }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
   /v1/campaigns/{campaignId}/schedule:
     post:
       tags: [campaigns]
       operationId: scheduleCampaign
-      summary: Agenda dentro de limites de taxa e janela do canal (FR-CAMP-003)
+      summary: Agenda dentro de limites de taxa e janela do canal (FR-CAMP-003); owner/admin
+      description: >-
+        O worker envia um por vez por organização, dentro das janelas (fuso da organização), do teto diário
+        (dividido entre as janelas) e do intervalo mínimo, sempre pelo caminho de envio existente (envio
+        AUTOMATIC: autorização assinada + reconfirmação de opt-out/permissão/estado no verify). Nunca reenvia.
+        Pausa automática com falhas/bloqueios/opt-outs >= max_daily_failures no dia ou WhatsApp desconectado.
+        Reagendar é idempotente. send_mode MANUAL: nada sai pelo worker (o dono marca em /manual-sent).
       parameters:
         - $ref: '#/components/parameters/CampaignId'
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
-        '202': { description: Agendada }
+        '202':
+          description: Agendada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Campaign' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/campaigns/{campaignId}/pause:
+    post:
+      tags: [campaigns]
+      operationId: pauseCampaign
+      summary: Pausa a campanha (owner/admin); nada é enviado até retomar
+      parameters:
+        - $ref: '#/components/parameters/CampaignId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties: { reason: { type: string, maxLength: 200 } }
+      responses:
+        '200':
+          description: Pausada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Campaign' }
+  /v1/campaigns/{campaignId}/resume:
+    post:
+      tags: [campaigns]
+      operationId: resumeCampaign
+      summary: Retoma a campanha (owner/admin); falhas do dia passam a contar a partir daqui
+      parameters:
+        - $ref: '#/components/parameters/CampaignId'
+      responses:
+        '200':
+          description: Retomada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Campaign' }
+  /v1/campaigns/{campaignId}/leads/{campaignLeadId}/manual-sent:
+    post:
+      tags: [campaigns]
+      operationId: markCampaignLeadSent
+      summary: Envio manual — o dono mandou o texto aprovado pelo app e marca como enviado (FR-CAMP-003)
+      description: >-
+        Só com send_mode MANUAL, campanha agendada e não pausada, item APPROVED. Revalida opt-out/elegibilidade e
+        respeita o teto diário. Nada passa pelo canal; o lead vai para CONTACTED.
+      parameters:
+        - $ref: '#/components/parameters/CampaignId'
+        - $ref: '#/components/parameters/CampaignLeadId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: Marcado como enviado }
         '409': { $ref: '#/components/responses/Problem' }
   /v1/opportunities:
     get:
@@ -573,6 +809,315 @@ paths:
         - { name: opportunityId, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
         '201': { description: Criada }
+  /v1/proposals/catalog-options:
+    get:
+      tags: [documents]
+      operationId: proposalCatalogOptions
+      summary: Pacotes do catálogo para montar a proposta, com preço lido e o "inclui" do documento de pacotes (FR-CRM-004)
+      description: >-
+        unit_price_cents = valor do price_text quando ele tem exatamente um valor em reais; null = a pessoa digita.
+        recurring = price_text mensal ("por mês"). includes vem da versão mais recente do documento de conhecimento
+        kind SERVICE (docs/comercial/pacotes.md), seção "## N. Nome", itens "- ".
+      responses:
+        '200':
+          description: Opções
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProposalCatalogOptions' }
+  /v1/proposals:
+    post:
+      tags: [documents]
+      operationId: buildProposal
+      summary: Monta a proposta a partir do catálogo, numera (PROP-AAAA-NNNN) e leva a oportunidade INTERESTED para PROPOSAL (FR-CRM-004)
+      description: >-
+        sales+. Item com service_id usa o preço do catálogo (422 PRICE_NOT_IN_CATALOG se diferente; 422
+        CATALOG_SERVICE_UNKNOWN se não existir); item sem service_id é valor digitado por humano. Desconto só até
+        discount_policy.max_percent (422 DISCOUNT_NOT_ALLOWED; sem política = 0). Nome do cliente = nome confirmado do
+        lead ou digitado (422 CLIENT_NAME_REQUIRED); nada vem da Google. Mensalidades (recurring) ficam fora do total.
+        Oportunidade WON/LOST → 409 OPPORTUNITY_CLOSED.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProposalBuild' }
+      responses:
+        '201':
+          description: Proposta DRAFT numerada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Proposal' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/proposals/{proposalId}:
+    get:
+      tags: [documents]
+      operationId: getProposal
+      parameters:
+        - $ref: '#/components/parameters/ProposalId'
+      responses:
+        '200':
+          description: Proposta com snapshot e a mensagem curta para o WhatsApp
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Proposal' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /v1/proposals/{proposalId}/pdf:
+    get:
+      tags: [documents]
+      operationId: proposalPdf
+      summary: PDF A4 da proposta com a marca atual (desenhado na hora a partir do snapshot)
+      parameters:
+        - $ref: '#/components/parameters/ProposalId'
+      responses:
+        '200':
+          description: PDF (Content-Disposition attachment; filename=PROP-AAAA-NNNN.pdf)
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/proposals/{proposalId}/status:
+    patch:
+      tags: [documents]
+      operationId: setProposalStatus
+      summary: DRAFT → SENT (marcada enviada pela pessoa) → ACCEPTED | REJECTED; auditado
+      parameters:
+        - $ref: '#/components/parameters/ProposalId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [to]
+              properties:
+                to: { type: string, enum: [SENT, ACCEPTED, REJECTED] }
+      responses:
+        '200':
+          description: Proposta atualizada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Proposal' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/proposals/{proposalId}/contracts:
+    post:
+      tags: [documents]
+      operationId: createContract
+      summary: Rascunho de contrato (CONT-AAAA-NNNN) a partir da proposta ACCEPTED (FR-CRM-005)
+      description: >-
+        Campos preenchidos com a marca (contratado; foro = cidade/UF da marca) e o snapshot da proposta (cliente,
+        objeto, escopo, prazo, revisões, manutenção, valor e pagamento). 409 PROPOSAL_NOT_ACCEPTED; 409
+        CONTRACT_EXISTS se a proposta já tiver contrato não cancelado.
+      parameters:
+        - $ref: '#/components/parameters/ProposalId'
+      responses:
+        '201':
+          description: Contrato DRAFT
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contract' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/contracts/{contractId}:
+    get:
+      tags: [documents]
+      operationId: getContract
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: Contrato com versões emitidas (sem os PDFs)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contract' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [documents]
+      operationId: updateContract
+      summary: Edita os campos do rascunho; em contrato ISSUED reabre como DRAFT (a próxima emissão é nova versão)
+      description: Valor e pagamento vêm da proposta aceita e não são editáveis. SIGNED/CANCELLED → 409 CONTRACT_LOCKED.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContractPatch' }
+      responses:
+        '200':
+          description: Contrato DRAFT
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contract' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/contracts/{contractId}/issue:
+    post:
+      tags: [documents]
+      operationId: issueContract
+      summary: Emite a versão N+1 — PDF guardado no banco com SHA-256, data e quem emitiu; imutável (FR-CRM-005)
+      description: Só DRAFT (409 CONTRACT_STATUS_INVALID). Campos obrigatórios faltando → 422 CONTRACT_INCOMPLETE.
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Contrato ISSUED
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contract' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/contracts/{contractId}/pdf:
+    get:
+      tags: [documents]
+      operationId: contractPdf
+      summary: PDF guardado da versão (padrão = última emitida); rascunho sem versão → prévia com marca d’água RASCUNHO
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+        - { name: version, in: query, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: PDF
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/Problem' }
+  /v1/contracts/{contractId}/sign:
+    post:
+      tags: [documents]
+      operationId: signContract
+      summary: ISSUED → SIGNED, com o PDF assinado pelo cliente opcional (multipart, campo file, até 10 MB)
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '200':
+          description: Contrato SIGNED
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contract' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '413': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/contracts/{contractId}/signed-pdf:
+    get:
+      tags: [documents]
+      operationId: signedContractPdf
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      responses:
+        '200':
+          description: PDF assinado enviado
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/Problem' }
+  /v1/contracts/{contractId}/cancel:
+    post:
+      tags: [documents]
+      operationId: cancelContract
+      summary: Qualquer status (exceto CANCELLED) → CANCELLED com motivo; nada é apagado
+      parameters:
+        - $ref: '#/components/parameters/ContractId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 3, maxLength: 500 }
+      responses:
+        '200':
+          description: Contrato CANCELLED
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contract' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/documents:
+    get:
+      tags: [documents]
+      operationId: listDocuments
+      summary: Propostas e contratos da organização (página Documentos, FR-CRM-006)
+      description: Até 200 de cada tipo, mais recentes primeiro (sem cursor por enquanto). Nunca traz os PDFs.
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [proposal, contract] } }
+        - name: status
+          in: query
+          schema: { type: string, enum: [DRAFT, SENT, ACCEPTED, REJECTED, ISSUED, SIGNED, CANCELLED] }
+        - { name: lead_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Documentos
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/DocumentItem' } }
+  /v1/settings/brand:
+    get:
+      tags: [settings]
+      operationId: getBrand
+      summary: Marca e dados de emissão dos documentos (FR-ADMIN-004); qualquer papel lê
+      responses:
+        '200':
+          description: Marca (logo como data URL)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Brand' }
+    put:
+      tags: [settings]
+      operationId: putBrand
+      summary: Atualiza os dados de emissão (owner/admin); auditoria só com os nomes dos campos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BrandInput' }
+      responses:
+        '200':
+          description: Marca
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Brand' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/settings/brand/logo:
+    post:
+      tags: [settings]
+      operationId: uploadBrandLogo
+      summary: Logotipo PNG ou JPG (pela assinatura do arquivo), até 1 MB, guardado no banco (owner/admin)
+      description: SVG não é aceito (pode conter script). 413 LOGO_TOO_LARGE, 422 LOGO_TYPE_INVALID ou LOGO_INVALID.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '200':
+          description: Marca
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Brand' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '413': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
   /v1/conversations:
     get:
       tags: [conversations]
@@ -1323,12 +1868,162 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    CampaignLeadId:
+      name: campaignLeadId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ProposalId:
+      name: proposalId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ContractId:
+      name: contractId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     ConversationId:
       name: conversationId
       in: path
       required: true
       schema: { type: string, format: uuid }
   schemas:
+    CampaignConfig:
+      type: object
+      additionalProperties: false
+      required: [name, filters]
+      properties:
+        name: { type: string, minLength: 3, maxLength: 120 }
+        filters:
+          type: object
+          additionalProperties: false
+          required: [niches]
+          properties:
+            niches:
+              type: array
+              minItems: 1
+              maxItems: 8
+              description: Segmento da busca que trouxe o lead ou etiqueta do CRM (sem acento, sem caixa).
+              items: { type: string, minLength: 2, maxLength: 80 }
+            city: { type: string, minLength: 2, maxLength: 120 }
+            statuses:
+              type: array
+              default: [NEW, RESEARCHED, QUALIFIED]
+              items: { type: string, enum: [NEW, RESEARCHED, QUALIFIED, CONTACT_ALLOWED] }
+            website: { type: string, enum: [ANY, NO_WEBSITE, SOCIAL_ONLY, NO_SITE_OR_SOCIAL], default: ANY }
+            min_score: { type: integer, minimum: 0, maximum: 100, default: 0 }
+        per_niche_limit: { type: integer, minimum: 1, maximum: 50, default: 5 }
+        daily_cap: { type: integer, minimum: 1, maximum: 200, default: 20 }
+        send_windows:
+          type: array
+          minItems: 1
+          maxItems: 4
+          description: Minutos do dia no fuso da organização; o teto do dia é dividido entre as janelas.
+          default: [{ start: 540, end: 720 }, { start: 840, end: 1080 }]
+          items:
+            type: object
+            required: [start, end]
+            properties:
+              start: { type: integer, minimum: 0, maximum: 1439 }
+              end: { type: integer, minimum: 1, maximum: 1440 }
+        min_interval_seconds: { type: integer, minimum: 60, maximum: 86400, default: 180 }
+        send_mode: { type: string, enum: [AUTO, MANUAL], default: AUTO }
+        recontact_days: { type: integer, minimum: 1, maximum: 3650, default: 30 }
+        max_daily_failures: { type: integer, minimum: 1, maximum: 100, default: 3 }
+    Campaign:
+      allOf:
+        - $ref: '#/components/schemas/CampaignConfig'
+        - type: object
+          required: [id, channel, status, paused]
+          properties:
+            id: { type: string, format: uuid }
+            channel: { type: string, enum: [SIMULATED, WHATSAPP, EMAIL, PHONE] }
+            status: { type: string, enum: [DRAFT, APPROVED, SCHEDULED, RUNNING, COMPLETED, CANCELLED] }
+            paused: { type: boolean }
+            paused_at: { type: [string, 'null'], format: date-time }
+            pause_reason: { type: [string, 'null'], description: 'MANUAL, FAILURE_LIMIT, WHATSAPP_DISCONNECTED ou texto do dono' }
+            legal_basis_note: { type: [string, 'null'] }
+            approved_at: { type: [string, 'null'], format: date-time }
+            approved_by_user_id: { type: [string, 'null'], format: uuid }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+    CampaignSelection:
+      type: object
+      required: [niches, excluded]
+      properties:
+        niches:
+          type: array
+          items:
+            type: object
+            required: [niche, leads]
+            properties:
+              niche: { type: string }
+              leads:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    lead_id: { type: string, format: uuid }
+                    company_name: { type: [string, 'null'] }
+                    score: { type: [integer, 'null'] }
+                    status: { $ref: './schemas/LeadStatus.schema.json' }
+                    gaps:
+                      type: array
+                      items: { type: string, enum: [NO_WEBSITE, SOCIAL_ONLY, LOW_RATING, FEW_REVIEWS] }
+        excluded: { type: object, additionalProperties: { type: integer } }
+    CampaignDetail:
+      allOf:
+        - $ref: '#/components/schemas/Campaign'
+        - type: object
+          required: [leads, today]
+          properties:
+            leads:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  lead_id: { type: string, format: uuid }
+                  niche: { type: [string, 'null'] }
+                  status: { type: string, enum: [PENDING_DRAFT, DRAFTED, APPROVED, REJECTED, SENT, FAILED] }
+                  company_name: { type: [string, 'null'] }
+                  phone: { type: [string, 'null'] }
+                  score: { type: [integer, 'null'] }
+                  lead_status: { $ref: './schemas/LeadStatus.schema.json' }
+                  gaps: { type: array, items: { type: string } }
+                  text: { type: [string, 'null'] }
+                  edited: { type: boolean }
+                  draft_source: { type: [string, 'null'], description: 'AI ou TEMPLATE (IA fora)' }
+                  needs_review: { type: boolean }
+                  review_notes:
+                    type: array
+                    description: LINK, OPT_OUT_MISSING, TOO_LONG, COMMERCIAL, UNSIGNED, AI_UNAVAILABLE, AI_REVIEW e flags da IA
+                    items: { type: string }
+                  approved_at: { type: [string, 'null'], format: date-time }
+                  sent_at: { type: [string, 'null'], format: date-time }
+                  sent_manually: { type: boolean }
+                  failure_code:
+                    type: [string, 'null']
+                    description: SKIPPED_<motivo> = pulado na revalidação; demais = falha de envio (conta para a pausa)
+                  sending: { type: boolean }
+                  replied: { type: boolean }
+            today:
+              type: object
+              properties:
+                date: { type: string }
+                timezone: { type: string }
+                sent: { type: integer }
+                daily_cap: { type: integer }
+                scheduled: { type: integer }
+                awaiting_review: { type: integer }
+                generating: { type: integer }
+                replies: { type: integer }
+                opt_outs: { type: integer }
+                failures: { type: integer }
+                next_window:
+                  type: [object, 'null']
+                  properties: { today: { type: boolean }, start: { type: string } }
     LeadImportUpload:
       type: object
       description: Um dos dois é obrigatório — arquivo (file) ou conteúdo colado (text).
@@ -1562,6 +2257,204 @@ components:
           format: date-time
           description: Estimativa de validade do QR/código atual
         checked_at: { type: string, format: date-time }
+    Brand:
+      type: object
+      description: Marca e dados de emissão (core.organization_brands). Sem cadastro = valores nulos e cor padrão.
+      required: [primary_color, logo_data_url]
+      properties:
+        legal_name: { type: [string, 'null'], maxLength: 200 }
+        trade_name: { type: [string, 'null'], maxLength: 120 }
+        tax_id: { type: [string, 'null'], pattern: '^([0-9]{11}|[0-9]{14})$', description: CPF ou CNPJ só dígitos }
+        city: { type: [string, 'null'], maxLength: 80 }
+        state: { type: [string, 'null'], pattern: '^[A-Z]{2}$' }
+        email: { type: [string, 'null'], format: email }
+        whatsapp: { type: [string, 'null'], maxLength: 40 }
+        website: { type: [string, 'null'], format: uri }
+        pix_key: { type: [string, 'null'], maxLength: 140 }
+        primary_color: { type: string, pattern: '^#[0-9A-F]{6}$' }
+        logo_data_url: { type: [string, 'null'], description: 'data:image/png|jpeg;base64,...' }
+        updated_at: { type: [string, 'null'], format: date-time }
+    BrandInput:
+      type: object
+      additionalProperties: false
+      description: Campos ausentes não mudam; string vazia limpa. tax_id aceita pontuação (o servidor guarda só dígitos).
+      properties:
+        legal_name: { type: [string, 'null'], maxLength: 200 }
+        trade_name: { type: [string, 'null'], maxLength: 120 }
+        tax_id: { type: [string, 'null'] }
+        city: { type: [string, 'null'], maxLength: 80 }
+        state: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+        whatsapp: { type: [string, 'null'], maxLength: 40 }
+        website: { type: [string, 'null'] }
+        pix_key: { type: [string, 'null'], maxLength: 140 }
+        primary_color: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+    ProposalCatalogOptions:
+      type: object
+      required: [services, discount_policy, includes_source]
+      properties:
+        services:
+          type: array
+          items:
+            type: object
+            required: [service_id, name, price_text, unit_price_cents, recurring, lead_time_text, includes]
+            properties:
+              service_id: { type: string }
+              name: { type: string }
+              price_text: { type: [string, 'null'] }
+              unit_price_cents: { type: [integer, 'null'] }
+              recurring: { type: boolean }
+              lead_time_text: { type: [string, 'null'] }
+              includes: { type: array, items: { type: string } }
+        discount_policy:
+          type: [object, 'null']
+          properties:
+            max_percent: { type: number }
+            condition: { type: string }
+        includes_source: { type: [string, 'null'], description: Título do documento de pacotes usado }
+    PaymentTerms:
+      oneOf:
+        - { type: object, additionalProperties: false, required: [method], properties: { method: { const: A_VISTA } } }
+        - type: object
+          additionalProperties: false
+          required: [method, entry_percent]
+          properties:
+            method: { const: ENTRADA_SALDO }
+            entry_percent: { type: integer, minimum: 1, maximum: 99 }
+        - type: object
+          additionalProperties: false
+          required: [method, installments]
+          properties:
+            method: { const: PARCELADO }
+            installments: { type: integer, minimum: 2, maximum: 12 }
+    ProposalLine:
+      type: object
+      additionalProperties: false
+      required: [description, unit_price_cents]
+      properties:
+        service_id: { type: [string, 'null'], description: null = item livre com valor digitado por humano }
+        description: { type: string, minLength: 1, maxLength: 200 }
+        includes: { type: array, maxItems: 30, items: { type: string, maxLength: 300 } }
+        lead_time_text: { type: [string, 'null'], maxLength: 120 }
+        quantity: { type: integer, minimum: 1, maximum: 99, default: 1 }
+        unit_price_cents: { type: integer, minimum: 0 }
+        recurring: { type: boolean, default: false, description: Item do catálogo segue o price_text (mensal) }
+    ProposalBuild:
+      type: object
+      additionalProperties: false
+      required: [opportunity_id, lines, payment]
+      properties:
+        opportunity_id: { type: string, format: uuid }
+        title: { type: string, maxLength: 200 }
+        client:
+          type: object
+          additionalProperties: false
+          properties:
+            name: { type: [string, 'null'], maxLength: 120 }
+            contact_name: { type: [string, 'null'], maxLength: 120 }
+            phone: { type: [string, 'null'], maxLength: 40 }
+            email: { type: [string, 'null'], maxLength: 200 }
+        lines: { type: array, minItems: 1, maxItems: 20, items: { $ref: '#/components/schemas/ProposalLine' } }
+        discount_percent: { type: number, minimum: 0, maximum: 100, default: 0 }
+        payment: { $ref: '#/components/schemas/PaymentTerms' }
+        valid_days: { type: integer, minimum: 1, maximum: 90, default: 15 }
+        notes: { type: [string, 'null'], maxLength: 2000 }
+    Proposal:
+      type: object
+      required: [id, number, opportunity_id, lead_id, title, status, amount, currency, valid_until, details, whatsapp_message]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: [string, 'null'], description: 'PROP-AAAA-NNNN; null em proposta registrada só com valor (FR-CRM-003)' }
+        opportunity_id: { type: string, format: uuid }
+        lead_id: { type: string, format: uuid }
+        title: { type: string }
+        status: { type: string, enum: [DRAFT, SENT, ACCEPTED, REJECTED] }
+        amount: { type: number, description: Total do projeto em reais (sem mensalidades) }
+        currency: { type: string, const: BRL }
+        valid_until: { type: [string, 'null'], format: date-time }
+        sent_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        details:
+          type: [object, 'null']
+          description: Snapshot (client, lines, discount_percent, subtotal/discount/total/monthly_cents, payment, installments, payment_label, valid_days, notes, catalog_revision)
+        whatsapp_message: { type: [string, 'null'], description: Resumo curto + aviso de que o PDF segue anexo (quem envia é a pessoa) }
+    ContractParty:
+      type: object
+      additionalProperties: false
+      required: [name, tax_id, address, city, state, email, phone, representative]
+      properties:
+        name: { type: string, maxLength: 200 }
+        tax_id: { type: [string, 'null'], pattern: '^([0-9]{11}|[0-9]{14})$' }
+        address: { type: [string, 'null'], maxLength: 300 }
+        city: { type: [string, 'null'], maxLength: 80 }
+        state: { type: [string, 'null'] }
+        email: { type: [string, 'null'], maxLength: 200 }
+        phone: { type: [string, 'null'], maxLength: 40 }
+        representative: { type: [string, 'null'], maxLength: 200 }
+    ContractPatch:
+      type: object
+      additionalProperties: false
+      description: Campos editáveis do rascunho; contractor e client aceitam atualização parcial de ContractParty.
+      properties:
+        contractor: { type: object }
+        client: { type: object }
+        object: { type: string, maxLength: 500 }
+        scope: { type: array, maxItems: 60, items: { type: string, maxLength: 300 } }
+        lead_time_text: { type: string, maxLength: 200 }
+        revisions: { type: integer, minimum: 0, maximum: 20 }
+        maintenance_text: { type: [string, 'null'], maxLength: 300 }
+        forum_city: { type: string, maxLength: 80 }
+        forum_state: { type: string }
+        extra_clauses: { type: [string, 'null'], maxLength: 5000 }
+    Contract:
+      type: object
+      required: [id, number, proposal_id, lead_id, status, fields, current_version, versions]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, description: CONT-AAAA-NNNN }
+        proposal_id: { type: string, format: uuid }
+        opportunity_id: { type: string, format: uuid }
+        lead_id: { type: string, format: uuid }
+        status: { type: string, enum: [DRAFT, ISSUED, SIGNED, CANCELLED] }
+        fields:
+          type: object
+          description: ContractPatch completo + proposal_number, total_cents, payment, installments, payment_label, pix_key (da proposta/marca, não editáveis)
+        current_version: { type: integer, minimum: 0 }
+        versions:
+          type: array
+          items:
+            type: object
+            required: [version, pdf_sha256, issued_at, issued_by_user_id]
+            properties:
+              version: { type: integer, minimum: 1 }
+              pdf_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+              issued_at: { type: string, format: date-time }
+              issued_by_user_id: { type: string, format: uuid }
+        signed_pdf_sha256: { type: [string, 'null'] }
+        signed_at: { type: [string, 'null'], format: date-time }
+        cancelled_at: { type: [string, 'null'], format: date-time }
+        cancel_reason: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    DocumentItem:
+      type: object
+      required: [kind, id, number, title, status, client_name, lead_id, amount_cents, version, updated_at]
+      properties:
+        kind: { type: string, enum: [proposal, contract] }
+        id: { type: string, format: uuid }
+        number: { type: [string, 'null'] }
+        title: { type: string }
+        status: { type: string }
+        client_name: { type: [string, 'null'] }
+        lead_id: { type: string, format: uuid }
+        opportunity_id: { type: string, format: uuid }
+        proposal_id: { type: string, format: uuid }
+        amount_cents: { type: integer }
+        version: { type: [integer, 'null'] }
+        has_signed_pdf: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
   headers:
     NoStore:
       description: Resposta com credencial temporária; nunca cachear

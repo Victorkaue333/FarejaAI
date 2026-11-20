@@ -339,6 +339,8 @@ O `package.json` da raiz tem **só atalhos** (`pnpm run <script>`); não é work
 | `pnpm run install:all` | Instala todos os pacotes na ordem certa + `uv sync` |
 | `pnpm run db:up` · `db:stop` | Sobe/para Postgres e Redis (portas só em 127.0.0.1) |
 | `pnpm run db:build` · `db:migrate` · `db:seed` | Prisma: build do `@fareja/database`, migrations, dados fictícios |
+| `pnpm run seed:comercial` | Só desenvolvimento: grava `docs/comercial/catalogo-fareja.json` no catálogo da organização do `DEV_OWNER_EMAIL` e envia `pacotes.md`/`abordagem.md` à base de conhecimento da IA. Idempotente; com o AI Engine fora o documento fica `FAILED` e é reindexado na próxima execução |
+| — | Propostas e contratos em PDF: `/documentos`, gaveta do lead no CRM e Configurações → Marca e documentos. O contrato gerado é **MODELO — revisar com advogado antes de usar** |
 | `pnpm run docker:up` · `docker:stop` · `docker:ps` · `docker:logs` | Stack completo em containers |
 | `pnpm run build` | Build de banco, backend, frontend e gateway |
 | `pnpm run test` | Testes unitários de backend, frontend, gateway e AI Engine |

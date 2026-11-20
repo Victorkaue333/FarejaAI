@@ -242,10 +242,10 @@ sequenceDiagram
   participant SP as SearchPanel
   participant PG as ProspeccaoPage
   participant BE as Backend
-  U->>SP: segmento, cidade, raio, teto
+  U->>SP: nicho, cidade (opções avançadas: raio, teto)
   SP->>BE: POST /v1/prospecting/estimates
   BE-->>SP: estimate_id, custo estimado
-  U->>SP: Confirmar e executar
+  Note over U,SP: fonte com custo (Google): o usuário confirma<br/>fonte sem custo: executa no mesmo clique
   SP->>BE: POST /v1/prospecting/searches<br/>Idempotency-Key
   BE-->>PG: run QUEUED
   loop a cada 1,5 s ate COMPLETED
@@ -313,6 +313,12 @@ Dois modos (ToggleGroup): **kanban** (`sections/Kanban.tsx`) e **tabela** (TanSt
 - **Importar CSV** (`sections/ImportCsvDialog.tsx`, FR-LEAD-006): diálogo em 3 passos — (1) arquivo pelo botão, arrastar e soltar ou texto colado → `POST /v1/leads/imports/preview`; (2) conferir o mapeamento (um select por campo, amostra das linhas, segmento padrão); (3) `POST /v1/leads/imports` com `Idempotency-Key` e relatório (criados, duplicados, revisão, suprimidos, inválidos, lista por linha). O parse é no backend (o arquivo vai em bytes, sem `file.text()`, para não estragar Windows-1252). Ao fim invalida `['crm']`. Importar não cria permissão de contato.
 - Proposta (`ProposalForm`): cria a oportunidade se faltar (`POST /v1/opportunities`) e registra `POST /v1/opportunities/{id}/proposals`; mover para `PROPOSAL` exige proposta com valor informado por humano (409 `PROPOSAL_REQUIRED` no mock). Corpos dessas rotas são propostas do frontend (comentadas no código).
 
+- **Propostas e contratos** (`sections/LeadDocuments.tsx`, FR-CRM-004/005): na gaveta do lead, "Montar proposta" abre `features/documentos/components/ProposalBuilder.tsx` (pacotes de `GET /v1/proposals/catalog-options` com o "inclui" editável, preço do catálogo ou item livre digitado, desconto só se o catálogo tiver política, pagamento, validade, observações; `POST /v1/proposals`). Depois: "Baixar PDF" (`downloadPdf`, blob com cookie), "Copiar mensagem para WhatsApp" e "Marcar como enviada"; na lista, Aceita/Recusada e "Gerar contrato" (`ContractDialog`: campos editáveis, "Emitir contrato" com `Idempotency-Key`, versões com SHA-256, PDF assinado opcional, cancelar com motivo). Contrato: **MODELO — revisar com advogado antes de usar**. No modo `mock` o PDF não é gerado (aviso `MOCK_NO_PDF`).
+
+### 5.4.1 Documentos — `ui/pages/Documentos/DocumentosPage.tsx`
+
+Rota `/documentos` (item "Documentos" na barra lateral, FR-CRM-006): tabela de propostas e contratos (`GET /v1/documents`) com filtros por tipo, status e cliente e as mesmas ações da gaveta (`features/documentos/components/DocumentActions.tsx`).
+
 ### 5.5 Agente IA — `ui/pages/AgenteIA/AgenteIAPage.tsx`
 
 Abas (sincronizadas com `?tab=`; voltar e recarregar mantêm a aba): Visão geral, Modelos, Base de conhecimento, Playbook, Simulações.
@@ -329,6 +335,10 @@ Biblioteca de templates (`GET /v1/studio/templates?niche=`), projetos (`GET /v1/
 
 ## 6. Design System, tema e acessibilidade
 
+### 5.8 Campanhas — `ui/pages/Campanhas/CampanhasPage.tsx`
+
+Rota `/campanhas` (item "Campanhas" na barra lateral; detalhe em `?id=`). Lista; **Nova campanha** (nichos, cidade, status, filtro de site, score mínimo, leads por nicho, teto diário, janelas, intervalo, envio automático ou manual) com **Ver lista do dia** (`POST /v1/campaigns/preview`); detalhe com painel do dia (enviados/teto, agendados, para revisar, gerando, respostas, opt-outs, falhas, próxima janela), **Gerar lote do dia**, **Agendar envio** e **Pausar/Retomar** (owner/admin), revisão por mensagem (editar, descartar, restaurar; notas de bloqueio em texto) e **Aprovar selecionados** com justificativa do interesse legítimo e confirmação da opção de sair. Envio manual: Copiar texto, Abrir no WhatsApp (`wa.me` com o texto) e Marcar como enviado. No modo `mock` as ações pedem o backend real (campanha envia mensagem de verdade). API em `features/campanhas/api/campanhas.ts`; regras de UI em `features/campanhas/lib/campanhas-lib.ts`.
+
 ### 5.7 Configurações — `ui/pages/Configuracoes/ConfiguracoesPage.tsx`
 
 Rota `/configuracoes` (item "Configurações" na barra lateral), abas em `?tab=` (`perfil` padrão, `empresa`, `catalogo`, `whatsapp`); só a aba aberta monta. Botão "Agente IA" leva a `/agente`.
@@ -336,6 +346,7 @@ Rota `/configuracoes` (item "Configurações" na barra lateral), abas em `?tab=`
 - **Perfil:** nome de exibição (`PATCH /v1/users/me`, 2–120), e-mail e papel só leitura.
 - **Empresa:** site (`GET/PATCH /v1/organizations/current`, owner/admin). Nome comercial, "Sobre a empresa" e regiões editam o **rascunho do agente** (`PUT /v1/organizations/current/agent-config/draft/organization` e `.../ideal_customer`, reenviando o público-alvo atual); a tela avisa que o rascunho só vale depois de simulado e ativado (tela de ativação **PENDENTE**). viewer não vê o contexto do agente (403 do backend).
 - **Catálogo comercial:** editor de `GET/PUT /v1/settings/commercial-catalog` validado com `CatalogSchema` (espelho de `CommercialCatalog.schema.json`); sales/viewer só leem.
+- **Marca e documentos** (`?tab=marca`, `sections/marca.tsx`, FR-ADMIN-004): logotipo PNG/JPG até 1 MB (`POST /v1/settings/brand/logo`) e dados de emissão (`GET/PUT /v1/settings/brand`) usados nos PDFs; owner/admin editam. A cor da marca é dado do cliente (mock em `features/documentos/mocks/brand.json`), não token de tema.
 - **WhatsApp:** estado de `GET /v1/messaging/status`; avisos de risco (Baileys não oficial, número dedicado, bloqueio). Modo simulado → passo a passo do servidor (só nomes de variáveis). Sessão real + owner/admin → "Conectar com QR Code" / "Conectar com código" (E.164), QR desenhado no navegador por `qrcode-generator` 2.0.4 (sem dependências; preto no branco nos dois temas, tokens `--qr-dark`/`--qr-light`), contagem de validade, "Gerar novo" e "Cancelar pareamento"/"Desconectar" com confirmação. `GET /v1/messaging/whatsapp/pairing` é consultado a cada 2 s com `gcTime: 0`.
 - **Mock:** `localStorage['fareja.mock.whatsapp'] = 'real'` simula a sessão real (QR de demonstração que não pareia nada).
 

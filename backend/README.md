@@ -44,15 +44,16 @@ Da raiz do repositório (o `package.json` da raiz só tem atalhos; lista complet
 
 ## Scripts
 
-| Script                              | O que faz                                                                                |
-| ----------------------------------- | ---------------------------------------------------------------------------------------- |
-| `dev`                               | `nest start --watch` lendo `../.env`                                                     |
-| `build`                             | `tsc` → `dist/main.js` (API) e `dist/worker.js` (filas + outbox)                         |
-| `start` / `start:worker`            | `node dist/main.js` / `node dist/worker.js`                                              |
-| `db:generate`                       | gera o cliente Prisma em `database/` (usado pelo Dockerfile)                             |
-| `lint`, `typecheck`, `format:check` | ESLint flat + typescript-eslint, `tsc --noEmit`, Prettier                                |
-| `test`                              | unitários (FSMs, motor de decisão, política, assinatura do gateway, espelho dos schemas) |
-| `test:int`                          | integração contra Postgres/Redis descartáveis (ver abaixo)                               |
+| Script                              | O que faz                                                                                                              |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `dev`                               | `nest start --watch` lendo `../.env`                                                                                   |
+| `build`                             | `tsc` → `dist/main.js` (API) e `dist/worker.js` (filas + outbox)                                                       |
+| `start` / `start:worker`            | `node dist/main.js` / `node dist/worker.js`                                                                            |
+| `db:generate`                       | gera o cliente Prisma em `database/` (usado pelo Dockerfile)                                                           |
+| `lint`, `typecheck`, `format:check` | ESLint flat + typescript-eslint, `tsc --noEmit`, Prettier                                                              |
+| `test`                              | unitários (FSMs, motor de decisão, política, assinatura do gateway, espelho dos schemas)                               |
+| `test:int`                          | integração contra Postgres/Redis descartáveis (ver abaixo)                                                             |
+| `seed:comercial`                    | dev: carga do material comercial (`docs/comercial/`) na organização do `DEV_OWNER_EMAIL` (ver "Documentos comerciais") |
 
 ```bash
 docker run --rm -d --name fareja-be-it-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55433:5432 postgres:17.12-alpine
@@ -208,6 +209,7 @@ flowchart LR
 | `compliance`             | permissões de contato, supressões, `ContactPolicyService` (porta única da política)                                                                                                                  | Postgres                                                            |
 | `ai-gateway`             | `AiEngineClient` (global), `GET /ai/status`, testar provedor (admin), simulações em job                                                                                                              | AI Engine, fila `jobs`                                              |
 | `knowledge`              | documentos de conhecimento versionados e indexação no AI Engine                                                                                                                                      | AI Engine                                                           |
+| `documents`              | marca e dados de emissão, proposta em PDF (pdfmake), contrato com versões imutáveis, página Documentos                                                                                               | `crm`, Postgres                                                     |
 | `studio`                 | catálogo de templates próprios e projeto de site para oportunidade `WON`                                                                                                                             | Postgres                                                            |
 | `analytics`              | `GET /analytics/summary` (contagens calculadas na hora)                                                                                                                                              | Postgres                                                            |
 | `notifications`          | alertas in-app gravados na transação do fato                                                                                                                                                         | Postgres                                                            |
@@ -1000,6 +1002,41 @@ Código em `modules/conversations/whatsapp/whatsapp-connection.ts` (rotas no `Me
 - Política de dados da Places (retenção, orçamento, como habilitar a chave real): `docs/reports/fase-1.3/places.md`.
 - Rota nova precisa existir no contrato: `test/auth.int.ts` compara o OpenAPI gerado (`/v1/docs-json`, fora de
   produção) com o YAML e lista as rotas pendentes num snapshot.
+
+## Campanha diária (`src/modules/campaigns/`, FR-CAMP-001..003)
+
+- `campaign-rules.ts` (puro, relógio injetado): elegibilidade (mesmo predicado na seleção, na aprovação e no envio), `planSend` (janelas no fuso da
+  organização, teto do dia dividido entre janelas, intervalo mínimo, pausa por falhas), validador do texto (link, opção de sair, validador comercial,
+  assinatura), modelo com variação (IA fora) e `asksIfAutomated` (guarda de honestidade usada pelo motor de decisão de Conversas).
+- `campaigns.service.ts`: seleção top N por nicho, job `campaign.drafts` (IA local `POST /v1/outreach-draft`), aprovação com permissão
+  `LEGITIMATE_INTEREST` + FSM até `CONTACT_ALLOWED` como o aprovador, `tick()` do worker (`CampaignSenderMaintenance`, a cada 20 s): um envio por
+  organização sob trava no Redis, item reivindicado (`failure_code = SENDING`) antes do transporte, envio por
+  `ConversationsService.sendCampaignMessage` (kind `AUTOMATIC`, autor = aprovador), nunca reenvia; `SENDING` parado há 10 min → `FAILED`
+  `SEND_OUTCOME_UNKNOWN` para revisão. Pausa automática com `max_daily_failures` ou WhatsApp desconectado.
+- **O worker precisa estar ligado** para gerar rascunhos e enviar (`pnpm run dev:worker`, que agora lê o `.env`). Testes: `test/campaigns.int.ts`
+  (gateway e IA falsos). WhatsApp real: [`docs/runbooks/whatsapp-real.md`](../docs/runbooks/whatsapp-real.md).
+
+## Documentos comerciais (`src/modules/documents/`, FR-CRM-004/005/006, FR-ADMIN-004/005)
+
+> **Contrato: MODELO — revisar com advogado antes de usar.** O texto das cláusulas (`contract.ts`) é um modelo de
+> prestação de serviços de criação de site; o aviso sai no topo e no rodapé de todo PDF de contrato, inclusive os emitidos.
+
+- **Marca** (`brand.ts`, `core.organization_brands`): `GET /v1/settings/brand` (todos), `PUT` e `POST /logo` só owner/admin. Logo PNG/JPG
+  (assinatura do arquivo; SVG recusado), até 1 MB, em `bytea`; o upload desenha o logo num PDF de teste antes de gravar.
+- **Proposta** (`documents.service.ts`): `GET /v1/proposals/catalog-options` lê o catálogo (preço de `price_text` quando há um único valor;
+  mensal = `recurring`) e o "inclui" da versão mais recente do documento `SERVICE` da base de conhecimento (`includes.ts` lê `## N. Nome` e
+  itens `- `). `POST /v1/proposals` valida contra o catálogo (`proposal-rules.ts`), calcula em centavos (`money.ts`: mensalidade fora do total,
+  parcelas somam o total), numera `PROP-AAAA-NNNN` (`numbering.ts`: upsert atômico em `crm.document_sequences`, por organização e ano no
+  fuso de São Paulo) e move a oportunidade `INTERESTED → PROPOSAL` pelo `CrmService`. O PDF é desenhado na hora a partir do snapshot.
+- **Contrato**: rascunho a partir da proposta `ACCEPTED`; `PATCH` edita (em `ISSUED` reabre como `DRAFT`); `POST /issue` (`@Idempotent`)
+  desenha o PDF, grava bytes + SHA-256 em `crm.contract_versions` (triggers bloqueiam `UPDATE`/`DELETE`; contrato com versão não é
+  apagado). `sign` aceita PDF assinado opcional (até 10 MB, `%PDF-`); `cancel` nunca apaga. Papéis: GET viewer+, demais sales+.
+- **PDF** (`pdf.ts`): `pdfmake` 0.3.13 sobre pdfkit, A4, fonte Roboto do próprio pacote (acentuação completa), sem navegador; URL externa
+  bloqueada e disco só na pasta das fontes.
+- **Carga comercial** (`src/scripts/seed-comercial.ts`, `pnpm run seed:comercial`): recusa produção e exige `DEV_OWNER_EMAIL` com
+  organização (suba a API uma vez antes). Catálogo pelo mesmo `CommercialCatalogService.put` + `CommercialCatalogV2Z`; `pacotes.md`
+  (`SERVICE`, coleção `business_knowledge`) e `abordagem.md` (`PLAYBOOK`, coleção `niche_arguments`) pelo `KnowledgeService` com o
+  `CreateBody` da rota. Conteúdo igual não gera revisão nem versão; versão não indexada é reindexada.
 
 ## 9. Mapa de testes
 

@@ -322,6 +322,18 @@ flowchart TD
 - ai-engine: sem download de modelo no build nem em runtime; LLM e embeddings vêm do Ollama.
 - Gateway: com `MESSAGING_MODE=simulated` o módulo baileys nem é carregado.
 
+## WhatsApp real (override `compose.whatsapp-real.yml`)
+
+O compose base mantém o gateway simulado e sem saída para a internet. O override liga o modo `baileys` com
+`WA_REAL_SESSION_ENABLED`, põe o gateway na rede `wa_egress` (sem porta publicada) e passa `MESSAGING_PROVIDER=whatsapp_gateway`,
+`GATEWAY_URL=http://whatsapp-gateway:3102` e os segredos compartilhados ao backend **e ao worker** (o worker envia as campanhas):
+
+```powershell
+pnpm run docker:up:whatsapp-real
+```
+
+Passo a passo (segredos, pareamento, backup do volume `whatsapp_sessions`, quedas): [`docs/runbooks/whatsapp-real.md`](../docs/runbooks/whatsapp-real.md).
+
 ## Fluxo das variáveis de ambiente
 
 ```mermaid
