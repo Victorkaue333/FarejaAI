@@ -81,6 +81,30 @@ paths:
                 $ref: './schemas/SuggestedReply.schema.json'
         '422': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
+  /v1/outreach-draft:
+    post:
+      operationId: outreachDraft
+      summary: Rascunho da primeira mensagem de campanha, em primeira pessoa (FR-CAMP-002)
+      description: >-
+        Só rascunho: requires_human_review é sempre true e o backend valida de novo (link, frase de saída,
+        validador comercial) antes de um humano aprovar. Sem preço, prazo, desconto, portfólio nem link.
+        Ollama fora → 503 (o backend usa modelo com variáveis, marcado para revisão).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OutreachRequest'
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '200':
+          description: Rascunho para revisão humana
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutreachDraft'
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/knowledge/index:
     post:
       operationId: indexDocuments
@@ -363,3 +387,55 @@ components:
               classification: { $ref: './schemas/AIClassification.schema.json' }
               suggestion: { $ref: './schemas/SuggestedReply.schema.json' }
               failures: { type: array, items: { type: string } }
+    OutreachRequest:
+      type: object
+      required: [organization_id, lead, sender]
+      properties:
+        organization_id: { type: string, format: uuid }
+        lead:
+          type: object
+          required: [company_name]
+          properties:
+            company_name: { type: string, minLength: 1, maxLength: 120 }
+            niche: { type: string, maxLength: 80 }
+            city: { type: string, maxLength: 120 }
+            gaps:
+              type: array
+              maxItems: 4
+              items: { type: string, enum: [NO_WEBSITE, SOCIAL_ONLY, LOW_RATING, FEW_REVIEWS] }
+            rating: { type: number, minimum: 0, maximum: 5 }
+            review_count: { type: integer, minimum: 0 }
+        sender:
+          type: object
+          required: [name]
+          description: Quem envia (nome do Perfil e empresa). O texto sai em primeira pessoa como ele.
+          properties:
+            name: { type: string, minLength: 1, maxLength: 60 }
+            company: { type: string, maxLength: 120 }
+        catalog:
+          type: array
+          description: Só os nomes dos serviços entram no prompt; preço nunca vai na primeira mensagem.
+          items:
+            type: object
+            required: [service_id, name]
+            properties:
+              service_id: { type: string }
+              name: { type: string }
+        agent_config: { $ref: './schemas/OrganizationAgentConfig.schema.json' }
+        variation: { type: integer, minimum: 0, maximum: 10000, description: 'Posição no lote: varia abertura, gancho e pergunta.' }
+    OutreachDraft:
+      type: object
+      additionalProperties: false
+      required: [schema_version, run_id, model, text, guardrail_flags, requires_human_review]
+      properties:
+        schema_version: { const: '1' }
+        run_id: { type: string, format: uuid }
+        model: { type: string }
+        text: { type: string, minLength: 1, maxLength: 2000 }
+        rationale: { type: string, maxLength: 500 }
+        guardrail_flags:
+          type: array
+          items: { type: string, enum: [PRICE_NOT_IN_CATALOG, DEADLINE_PROMISE, UNSUPPORTED_CLAIM, PERSONAL_DATA, OFF_TOPIC, LOW_CONFIDENCE, DISCOUNT_OR_PROMO] }
+        requires_human_review: { type: boolean, const: true }
+        latency_ms: { type: integer, minimum: 0 }
+        prompt_meta: { $ref: './schemas/PromptRunMeta.schema.json' }

@@ -9,9 +9,11 @@ import { AiClientModule, AiGatewayModule } from './modules/ai-gateway/ai.module'
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { CampaignsModule } from './modules/campaigns/campaigns.module';
 import { ComplianceModule } from './modules/compliance/compliance.module';
 import { ConversationsModule } from './modules/conversations/conversations.module';
 import { CrmModule } from './modules/crm/crm.module';
+import { DocumentsModule } from './modules/documents/documents.module';
 import { HealthModule } from './modules/health/health.module';
 import { KnowledgeModule } from './modules/knowledge/knowledge.module';
 import { LeadImportModule } from './modules/lead-import/lead-import.module';
@@ -42,7 +44,9 @@ import { StudioModule } from './modules/studio/studio.module';
     LeadImportModule,
     ProspectingModule,
     CrmModule,
+    DocumentsModule,
     ConversationsModule,
+    CampaignsModule,
     AiGatewayModule,
     KnowledgeModule,
     CommercialCatalogModule,

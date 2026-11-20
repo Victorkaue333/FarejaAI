@@ -122,6 +122,20 @@ export const SuggestedReplyZ = z.strictObject({
 });
 export type SuggestedReply = z.infer<typeof SuggestedReplyZ>;
 
+/** POST /v1/outreach-draft (openapi.ai-engine.v1.yaml): primeira mensagem de campanha, só rascunho. */
+export const OutreachDraftZ = z.strictObject({
+  schema_version: z.literal('1'),
+  run_id: z.uuid(),
+  model: z.string(),
+  text: z.string().min(1).max(2000),
+  rationale: z.string().max(500).optional(),
+  guardrail_flags: z.array(z.enum(GUARDRAIL_FLAGS)),
+  requires_human_review: z.boolean(),
+  latency_ms: z.number().int().min(0).optional(),
+  prompt_meta: PromptRunMetaZ.optional(),
+});
+export type OutreachDraft = z.infer<typeof OutreachDraftZ>;
+
 export const AiHealthZ = z.object({
   status: z.enum(['ok', 'degraded']),
   ollama: z.enum(['reachable', 'unreachable']),

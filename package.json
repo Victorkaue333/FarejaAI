@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "pnpm --dir frontend dev",
     "dev:backend": "pnpm --dir backend dev",
-    "dev:worker": "pnpm --dir backend build && pnpm --dir backend start:worker",
+    "dev:worker": "pnpm --dir backend build && node --env-file=.env backend/dist/worker.js",
     "dev:ai": "uv --directory ai_engine run uvicorn fareja_ai.main:app --reload --port 8000",
     "dev:gateway": "pnpm --dir backend/gateways/whatsapp build && node --env-file=.env backend/gateways/whatsapp/dist/src/main.js",
 
@@ -20,8 +20,10 @@
     "db:build": "pnpm --dir database build",
     "db:migrate": "pnpm --dir database migrate:deploy",
     "db:seed": "pnpm --dir database seed",
+    "seed:comercial": "pnpm --dir backend run seed:comercial",
 
     "docker:up": "docker compose --env-file .env -f docker/compose.yml -f docker/compose.dev.yml --profile core --profile ai up -d --build --wait",
+    "docker:up:whatsapp-real": "docker compose --env-file .env -f docker/compose.yml -f docker/compose.dev.yml -f docker/compose.whatsapp-real.yml --profile core --profile ai --profile whatsapp up -d --build --wait",
     "docker:stop": "docker compose --env-file .env -f docker/compose.yml -f docker/compose.dev.yml --profile core --profile ai --profile whatsapp stop",
     "docker:ps": "docker compose --env-file .env -f docker/compose.yml -f docker/compose.dev.yml --profile core --profile ai --profile whatsapp ps",
     "docker:logs": "docker compose --env-file .env -f docker/compose.yml -f docker/compose.dev.yml --profile core --profile ai logs -f --tail=100",

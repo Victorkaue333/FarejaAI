@@ -1,0 +1,41 @@
+# Override do WhatsApp REAL (Baileys, cliente NÃO oficial; o dono assume o risco, decisão de 2026-11-19).
+# Sem este arquivo nada muda: o compose base segue com o gateway simulado, sem saída para a internet.
+#
+#   docker compose --env-file .env -f docker/compose.yml -f docker/compose.dev.yml \
+#     -f docker/compose.whatsapp-real.yml --profile core --profile ai --profile whatsapp up -d --build --wait
+#   (atalho: pnpm run docker:up:whatsapp-real)
+#
+# Passo a passo, segredos e o que fazer se cair: docs/runbooks/whatsapp-real.md.
+# Conectar não envia nada: todo envio continua passando por opt-out, permissão, estado da conversa e pela
+# autorização assinada que o gateway reconfirma no backend antes de cada mensagem.
+
+x-real-backend-env: &real-backend-env
+  MESSAGING_PROVIDER: whatsapp_gateway
+  GATEWAY_URL: http://whatsapp-gateway:3102
+  GATEWAY_INTERNAL_TOKEN: ${GATEWAY_INTERNAL_TOKEN:?defina GATEWAY_INTERNAL_TOKEN no .env (32+ caracteres)}
+  GATEWAY_SEND_SIGNING_SECRET: ${GATEWAY_SEND_SIGNING_SECRET:?defina GATEWAY_SEND_SIGNING_SECRET no .env (32+ caracteres)}
+  GATEWAY_SESSION_ID: ${WA_SESSION_ID:-principal}
+  GATEWAY_ORGANIZATION_ID: ${WA_ORGANIZATION_ID:?defina WA_ORGANIZATION_ID no .env (id da sua organização)}
+  BACKEND_CALLBACK_TOKEN: ${BACKEND_CALLBACK_TOKEN:?defina BACKEND_CALLBACK_TOKEN no .env (32+ caracteres)}
+
+services:
+  backend:
+    environment: *real-backend-env
+  # O worker também envia (campanhas) e reconcilia envios: precisa das mesmas variáveis.
+  worker:
+    environment: *real-backend-env
+
+  whatsapp-gateway:
+    environment:
+      MESSAGING_MODE: baileys
+      # Segunda trava: sem "true" o gateway se recusa a subir em modo real.
+      WA_REAL_SESSION_ENABLED: ${WA_REAL_SESSION_ENABLED:?defina WA_REAL_SESSION_ENABLED=true no .env para o modo real}
+      WA_ORGANIZATION_ID: ${WA_ORGANIZATION_ID:?defina WA_ORGANIZATION_ID no .env}
+      WA_SESSION_ID: ${WA_SESSION_ID:-principal}
+      # Obrigatória no modo real: cifra as credenciais da sessão no volume (32 bytes em base64).
+      WA_CREDENTIALS_KEY: ${WA_CREDENTIALS_KEY:?defina WA_CREDENTIALS_KEY no .env (openssl rand -base64 32)}
+    # wa_egress: única saída para web.whatsapp.com / *.whatsapp.net (TLS 443). Continua sem porta publicada.
+    networks: [internal, wa_egress]
+
+networks:
+  wa_egress: {}

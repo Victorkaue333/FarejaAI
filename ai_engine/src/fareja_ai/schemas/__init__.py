@@ -309,3 +309,48 @@ class ProviderCheck(BaseModel):
     embed_model_available: bool | None = None
     models: list[str]
     latency_ms: int | None = None
+
+
+# --- Primeira mensagem de campanha (FR-CAMP-002): só rascunho, um humano aprova ---
+
+
+class OutreachGap(StrEnum):
+    NO_WEBSITE = "NO_WEBSITE"
+    SOCIAL_ONLY = "SOCIAL_ONLY"
+    LOW_RATING = "LOW_RATING"
+    FEW_REVIEWS = "FEW_REVIEWS"
+
+
+class OutreachLead(BaseModel):
+    company_name: str = Field(min_length=1, max_length=120)
+    niche: str | None = Field(default=None, max_length=80)
+    city: str | None = Field(default=None, max_length=120)
+    gaps: list[OutreachGap] = Field(default_factory=list, max_length=4)
+    rating: float | None = Field(default=None, ge=0, le=5)
+    review_count: int | None = Field(default=None, ge=0)
+
+
+class OutreachSender(BaseModel):
+    name: str = Field(min_length=1, max_length=60)  # nome do Perfil de quem envia (primeira pessoa)
+    company: str | None = Field(default=None, max_length=120)
+
+
+class OutreachRequest(BaseModel):
+    organization_id: UUID
+    lead: OutreachLead
+    sender: OutreachSender
+    catalog: list[CatalogItem] = Field(default_factory=list)
+    agent_config: OrganizationAgentConfig | None = None
+    variation: int = Field(default=0, ge=0, le=10_000)  # posição no lote: varia abertura/gancho/pergunta
+
+
+class OutreachDraft(Strict):
+    schema_version: Literal["1"] = "1"
+    run_id: UUID
+    model: str
+    text: str = Field(min_length=1, max_length=2000)
+    rationale: str | None = Field(default=None, max_length=500)
+    guardrail_flags: list[GuardrailFlag]
+    requires_human_review: bool
+    latency_ms: int | None = Field(default=None, ge=0)
+    prompt_meta: PromptRunMeta | None = None

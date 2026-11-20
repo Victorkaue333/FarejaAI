@@ -270,6 +270,12 @@ O Baileys só é exercitado com socket falso: nenhum teste abre sessão real. O 
 
 ## 🛑 Habilitar uma sessão real
 
+> **Aprovado pelo dono em 2026-11-19** (número dedicado de WhatsApp Business; o dono assume o risco do Baileys).
+> Passo a passo para parear, conferir, desconectar, fazer backup e o que fazer se cair:
+> [`docs/runbooks/whatsapp-real.md`](../../../docs/runbooks/whatsapp-real.md). Docker: override
+> `docker/compose.whatsapp-real.yml` (`pnpm run docker:up:whatsapp-real`). Sem credencial salva o gateway sobe em
+> `idle` e não abre conexão até o dono clicar "Conectar".
+
 **Não execute nada desta lista sem aprovação explícita do Victor, registrada em ADR ou decisão.** O Baileys é um cliente
 não oficial: há risco de banimento do número e de quebra por mudança de protocolo. Resumo de
 [`docs/reports/fase-1.3/whatsapp.md`](../../../docs/reports/fase-1.3/whatsapp.md), seção 7:

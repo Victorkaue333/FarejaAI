@@ -43,14 +43,60 @@ export interface ProblemDetails {
 
 /* ---------- ProspectingSearch ---------- */
 
-/** Fonte dos dados: Google Places (paga; simulada quando `simulated`) ou OpenStreetMap (dados abertos, sem custo). */
-export type ProspectingSource = 'google_places' | 'openstreetmap';
+/**
+ * Fonte dos dados: Google Places (paga; simulada quando `simulated`), OpenStreetMap (dados abertos, sem custo)
+ * ou maps_scraper (coleta automatizada do Google Maps, não oficial; FR-PROS-008).
+ */
+export type ProspectingSource = 'google_places' | 'openstreetmap' | 'maps_scraper';
+
+/** maps_scraper: cidade inteira (padrão) ou bairro a bairro (desligado por padrão no servidor). */
+export type ScraperMode = 'city' | 'neighborhoods';
 
 export interface ProspectingSearchRequest {
   segment: string;
   city: string;
   radius_m: number;
   max_calls: number;
+  /** Só maps_scraper (as outras fontes ignoram). Padrão: city. */
+  mode?: ScraperMode;
+  /** Só maps_scraper: visita o site de cada empresa atrás de e-mails e redes. Padrão: false. */
+  enrich_contacts?: boolean;
+  /** Só maps_scraper: lê até 5 avaliações por empresa (mais lento). Padrão: false. */
+  read_reviews?: boolean;
+}
+
+/** Contenção de volume da coleta maps_scraper (GET /v1/prospecting/source e estimativa). */
+export interface ScraperQuota {
+  searches_per_day: number;
+  searches_left_today: number;
+  max_results_per_search: number;
+  min_interval_minutes: number;
+  /** Próxima busca permitida pelo intervalo mínimo; null = já pode. */
+  next_allowed_at: string | null;
+  /** Bloqueio após captcha/erro do Google; null = sem bloqueio. */
+  blocked_until: string | null;
+  /** Há uma busca na fila ou rodando (1 por vez). */
+  busy: boolean;
+  neighborhood_mode_enabled: boolean;
+}
+
+/** GET /v1/prospecting/source — fonte configurada no servidor (antes da estimativa). */
+export interface ProspectingSourceInfo {
+  source: ProspectingSource;
+  simulated: boolean;
+  scraper_quota: ScraperQuota | null;
+}
+
+/** Etapas da coleta: Mapa → Avaliações → Sites & redes → Pronto. */
+export type ScraperStage =
+  'queued' | 'map' | 'reviews' | 'websites' | 'done' | 'failed' | 'blocked';
+
+export interface ScraperProgress {
+  stage: ScraperStage;
+  percent: number;
+  places: number;
+  /** Registro "Ao vivo": últimas entradas (no máx. 50), mais antiga primeiro. */
+  log: { at: string; stage: ScraperStage; message: string }[];
 }
 
 export interface ProspectingEstimate {
@@ -64,6 +110,8 @@ export interface ProspectingEstimate {
   /** true quando o servidor usa a Places simulada (sem custo, empresas fictícias). */
   simulated?: boolean;
   source?: ProspectingSource;
+  /** Só maps_scraper. */
+  scraper_quota?: ScraperQuota | null;
   expires_at: string;
 }
 
@@ -85,7 +133,14 @@ export interface ProspectingRun {
   error?: string | null;
   created_at: string;
   finished_at?: string | null;
+  /** Presente em GET /v1/prospecting/searches (histórico de caçadas). */
+  request?: ProspectingSearchRequest;
+  /** Só maps_scraper: progresso por etapas e registro "Ao vivo" (polling). */
+  progress?: ScraperProgress | null;
 }
+
+/** Temperatura de venda de site (score-site-v1, só maps_scraper). */
+export type LeadTemperature = 'hot' | 'warm' | 'cold';
 
 /* ---------- LeadCandidate ---------- */
 
@@ -144,6 +199,21 @@ export interface LeadCandidate {
   /** true enquanto o score depender de dados ainda não consultados no Place Details. */
   score_is_provisional?: boolean;
   rules_version: string;
+  /** Só rules_version score-site-v1 (maps_scraper); null nas outras fontes. */
+  temperature?: LeadTemperature | null;
+  /**
+   * Só maps_scraper, dentro do prazo de retenção (mesma política do conteúdo Google): categoria, link do
+   * Maps, horário, e-mails e redes (estes só com enrich_contacts).
+   */
+  extras?: {
+    category: string | null;
+    maps_url: string | null;
+    open_hours: string | null;
+    emails: string[];
+    socials: Partial<
+      Record<'instagram' | 'facebook' | 'linkedin' | 'tiktok' | 'youtube' | 'x', string>
+    >;
+  } | null;
   duplicate_of_lead_id?: string | null;
   company_id?: string | null;
   prospecting_status: ProspectingStatus;

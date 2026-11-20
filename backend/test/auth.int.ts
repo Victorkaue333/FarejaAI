@@ -182,7 +182,7 @@ describe('organização e membros (FR-AUTH-002/003)', () => {
 });
 
 describe('OpenAPI gerado × contrato (openapi.backend.v1.yaml)', () => {
-  it('toda rota implementada existe no contrato; pendentes = só campaigns', async () => {
+  it('toda rota implementada existe no contrato; nenhuma pendente (campanhas implementadas)', async () => {
     const doc = (await request(server).get('/v1/docs-json')).body as { paths: Record<string, object> };
     const norm = (p: string) => p.replace(/\{[^}]+\}/g, '{}');
     const ours = new Set(
@@ -202,17 +202,8 @@ describe('OpenAPI gerado × contrato (openapi.backend.v1.yaml)', () => {
     const missing = [...theirs].filter((r) => !ours.has(r)).sort();
     // Toda rota implementada precisa estar no contrato.
     expect(extra.sort()).toEqual([]);
-    expect(missing.every((r) => r.includes('/v1/campaigns'))).toBe(true);
-    // Registro explícito do que falta (campanhas fora desta fase).
-    expect(missing).toMatchInlineSnapshot(`
-      [
-        "GET /v1/campaigns",
-        "POST /v1/campaigns",
-        "POST /v1/campaigns/{}/approval",
-        "POST /v1/campaigns/{}/drafts",
-        "POST /v1/campaigns/{}/schedule",
-      ]
-    `);
+    // Campanhas (FR-CAMP-001..003) implementadas em 2026-11-19: nada do contrato fica de fora.
+    expect(missing).toEqual([]);
   });
 });
 

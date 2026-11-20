@@ -28,6 +28,7 @@ import {
   checkCommercialDraft,
   parseCommercialCatalog,
 } from './commercial-guardrails';
+import { asksIfAutomated } from '../campaigns/campaign-rules';
 import { type Decision, decide } from './decision-engine';
 import { createHandoff, type HandoffInput } from './handoff';
 import { clientFacts, resolveLeadByPhone } from './post-sale';
@@ -196,11 +197,7 @@ export class ConversationsService {
       ) {
         throw new AppError(409, 'CONTACT_SUPPRESSED', 'Lead com opt-out/supressão: conversa não pode ser aberta.');
       }
-      const channel =
-        this.config.MESSAGING_PROVIDER === 'whatsapp_gateway' &&
-        actor.organizationId === this.config.GATEWAY_ORGANIZATION_ID
-          ? 'WHATSAPP'
-          : 'SIMULATED';
+      const channel = this.channelFor(actor.organizationId);
       const conv = await tx.conversation.create({
         data: {
           organizationId: actor.organizationId,
@@ -222,16 +219,42 @@ export class ConversationsService {
     });
   }
 
+  /** Canal de conversas novas da organização: WhatsApp só para a organização dona da sessão do gateway. */
+  channelFor(organizationId: string): 'WHATSAPP' | 'SIMULATED' {
+    return this.config.MESSAGING_PROVIDER === 'whatsapp_gateway' &&
+      organizationId === this.config.GATEWAY_ORGANIZATION_ID
+      ? 'WHATSAPP'
+      : 'SIMULATED';
+  }
+
   /** Envio humano (FR-MSG-004): política → porta de canal; nunca envio automático. */
   async sendHuman(actor: Actor, id: string, text: string) {
-    const conv = await this.get(actor.organizationId, id);
+    return this.deliver(await this.get(actor.organizationId, id), text, actor.userId, 'HUMAN');
+  }
+
+  /**
+   * Envio de campanha (FR-CAMP-003), chamado pelo worker sem sessão: abre ou reusa a conversa do lead e envia o
+   * texto APROVADO por humano como envio AUTOMATIC (política mais estrita: permissão, lead a partir de
+   * CONTACT_ALLOWED e conversa AI_ACTIVE; o gateway reconfirma o mesmo no verify). Autor = quem aprovou.
+   */
+  async sendCampaignMessage(p: { organizationId: string; leadId: string; approverUserId: string; text: string }) {
+    const actor: Actor = { userId: p.approverUserId, organizationId: p.organizationId, role: 'sales', sessionId: '' };
+    const opened = await this.open(actor, p.leadId);
+    const conv = await this.get(p.organizationId, opened.conversation.id);
+    // Conversa antiga em outro canal (ex.: SIMULATED de antes do WhatsApp real) nunca conta como envio real.
+    if (conv.channel !== this.channelFor(p.organizationId))
+      throw new AppError(409, 'CHANNEL_MISMATCH', `Conversa aberta no canal ${conv.channel}.`);
+    return this.deliver(conv, p.text, p.approverUserId, 'AUTOMATIC');
+  }
+
+  private async deliver(conv: Conversation, text: string, userId: string, kind: 'HUMAN' | 'AUTOMATIC') {
     if (conv.state === 'CLOSED') throw new AppError(409, 'CONVERSATION_CLOSED', 'Conversa encerrada.');
     const decision = await this.policy.canContact({
       organizationId: conv.organizationId,
       leadId: conv.leadId,
       channel: conv.channel,
       contactAddress: conv.contactAddress,
-      kind: 'HUMAN',
+      kind,
       conversationState: conv.state,
     });
     if (!decision.allowed) throw new AppError(422, decision.code, decision.detail);
@@ -245,8 +268,8 @@ export class ConversationsService {
       contactAddress: conv.contactAddress,
       text,
       authorKind: 'HUMAN',
-      authorUserId: actor.userId,
-      kind: 'HUMAN',
+      authorUserId: userId,
+      kind,
     });
     await this.db
       .$transaction(async (tx) => {
@@ -260,11 +283,11 @@ export class ConversationsService {
         );
         await this.audit.record(tx, {
           organizationId: conv.organizationId,
-          actorUserId: actor.userId,
+          actorUserId: userId,
           action: 'message.sent',
           targetType: 'message',
           targetId: message.id,
-          payload: { conversation_id: conv.id, channel: conv.channel, kind: 'HUMAN', simulated: message.isSimulated },
+          payload: { conversation_id: conv.id, channel: conv.channel, kind, simulated: message.isSimulated },
         });
       })
       // Já enviada: erro aqui viraria 500 e o vendedor reenviaria. Registra e devolve o envio.
@@ -483,6 +506,7 @@ export class ConversationsService {
       optOut,
       humanOnly: client ? ('POST_SALE' as const) : ambiguous ? ('AMBIGUOUS_CONTACT' as const) : null,
       conversationState: conv.state,
+      asksIfAutomated: asksIfAutomated(inbound.body),
       confidenceThreshold: threshold,
       autoReplyEnabled: Boolean(settings?.autoReplyEnabled && conv.autoReplyEnabled),
       channelPolicy: await this.policy.canContact({

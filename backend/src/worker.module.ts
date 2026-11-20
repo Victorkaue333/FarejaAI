@@ -12,6 +12,8 @@ import {
   JobRegistry,
   WHATSAPP_EVENTS_QUEUE,
 } from './infra/queue/queue.module';
+import { CampaignsModule } from './modules/campaigns/campaigns.module';
+import { CampaignsService } from './modules/campaigns/campaigns.service';
 import { GatewayEvent } from './modules/conversations/whatsapp/gateway-contract';
 import { SendReconciliationService } from './modules/conversations/whatsapp/send-reconciliation';
 import { WhatsAppEventsService, WhatsAppModule } from './modules/conversations/whatsapp/whatsapp.module';
@@ -23,6 +25,7 @@ const RECOVERY_INTERVAL_MS = 60_000;
 const RETENTION_INTERVAL_MS = 10 * 60_000;
 const SEND_RECONCILE_INTERVAL_MS = 60_000;
 const OUTBOX_BATCH = 100;
+const CAMPAIGN_TICK_MS = 20_000;
 
 /**
  * Publicador da outbox (FR-EVT-001): lê core.domain_events com published_at nulo (FOR UPDATE SKIP LOCKED,
@@ -156,6 +159,31 @@ export class SendReconciliationMaintenance implements OnApplicationBootstrap, On
   }
 }
 
+/** Campanha diária (FR-CAMP-003): um envio por organização por ciclo; o banco é a fonte da agenda. */
+@Injectable()
+export class CampaignSenderMaintenance implements OnApplicationBootstrap, OnApplicationShutdown {
+  private timer?: NodeJS.Timeout;
+  private running = false;
+
+  constructor(private readonly campaigns: CampaignsService) {}
+
+  onApplicationBootstrap() {
+    this.timer = setInterval(() => {
+      if (this.running) return;
+      this.running = true;
+      void this.campaigns
+        .tick()
+        .catch((err: Error) =>
+          logger.event('warn', 'maintenance_failed', { task: 'campaign_send', error: err.message }),
+        )
+        .finally(() => (this.running = false));
+    }, CAMPAIGN_TICK_MS);
+  }
+  onApplicationShutdown() {
+    clearInterval(this.timer);
+  }
+}
+
 /** Fila genérica: despacha pelo nome do job para o handler registrado (JobRegistry). */
 @Processor(JOBS_QUEUE)
 export class JobsProcessor extends WorkerHost {
@@ -199,11 +227,18 @@ export class WhatsAppEventsProcessor extends WorkerHost {
 
 /** Processo worker: mesmos módulos da API (controllers ficam inertes) + consumidores das filas. */
 @Module({
-  imports: [AppModule, WhatsAppModule, ProspectingModule, BullModule.registerQueue({ name: WHATSAPP_EVENTS_QUEUE })],
+  imports: [
+    AppModule,
+    WhatsAppModule,
+    ProspectingModule,
+    CampaignsModule,
+    BullModule.registerQueue({ name: WHATSAPP_EVENTS_QUEUE }),
+  ],
   providers: [
     OutboxPublisher,
     ProspectingMaintenance,
     SendReconciliationMaintenance,
+    CampaignSenderMaintenance,
     JobsProcessor,
     DomainEventsProcessor,
     WhatsAppEventsProcessor,

@@ -197,3 +197,15 @@ describe('pós-venda (B3): cliente WON ou número de mais de um lead', () => {
     });
   });
 });
+
+describe('guarda de honestidade: "é robô?"', () => {
+  it('pergunta se é automático nunca vira RESPOND, mesmo com tudo liberado', () => {
+    expect(decide(base({ asksIfAutomated: true }))).toMatchObject({ action: 'WAIT', rule: 5, draft: true });
+  });
+  it('opt-out e pedido de humano continuam vencendo', () => {
+    expect(decide(base({ asksIfAutomated: true, optOut: 'OPT_OUT' })).action).toBe('STOP');
+    expect(decide(base({ asksIfAutomated: true, classification: signals({ requests_human: true }) })).action).toBe(
+      'HANDOFF',
+    );
+  });
+});

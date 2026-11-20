@@ -13,6 +13,7 @@ import {
   AIClassificationZ,
   type CommercialContext,
   IndexResultZ,
+  OutreachDraftZ,
   ProviderCheckZ,
   SimulationResultZ,
   SuggestedReplyZ,
@@ -72,6 +73,24 @@ export class AiEngineClient {
     agent_config?: AiAgentConfig;
   }) {
     return this.call('POST', '/v1/suggest-reply', body, SuggestedReplyZ);
+  }
+  /** Rascunho da primeira mensagem de campanha (FR-CAMP-002); o backend valida e um humano aprova. */
+  outreachDraft(body: {
+    organization_id: string;
+    lead: {
+      company_name: string;
+      niche?: string;
+      city?: string;
+      gaps: string[];
+      rating?: number;
+      review_count?: number;
+    };
+    sender: { name: string; company?: string };
+    catalog?: AiCatalogItem[];
+    agent_config?: AiAgentConfig;
+    variation: number;
+  }) {
+    return this.call('POST', '/v1/outreach-draft', body, OutreachDraftZ, { timeoutMs: 120_000 });
   }
   indexDocuments(body: {
     organization_id: string;

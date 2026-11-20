@@ -30,6 +30,8 @@ export interface DecisionInput {
   commercial?: CommercialCheck | null;
   /** Pós-venda (B3): lead cliente (WON) ou número de mais de um lead → só humano, nunca rascunho. */
   humanOnly?: HumanOnlySignal | null;
+  /** Contato perguntou se é robô/automático: o rascunho nunca sai sozinho (guarda de honestidade). */
+  asksIfAutomated?: boolean;
 }
 
 export type HumanOnlySignal = 'POST_SALE' | 'AMBIGUOUS_CONTACT';
@@ -94,6 +96,15 @@ export function decide(i: DecisionInput): Decision {
       rule: 4,
       handoffReason: 'LOW_CONFIDENCE',
       reason: `confiança ${confidence} < ${i.confidenceThreshold}`,
+    };
+  }
+  // Honestidade: pergunta "é robô?" nunca recebe resposta automática (nem afirmando ser pessoa, nem negando automação).
+  if (i.asksIfAutomated) {
+    return {
+      action: 'WAIT',
+      rule: 5,
+      draft: true,
+      reason: 'contato perguntou se fala com robô/automação: revisão humana',
     };
   }
   // 5. Guardrails ou revisão exigida → WAIT com rascunho.

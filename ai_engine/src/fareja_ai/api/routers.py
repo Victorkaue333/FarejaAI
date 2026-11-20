@@ -13,6 +13,8 @@ from fareja_ai.schemas import (
     Health,
     IndexRequest,
     IndexResponse,
+    OutreachDraft,
+    OutreachRequest,
     ProviderCheck,
     SearchHit,
     SearchRequest,
@@ -21,7 +23,7 @@ from fareja_ai.schemas import (
     SuggestedReply,
     SuggestRequest,
 )
-from fareja_ai.services import classifier, rag, responder, simulator
+from fareja_ai.services import classifier, outreach, rag, responder, simulator
 
 Eng = Annotated[Engine, Depends(engine)]
 
@@ -73,6 +75,11 @@ def suggest_reply(req: SuggestRequest, e: Eng) -> SuggestedReply:
     return responder.suggest(
         req, e.llm, e.index, s.low_confidence_threshold, s.ollama_model, s.prompt_template
     )
+
+
+@v1.post("/outreach-draft", response_model=OutreachDraft, response_model_exclude_none=True)
+def outreach_draft(req: OutreachRequest, e: Eng) -> OutreachDraft:
+    return outreach.draft(req, e.llm, e.settings.ollama_model)
 
 
 @v1.post("/knowledge/index", status_code=202, response_model=IndexResponse)
