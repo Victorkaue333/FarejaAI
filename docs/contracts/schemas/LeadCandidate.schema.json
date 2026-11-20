@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "required": ["source", "place_id", "display_name", "fetched_at", "expires_at", "fields_requested", "signals", "score", "score_breakdown", "rules_version", "prospecting_status", "exclusion_reason", "match"],
   "properties": {
-    "source": { "type": "string", "enum": ["google_places", "openstreetmap"], "description": "Fonte do dado. google_places = Places API (ou simulada, ver simulated); openstreetmap = dados abertos (ODbL, sem custo, sem nota/avaliações/fotos; exige atribuição \"© OpenStreetMap contributors\"). Valor openstreetmap adicionado em 2026-11-18 (aditivo)." },
+    "source": { "type": "string", "enum": ["google_places", "openstreetmap", "maps_scraper"], "description": "Fonte do dado. maps_scraper = coleta automatizada do Google Maps (não oficial, FR-PROS-008; mesma retenção do conteúdo Google; details já vêm com a busca; adicionado em 2026-11-19). google_places = Places API (ou simulada, ver simulated); openstreetmap = dados abertos (ODbL, sem custo, sem nota/avaliações/fotos; exige atribuição \"© OpenStreetMap contributors\"). Valor openstreetmap adicionado em 2026-11-18 (aditivo)." },
     "place_id": { "type": "string", "minLength": 1, "description": "Identificador estável da fonte; chave de deduplicação por organização. Google: place_id da Places API. OpenStreetMap: osm:node/<id>, osm:way/<id> ou osm:relation/<id> (enviar codificado na rota de detalhes, %2F)." },
     "display_name": { "type": "string" },
     "formatted_address": { "type": ["string", "null"] },
@@ -66,7 +66,32 @@
         }
       }
     },
-    "rules_version": { "type": "string", "description": "Versão do conjunto de regras de score aplicado." },
+    "rules_version": { "type": "string", "description": "Versão do conjunto de regras de score aplicado (score-v1; score-site-v1 em maps_scraper)." },
+    "temperature": { "type": ["string", "null"], "enum": ["hot", "warm", "cold", null], "description": "Só maps_scraper (score-site-v1): quente >= 70, morno >= 45, frio < 45. Aditivo (2026-11-19)." },
+    "extras": {
+      "type": ["object", "null"],
+      "description": "Só maps_scraper, dentro do prazo de retenção (mesma política do conteúdo Google). E-mails e redes só com enrich_contacts. Aditivo (2026-11-19).",
+      "additionalProperties": false,
+      "required": ["category", "maps_url", "open_hours", "emails", "socials"],
+      "properties": {
+        "category": { "type": ["string", "null"] },
+        "maps_url": { "type": ["string", "null"], "format": "uri" },
+        "open_hours": { "type": ["string", "null"] },
+        "emails": { "type": "array", "items": { "type": "string" } },
+        "socials": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "instagram": { "type": "string", "format": "uri" },
+            "facebook": { "type": "string", "format": "uri" },
+            "linkedin": { "type": "string", "format": "uri" },
+            "tiktok": { "type": "string", "format": "uri" },
+            "youtube": { "type": "string", "format": "uri" },
+            "x": { "type": "string", "format": "uri" }
+          }
+        }
+      }
+    },
     "simulated": { "type": "boolean", "description": "true quando o candidato veio da Places simulada (FakePlacesClient); a UI deve rotular como fictício." },
     "score_is_provisional": { "type": "boolean", "description": "true enquanto o score depender de dados ainda não consultados no Place Details (avaliações, nota, fotos, telefone). A UI deve rotular como provisório." },
     "duplicate_of_lead_id": { "type": ["string", "null"], "format": "uuid" },

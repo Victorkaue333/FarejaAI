@@ -68,7 +68,7 @@ export interface SearchPage {
 }
 
 /** Proveniência gravada em lead_sources.source. */
-export type PlacesSource = 'google_places' | 'simulated_places' | 'openstreetmap';
+export type PlacesSource = 'google_places' | 'simulated_places' | 'openstreetmap' | 'maps_scraper';
 
 export interface PlacesClient {
   /** true = dados fictícios (FakePlacesClient); a UI deve rotular. */

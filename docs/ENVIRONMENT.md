@@ -24,11 +24,20 @@ Variáveis de autenticação de usuário (segredo de sessão, credenciais de pro
 | `REDIS_URL` | `.env` | backend, worker | sim | `redis://redis:6379/0` | filas BullMQ e cache |
 | `AI_ENGINE_URL` | `.env` | backend, worker | sim | `http://ai-engine:8000` | só na rede interna Docker |
 | `AI_INTERNAL_TOKEN` | `.env` e `ai_engine/.env` | backend, worker, ai-engine | sim | `<gerado localmente>` | mesmo valor nos dois arquivos; ver runbook abaixo |
-| `PLACES_PROVIDER` | `.env` | backend, worker | não | vazio | `osm` = OpenStreetMap (Nominatim + Overpass), gratuito e sem chave, ignora a chave do Google; `google` = Places com a mesma trava; `simulated` = fictícia; vazio = regra antiga (FR-PROS-007) |
+| `PLACES_PROVIDER` | `.env` | backend, worker | não | vazio | `osm` = OpenStreetMap (Nominatim + Overpass), gratuito e sem chave, ignora a chave do Google; `google` = Places com a mesma trava; `simulated` = fictícia; `maps_scraper` = coleta automatizada do Google Maps pelo serviço local (não oficial, FR-PROS-008); vazio = regra antiga (FR-PROS-007) |
 | `OVERPASS_URL` | `.env` | backend, worker | não | `https://overpass-api.de/api/interpreter` | endpoint Overpass; trocar por instância própria se o volume crescer |
+| `MAPS_SCRAPER_URL` | `.env` | backend, worker | com `PLACES_PROVIDER=maps_scraper` | vazio (`http://127.0.0.1:8791` no host; compose: `http://maps-scraper:8791`) | serviço local `backend/gateways/maps-scraper` (FR-PROS-008); coleta **não oficial** do Google Maps |
+| `MAPS_SCRAPER_TOKEN` | `.env` | backend, worker, maps-scraper (`SCRAPER_API_KEY`) | com `PLACES_PROVIDER=maps_scraper` | `<gerado localmente>` | ≥ 32 caracteres; o serviço não sobe sem ele e exige `X-API-Key` em toda rota |
+| `MAPS_SCRAPER_DAILY_SEARCHES` | `.env` | backend, worker | não | `6` | buscas por dia por organização (fuso de São Paulo) |
+| `MAPS_SCRAPER_MAX_RESULTS` | `.env` | backend, worker | não | `40` | empresas por busca |
+| `MAPS_SCRAPER_MIN_INTERVAL_MINUTES` | `.env` | backend, worker | não | `5` | intervalo mínimo entre buscas, no servidor inteiro (1 busca por vez sempre) |
+| `MAPS_SCRAPER_BLOCK_COOLDOWN_HOURS` | `.env` | backend, worker | não | `6` | pausa de novas buscas depois de captcha/bloqueio do Google |
+| `MAPS_SCRAPER_NEIGHBORHOOD_MODE` | `.env` | backend, worker | não | `false` | `true` libera o modo "bairro a bairro" (bairros do OpenStreetMap) |
+| `MAPS_SCRAPER_MAX_NEIGHBORHOODS` · `MAPS_SCRAPER_JOB_TIMEOUT_S` · `MAPS_SCRAPER_POLL_MS` | `.env` | backend, worker | não | `8` · `600` · `3000` | bairros por busca, tempo máximo do job no motor (s), intervalo do polling (ms) |
+| `SCRAPER_ALLOWED_HOSTS` | compose | maps-scraper | não | `maps-scraper` | nomes aceitos no cabeçalho Host além de localhost |
 | `GOOGLE_PLACES_API_KEY` | `.env` | backend, worker | só para busca real | vazio | chave de servidor; testes usam Places mockada |
 | `PLACES_REAL_CALLS_ENABLED` | `.env` | backend, worker | não | `false` | trava da Places real: só com chave **e** `true` (Fase 1.3, `places.md` §0) |
-| `PLACES_CONTENT_TTL_HOURS` | `.env` | backend, worker | não | `24` | prazo do conteúdo da Places (máx. 720); job de retenção apaga o vencido. Não vale para o OpenStreetMap (ODbL): conteúdo `osm:` fica, revalidado em 30 dias |
+| `PLACES_CONTENT_TTL_HOURS` | `.env` | backend, worker | não | `24` | prazo do conteúdo da Places (máx. 720); job de retenção apaga o vencido. Não vale para o OpenStreetMap (ODbL): conteúdo `osm:` fica, revalidado em 30 dias. Vale também para o conteúdo do Google Maps coletado por `maps_scraper` |
 | `PROSPECTING_MAX_CALLS_PER_SEARCH` | `.env` | backend | sim | `8` | teto por busca (8 = geocode + 1ª página dos 7 pontos); o contrato aceita no máximo 21 |
 | `PROSPECTING_MAX_RESULTS_PER_SEARCH` | `.env` | backend, worker | não | `80` | teto de resultados (1–420), aplicado antes de gastar mais páginas |
 | `PROSPECTING_DAILY_CALL_LIMIT` | `.env` | backend, worker | sim | `50` | teto diário por organização (FR-PROS-002) |
@@ -67,6 +76,13 @@ PROSPECTING_MAX_CALLS_PER_SEARCH=8
 PROSPECTING_MAX_RESULTS_PER_SEARCH=80
 PROSPECTING_DAILY_CALL_LIMIT=50
 PROSPECTING_STALE_RUN_MINUTES=15
+MAPS_SCRAPER_URL=
+MAPS_SCRAPER_TOKEN=
+MAPS_SCRAPER_DAILY_SEARCHES=6
+MAPS_SCRAPER_MAX_RESULTS=40
+MAPS_SCRAPER_MIN_INTERVAL_MINUTES=5
+MAPS_SCRAPER_BLOCK_COOLDOWN_HOURS=6
+MAPS_SCRAPER_NEIGHBORHOOD_MODE=false
 WEB_ORIGIN=http://localhost:3100
 LOG_LEVEL=info
 MESSAGING_PROVIDER=

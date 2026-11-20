@@ -48,7 +48,24 @@ const EnvSchema = z
      * Fonte da prospecção. Ausente = regra antiga (google só com chave + PLACES_REAL_CALLS_ENABLED=true, senão
      * simulada). `osm` = OpenStreetMap (Nominatim + Overpass), gratuito, ignora a chave do Google.
      */
-    PLACES_PROVIDER: z.enum(['google', 'osm', 'simulated']).optional(),
+    PLACES_PROVIDER: z.enum(['google', 'osm', 'simulated', 'maps_scraper']).optional(),
+    /**
+     * PLACES_PROVIDER=maps_scraper (FR-PROS-008): coleta no Google Maps pelo serviço local
+     * backend/gateways/maps-scraper. Não oficial (risco dos termos do Google assumido pelo dono). Padrões
+     * conservadores de volume; o bloqueio vale para o servidor inteiro (o Google bloqueia o IP).
+     */
+    MAPS_SCRAPER_URL: z.url().optional(),
+    /** = SCRAPER_API_KEY do serviço (X-API-Key). */
+    MAPS_SCRAPER_TOKEN: secret.optional(),
+    MAPS_SCRAPER_DAILY_SEARCHES: z.coerce.number().int().min(0).max(100).default(6),
+    MAPS_SCRAPER_MAX_RESULTS: z.coerce.number().int().min(1).max(200).default(40),
+    MAPS_SCRAPER_MIN_INTERVAL_MINUTES: z.coerce.number().int().min(0).max(1440).default(5),
+    MAPS_SCRAPER_BLOCK_COOLDOWN_HOURS: z.coerce.number().min(0).max(168).default(6),
+    MAPS_SCRAPER_NEIGHBORHOOD_MODE: z.enum(['true', 'false']).default('false'),
+    MAPS_SCRAPER_MAX_NEIGHBORHOODS: z.coerce.number().int().min(1).max(30).default(8),
+    /** max_time do job no motor (segundos). */
+    MAPS_SCRAPER_JOB_TIMEOUT_S: z.coerce.number().int().min(60).max(3600).default(600),
+    MAPS_SCRAPER_POLL_MS: z.coerce.number().int().min(200).max(60_000).default(3_000),
     /** Endpoint Overpass (API pública por padrão; trocar por instância própria se houver volume). */
     OVERPASS_URL: z.url().default('https://overpass-api.de/api/interpreter'),
     PROSPECTING_MAX_CALLS_PER_SEARCH: z.coerce.number().int().min(1).max(21).default(7),
@@ -65,6 +82,10 @@ const EnvSchema = z
     PROSPECTING_STALE_RUN_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
   })
   .superRefine((c, ctx) => {
+    if (c.PLACES_PROVIDER === 'maps_scraper') {
+      for (const k of ['MAPS_SCRAPER_URL', 'MAPS_SCRAPER_TOKEN'] as const)
+        if (!c[k]) ctx.addIssue({ code: 'custom', path: [k], message: 'obrigatória com PLACES_PROVIDER=maps_scraper' });
+    }
     if (c.MESSAGING_PROVIDER !== 'whatsapp_gateway') return;
     for (const k of [
       'GATEWAY_URL',

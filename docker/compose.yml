@@ -4,7 +4,7 @@
 #   docker compose --env-file .env -f docker/compose.yml --profile core --profile ai up -d
 # Detalhes, perfis e troubleshooting: docker/README.md.
 #
-# Regras: só frontend (3100) e backend (3101) publicam porta, e só em 127.0.0.1.
+# Regras: só frontend (3100), backend (3101) e o maps-scraper opcional (8791) publicam porta, e só em 127.0.0.1.
 # Postgres, Redis, AI Engine e Ollama nunca publicam porta aqui (dev override: compose.dev.yml).
 
 # Nome fixo: o padrão seria "docker" (pasta do arquivo) e colidiria com volumes de outros projetos.
@@ -91,6 +91,14 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       SESSION_SECRET: ${SESSION_SECRET:-}
       MESSAGING_PROVIDER: ${MESSAGING_PROVIDER:-simulated}
+      # PLACES_PROVIDER=maps_scraper (perfil scraper): coleta no Google Maps, não oficial (FR-PROS-008).
+      MAPS_SCRAPER_URL: http://maps-scraper:8791
+      MAPS_SCRAPER_TOKEN: ${MAPS_SCRAPER_TOKEN:-}
+      MAPS_SCRAPER_DAILY_SEARCHES: ${MAPS_SCRAPER_DAILY_SEARCHES:-6}
+      MAPS_SCRAPER_MAX_RESULTS: ${MAPS_SCRAPER_MAX_RESULTS:-40}
+      MAPS_SCRAPER_MIN_INTERVAL_MINUTES: ${MAPS_SCRAPER_MIN_INTERVAL_MINUTES:-5}
+      MAPS_SCRAPER_BLOCK_COOLDOWN_HOURS: ${MAPS_SCRAPER_BLOCK_COOLDOWN_HOURS:-6}
+      MAPS_SCRAPER_NEIGHBORHOOD_MODE: ${MAPS_SCRAPER_NEIGHBORHOOD_MODE:-false}
     ports:
       - "127.0.0.1:3101:3101"
     networks: [edge, internal]
@@ -219,6 +227,39 @@ services:
       start_period: 15s
     logging: *logging
 
+  maps-scraper:
+    # Opcional (perfil scraper). Coleta automatizada no Google Maps (motor do google-maps-scraper-kit, MIT;
+    # backend/gateways/maps-scraper/NOTICE). NÃO oficial: pode violar os termos do Google; risco assumido pelo
+    # dono (ADR em docs/DECISIONS.md). API de jobs com token interno; porta só em 127.0.0.1 do host.
+    <<: *app-hardening
+    image: fareja/maps-scraper:${FAREJA_IMAGE_TAG:-dev}
+    build:
+      context: ..
+      dockerfile: docker/maps-scraper/Dockerfile
+    profiles: ["scraper"]
+    restart: unless-stopped
+    init: true  # recolhe os processos auxiliares do Chromium
+    stop_grace_period: 20s
+    shm_size: "256m"
+    environment:
+      # Sem token (>= 32 caracteres) o motor se recusa a subir. MAPS_SCRAPER_TOKEN no .env da raiz.
+      SCRAPER_API_KEY: ${MAPS_SCRAPER_TOKEN:-}
+      SCRAPER_ALLOWED_HOSTS: maps-scraper
+    volumes:
+      - maps_scraper_data:/kit/.engine
+    ports:
+      - "127.0.0.1:8791:8791"
+    # internal: backend/worker chegam por http://maps-scraper:8791. scraper_egress: saída para a internet
+    # (Google Maps e sites das empresas) só deste serviço.
+    networks: [internal, scraper_egress]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8791/api/v1/jobs', headers={'X-API-Key': os.environ['SCRAPER_API_KEY']}), timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging: *logging
+
   ollama:
     # Opcional: alternativa ao Ollama do Windows. Só na rede internal (sem saída): para baixar modelos,
     # ver "Ollama em container" no docker/README.md.
@@ -241,6 +282,7 @@ networks:
   internal:
     internal: true
   ai_egress: {}
+  scraper_egress: {}
 
 volumes:
   pg_data:
@@ -248,3 +290,4 @@ volumes:
   txtai_indexes:
   ollama_models:
   whatsapp_sessions:
+  maps_scraper_data:

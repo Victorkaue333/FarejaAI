@@ -13,3 +13,7 @@ export const GOOGLE_MAPS_API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?
 export const GOOGLE_MAPS_MAP_ID = process.env.NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID ?? '';
 
 export const isMock = () => DATA_SOURCE === 'mock';
+
+/** Só modo mock: `maps_scraper` liga o cenário da coleta do Google Maps na Prospecção (lido no build). */
+export const MOCK_PROSPECTING_SOURCE =
+  process.env.NEXT_PUBLIC_MOCK_PROSPECTING_SOURCE === 'maps_scraper' ? 'maps_scraper' : null;

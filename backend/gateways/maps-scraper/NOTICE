@@ -1,0 +1,41 @@
+Fareja.AI — serviço maps-scraper
+================================
+
+Origem
+------
+O diretório engine/ é uma cópia do motor do "Google Maps Scraper Kit" (google-maps-scraper-kit),
+de Mahan (github.com/Mahanaicoach), licença MIT (texto em LICENSE, créditos do autor em CREDITS.md).
+
+- Repositório original: https://github.com/Mahanaicoach/google-maps-scraper-kit
+- Commit: 15dd80b584dfeab550271ba383b540af8f44d1d2 (2026-11-02), versão do motor 2.2.0
+- Obtido via a cópia vendorizada pelo projeto Garimpo (vendor/kit), que fixa o mesmo commit no
+  install.py (KIT_REPO / KIT_COMMIT).
+
+Sobre o gosom/google-maps-scraper: o CREDITS.md do kit diz que as versões 1.x do kit rodavam o
+gosom/google-maps-scraper (Georgios Komninos, MIT) e que a API de jobs (/api/v1/jobs, corpo do job,
+valores de Status) e as colunas do CSV seguem o desenho dele; o motor 2.x copiado aqui "não contém
+código dele". Ou seja: o motor descende do gosom no desenho da API, não no código.
+
+Trazido: engine/{browser,cdp,details,jobs,maps,serve,website_browser}.py, os testes offline do kit
+(engine/test_engine.py, test_cdp.py, test_website_browser.py) e presets/business-types.json + NOTICE.md.
+
+Deixado de fora (decisão do dono, 2026-11-19): scripts/ do kit (engine.py, scrape.py, update.sh —
+atualização via git pull), a pasta .claude/ e o CLAUDE.md do kit, docs/, examples/,
+presets/cities.tsv.gz (GeoNames, CC BY 4.0; só servia a caixa "Where" da interface web), o Chrome
+baixado (.engine/) e tudo do Garimpo fora do vendor/kit (sonar, mensagens, fila de disparo,
+WhatsApp gowa/Evolution, módulo claude/diag_ai, publicação rsync).
+
+Alterações do Fareja (marcadas com "Fareja:" no código; testes em engine/test_fareja.py)
+---------------------------------------------------------------------------------------
+1. serve.py: SCRAPER_API_KEY obrigatório (mínimo 32 caracteres); o serviço não sobe sem ele.
+2. serve.py: nenhuma rota fica isenta do X-API-Key.
+3. serve.py: interface web do kit desligada ("/", "/api/docs", "/api/openapi.json", "/api/v1/cities"
+   respondem 404) — a página buscava avisos de versão e patrocínio no GitHub pelo navegador.
+4. serve.py: SCRAPER_ALLOWED_HOSTS aceita nomes extras no cabeçalho Host (ex.: "maps-scraper", o nome
+   do serviço na rede Docker interna); a checagem original de localhost continua valendo.
+5. serve.py: porta padrão 8791 (o kit usa 8080).
+6. jobs.py: BACKOFF = () — sem retentativa depois da página de "tráfego incomum" do Google; o primeiro
+   bloqueio encerra o job (o kit tentava de novo após 30 s e 90 s).
+7. jobs.py: Progress do job expõe "blocked": true quando o Google bloqueou.
+8. pyproject.toml: testes do kit que dependem de arquivos não trazidos ou do comportamento alterado
+   acima ficam desmarcados (--deselect), com a lista e o motivo no próprio arquivo.

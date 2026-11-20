@@ -95,11 +95,11 @@ function CompanyCell({ c }: { c: LeadCandidate }) {
     <button
       type="button"
       onClick={() => a.open(c)}
-      className="flex items-center gap-2.5 rounded-md text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      className="flex items-center gap-3 rounded-md text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
       <InitialsAvatar name={c.display_name} className="size-8" />
       <span className="min-w-0">
-        <span className="block max-w-52 truncate font-semibold underline-offset-2 hover:underline">
+        <span className="block max-w-52 truncate font-medium underline-offset-2 hover:underline">
           {c.display_name}
         </span>
         <span className="block max-w-52 truncate text-xs text-muted-foreground">{cityOf(c)}</span>
@@ -213,7 +213,12 @@ export function buildColumns(view: CandidateView): DataTableColumn<LeadCandidate
   const niche = h.display({
     id: 'niche',
     header: 'Nicho',
-    cell: (info) => <Pill>{nicheLabel(info.row.original)}</Pill>,
+    // categoria, não estado: texto secundário (selo fica só para status)
+    cell: (info) => (
+      <span className="whitespace-nowrap text-muted-foreground">
+        {nicheLabel(info.row.original)}
+      </span>
+    ),
   });
   const score = h.accessor('score', {
     header: 'Score',
@@ -298,7 +303,9 @@ export function buildColumns(view: CandidateView): DataTableColumn<LeadCandidate
             {phone}
           </span>
         ) : (
-          <span className="text-muted-foreground">não consultado</span>
+          <span className="text-muted-foreground">
+            {info.row.original.details ? 'não informado' : 'não consultado'}
+          </span>
         );
       },
     }),

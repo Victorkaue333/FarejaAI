@@ -1,0 +1,34 @@
+[project]
+name = "fareja-maps-scraper"
+version = "0.1.0"
+description = "Fareja.AI — serviço local de coleta no Google Maps (motor do google-maps-scraper-kit, MIT; ver NOTICE)"
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+# Motor só com a biblioteca padrão do Python (como no kit). Playwright opcional do kit NÃO é instalado.
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["engine"]
+python_files = ["test_*.py"]
+# Testes do kit que dependem de arquivos não trazidos (scripts/, cities.tsv.gz) ou do comportamento que o
+# Fareja mudou de propósito (interface web desligada, rotas sem isenção de token). Ver NOTICE.
+addopts = """
+  --deselect engine/test_engine.py::ChromeStartErrors::test_scrape_recognises_every_start_error
+  --deselect engine/test_engine.py::EngineCli::test_port_with_a_wildcard_listener_is_not_free
+  --deselect engine/test_engine.py::EngineCli::test_stop_never_kills_a_stranger
+  --deselect engine/test_engine.py::Presets::test_broken_preset_files_do_not_take_the_engine_down
+  --deselect engine/test_engine.py::Presets::test_where
+  --deselect engine/test_engine.py::Presets::test_data
+  --deselect engine/test_engine.py::ScrapeClient::test_run_job
+  --deselect engine/test_engine.py::Websites::test_same_social_patterns_as_scrape
+  --deselect engine/test_engine.py::Api::test_page_and_docs
+  --deselect engine/test_engine.py::ApiKey::test_key
+  --deselect engine/test_engine.py::ApiKeyDocs::test_docs_need_no_key
+  --deselect engine/test_engine.py::ApiP3::test_progress_json_and_docs
+"""

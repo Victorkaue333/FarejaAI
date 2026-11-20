@@ -3,14 +3,16 @@
 import Link from 'next/link';
 import {
   Ban,
-  BarChart3,
+  Clock,
   ExternalLink,
-  Globe,
   Info,
   Layers,
+  Mail,
   MapPin,
+  Megaphone,
   MessageCircle,
   Phone,
+  Share2,
   Star,
 } from 'lucide-react';
 import {
@@ -34,6 +36,106 @@ import {
   nicheLabel,
   siteStatus,
 } from '../lib/display';
+import { gapsOf, isScraperCandidate, safeHttpUrl, SOCIAL_LABEL } from '../lib/scraper';
+import { TemperatureBadge } from './scraper-leads';
+
+function ExtLink({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer noopener"
+      className="break-all text-link underline underline-offset-2"
+    >
+      {children}
+      <span className="sr-only"> (abre em nova aba)</span>
+    </a>
+  );
+}
+
+/**
+ * Bloco do maps_scraper (painel do Garimpo): lacunas, contatos coletados e links. Contato aqui é só
+ * leitura: nada de wa.me/mailto com abordagem pronta — o contato segue a política de consentimento.
+ */
+function ScraperDetails({ candidate }: { candidate: LeadCandidate }) {
+  const gaps = gapsOf(candidate);
+  const extras = candidate.extras;
+  const socials = Object.entries(extras?.socials ?? {}).flatMap(([k, url]) => {
+    const safe = safeHttpUrl(url);
+    return safe ? [[k, safe] as const] : [];
+  });
+  const mapsUrl = safeHttpUrl(extras?.maps_url);
+  return (
+    <>
+      <section aria-labelledby="gaps-title" className="rounded-lg border border-border p-3">
+        <h3 id="gaps-title" className="text-sm font-semibold">
+          Lacunas
+        </h3>
+        {gaps.length ? (
+          <ul className="mt-2 flex flex-wrap gap-2" aria-label="O que falta na presença digital">
+            {gaps.map((g) => (
+              <li key={g}>
+                <Pill tone="attention">{g}</Pill>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-2 text-sm text-muted-foreground">
+            Nenhuma lacuna evidente nos dados coletados.
+          </p>
+        )}
+      </section>
+      <section aria-labelledby="contacts-title" className="rounded-lg border border-border p-3">
+        <h3 id="contacts-title" className="text-sm font-semibold">
+          Contatos e links coletados
+        </h3>
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-sm">
+          <dt className="flex items-center gap-2 text-muted-foreground">
+            <Mail className="size-4" aria-hidden="true" /> E-mails
+          </dt>
+          <dd className="min-w-0 break-all">
+            {extras?.emails.length ? extras.emails.join(', ') : 'nenhum encontrado'}
+          </dd>
+          <dt className="flex items-center gap-2 text-muted-foreground">
+            <Share2 className="size-4" aria-hidden="true" /> Redes
+          </dt>
+          <dd className="flex min-w-0 flex-wrap gap-x-2">
+            {socials.length
+              ? socials.map(([k, url]) => (
+                  <ExtLink key={k} href={url}>
+                    {SOCIAL_LABEL[k] ?? k}
+                  </ExtLink>
+                ))
+              : 'nenhuma encontrada'}
+          </dd>
+          {extras?.open_hours && (
+            <>
+              <dt className="flex items-center gap-2 text-muted-foreground">
+                <Clock className="size-4" aria-hidden="true" /> Horário
+              </dt>
+              <dd>{extras.open_hours}</dd>
+            </>
+          )}
+          {mapsUrl && (
+            <>
+              <dt className="flex items-center gap-2 text-muted-foreground">
+                <MapPin className="size-4" aria-hidden="true" /> Maps
+              </dt>
+              <dd>
+                <ExtLink href={mapsUrl}>Abrir no Google Maps</ExtLink>
+              </dd>
+            </>
+          )}
+        </dl>
+        {!extras?.emails.length && !socials.length && (
+          <p className="mt-2 text-xs text-muted-foreground">
+            E-mails e redes só são buscados com a opção &quot;E-mails &amp; redes&quot; ligada.
+          </p>
+        )}
+      </section>
+    </>
+  );
+}
 
 export function CompanyPanel({
   candidate,
@@ -54,8 +156,11 @@ export function CompanyPanel({
   const site = siteStatus(candidate);
   const imported = candidate.prospecting_status === 'NEW' && !!candidate.duplicate_of_lead_id;
   const provisional = isScoreProvisional(candidate);
-  const simulated = isSimulatedPlace(candidate) || candidate.place_id.startsWith('ficticio');
+  const scraper = isScraperCandidate(candidate);
+  const simulated =
+    !scraper && (isSimulatedPlace(candidate) || candidate.place_id.startsWith('ficticio'));
   const osm = isOsmCandidate(candidate);
+  const siteUrl = safeHttpUrl(candidate.details?.website_uri);
 
   return (
     <div className="flex flex-col gap-4">
@@ -68,6 +173,7 @@ export function CompanyPanel({
           </Pill>
         )}
         {imported && <Pill tone="info">Lead criado no CRM</Pill>}
+        {candidate.temperature && <TemperatureBadge temperature={candidate.temperature} />}
         <Pill tone="neutral">{nicheLabel(candidate)}</Pill>
       </div>
 
@@ -78,8 +184,8 @@ export function CompanyPanel({
 
       <section aria-labelledby="score-title" className="rounded-lg border border-border p-3">
         <div className="flex items-center justify-between gap-2">
-          <h3 id="score-title" className="flex items-center gap-1.5 text-sm font-semibold">
-            <BarChart3 className="size-4" aria-hidden="true" /> Score de presença digital
+          <h3 id="score-title" className="text-sm font-semibold">
+            Score de presença digital
           </h3>
           <span
             className={cn(
@@ -96,7 +202,7 @@ export function CompanyPanel({
           className="mt-2.5 bg-subtle"
         />
         {provisional && (
-          <p className="mt-2 flex items-start gap-1.5 rounded-md bg-tint-info p-2 text-xs">
+          <p className="mt-2 flex items-start gap-2 rounded-md bg-tint-info p-2 text-xs">
             <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
             <span>
               <strong>Score provisório.</strong> {PROVISIONAL_SCORE_HINT}
@@ -113,42 +219,43 @@ export function CompanyPanel({
 
       <section aria-labelledby="presence-title" className="rounded-lg border border-border p-3">
         <div className="flex items-center justify-between gap-2">
-          <h3 id="presence-title" className="flex items-center gap-1.5 text-sm font-semibold">
-            <Globe className="size-4" aria-hidden="true" /> Status do site
+          <h3 id="presence-title" className="text-sm font-semibold">
+            Status do site
           </h3>
           <Pill tone={site.tone} icon={site.icon}>
             {site.label}
           </Pill>
         </div>
-        <p className="mt-1.5 text-sm text-muted-foreground">{site.detail}</p>
-        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
-          {candidate.details?.website_uri && (
+        <p className="mt-2 text-sm text-muted-foreground">{site.detail}</p>
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-sm">
+          {siteUrl && (
             <>
-              <dt className="flex items-center gap-1.5 text-muted-foreground">
+              <dt className="flex items-center gap-2 text-muted-foreground">
                 <ExternalLink className="size-4" aria-hidden="true" /> Site
               </dt>
               <dd className="min-w-0">
                 <a
-                  href={candidate.details.website_uri}
+                  href={siteUrl}
                   target="_blank"
                   rel="noreferrer noopener"
                   className="block truncate text-link underline underline-offset-2"
                 >
-                  {candidate.details.website_uri.replace(/^https?:\/\//, '')}
+                  {siteUrl.replace(/^https?:\/\//, '')}
                   <span className="sr-only"> (abre em nova aba)</span>
                 </a>
               </dd>
             </>
           )}
-          <dt className="flex items-center gap-1.5 text-muted-foreground">
-            <Phone className="size-4" aria-hidden="true" /> Telefone
+          <dt className="flex items-center gap-2 text-muted-foreground">
+            <Phone className="size-4" aria-hidden="true" />{' '}
+            {scraper ? 'Telefone/WhatsApp' : 'Telefone'}
           </dt>
           <dd className="tabular">
             {candidate.details
               ? (candidate.details.national_phone_number ?? 'não informado')
               : 'não consultado'}
           </dd>
-          <dt className="flex items-center gap-1.5 text-muted-foreground">
+          <dt className="flex items-center gap-2 text-muted-foreground">
             <Star className="size-4" aria-hidden="true" /> Avaliações
           </dt>
           <dd>
@@ -159,7 +266,13 @@ export function CompanyPanel({
                 : 'não consultado'}
           </dd>
         </dl>
-        {!candidate.details && (
+        {!candidate.details && scraper && (
+          <p className="mt-3 rounded-md bg-tint-info p-2.5 text-xs">
+            Os dados desta empresa venceram pelo prazo de retenção. Refaça a busca para ver
+            telefone, site e avaliações de novo.
+          </p>
+        )}
+        {!candidate.details && !scraper && (
           <div className="mt-3 rounded-md bg-subtle p-2.5 text-xs">
             <p>
               {osm
@@ -182,6 +295,8 @@ export function CompanyPanel({
         )}
       </section>
 
+      {scraper && <ScraperDetails candidate={candidate} />}
+
       <section aria-labelledby="prov-title" className="rounded-lg border border-border p-3 text-xs">
         <h3 id="prov-title" className="text-sm font-semibold">
           Proveniência
@@ -189,11 +304,13 @@ export function CompanyPanel({
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
           <dt className="text-muted-foreground">Fonte</dt>
           <dd>
-            {osm
-              ? 'OpenStreetMap (dados abertos, sem custo) · © OpenStreetMap contributors, ODbL'
-              : simulated
-                ? 'Places simulada (empresa fictícia)'
-                : 'Google Places'}
+            {scraper
+              ? 'Google Maps (coleta automatizada, não oficial)'
+              : osm
+                ? 'OpenStreetMap (dados abertos, sem custo) · © OpenStreetMap contributors, ODbL'
+                : simulated
+                  ? 'Places simulada (empresa fictícia)'
+                  : 'Google Places'}
           </dd>
           <dt className="text-muted-foreground">Coletado em</dt>
           <dd>{formatDateTime(candidate.fetched_at)}</dd>
@@ -228,9 +345,15 @@ export function CompanyPanel({
       )}
 
       <div className="flex flex-col gap-2">
-        <Button size="lg" onClick={onOpenConversation} disabled={!eligibility.allowed || importing}>
-          <MessageCircle aria-hidden="true" /> Enviar para Conversas
-        </Button>
+        {!scraper && (
+          <Button
+            size="lg"
+            onClick={onOpenConversation}
+            disabled={!eligibility.allowed || importing}
+          >
+            <MessageCircle aria-hidden="true" /> Enviar para Conversas
+          </Button>
+        )}
         <Button
           size="lg"
           onClick={onImport}
@@ -241,7 +364,31 @@ export function CompanyPanel({
           <ActionIcon icon={Layers} busy={importing} />
           {imported ? 'Já está no CRM' : 'Mover para CRM'}
         </Button>
-        {eligibility.allowed && (
+        {scraper && (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <Button asChild size="lg" variant="outline">
+              <Link
+                href={
+                  candidate.duplicate_of_lead_id
+                    ? `/conversas?lead=${candidate.duplicate_of_lead_id}`
+                    : '/conversas'
+                }
+              >
+                <MessageCircle aria-hidden="true" /> Conversas
+              </Link>
+            </Button>
+            <Button asChild size="lg" variant="outline">
+              <Link href="/campanhas">
+                <Megaphone aria-hidden="true" /> Campanha
+              </Link>
+            </Button>
+            <p className="text-xs text-muted-foreground sm:col-span-2">
+              Conversas e campanhas partem do lead no CRM, depois que a permissão de contato for
+              registrada (FR-COMP-001).
+            </p>
+          </div>
+        )}
+        {eligibility.allowed && !scraper && (
           <p className="text-xs text-muted-foreground">
             A conversa só começa depois que a permissão de contato for registrada no CRM
             (FR-COMP-001); o canal é simulado.

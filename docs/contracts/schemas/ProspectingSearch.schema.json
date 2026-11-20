@@ -2,8 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://fareja.ai/contracts/v1/ProspectingSearch.schema.json",
   "title": "ProspectingSearch",
-  "description": "Busca de prospecção em duas etapas: estimativa (sem chamada à fonte) e execução confirmada em job. Fonte: Google Places (paga) ou OpenStreetMap (gratuita), conforme PLACES_PROVIDER. Valores monetários vêm da tabela de preços configurada pelo admin a partir da tabela oficial; o contrato não fixa preços.",
+  "description": "Busca de prospecção em duas etapas: estimativa (sem chamada à fonte) e execução confirmada em job. Fonte: Google Places (paga), OpenStreetMap (gratuita) ou maps_scraper (coleta automatizada do Google Maps, não oficial, FR-PROS-008), conforme PLACES_PROVIDER. Valores monetários vêm da tabela de preços configurada pelo admin a partir da tabela oficial; o contrato não fixa preços.",
   "$defs": {
+    "scraper_stage": { "type": "string", "enum": ["queued", "map", "reviews", "websites", "done", "failed", "blocked"] },
     "request": {
       "type": "object",
       "additionalProperties": false,
@@ -12,7 +13,10 @@
         "segment": { "type": "string", "minLength": 2, "maxLength": 120 },
         "city": { "type": "string", "minLength": 2, "maxLength": 120 },
         "radius_m": { "type": "integer", "minimum": 500, "maximum": 50000 },
-        "max_calls": { "type": "integer", "minimum": 1, "maximum": 21, "description": "Teto de chamadas searchText (grade de 7 pontos × 3 páginas no máximo)." }
+        "max_calls": { "type": "integer", "minimum": 1, "maximum": 21, "description": "Teto de chamadas searchText (grade de 7 pontos × 3 páginas no máximo). Ignorado em maps_scraper (1 job por busca)." },
+        "mode": { "type": "string", "enum": ["city", "neighborhoods"], "default": "city", "description": "Só maps_scraper: cidade inteira ou bairro a bairro (desligado por padrão no servidor: 422 NEIGHBORHOOD_MODE_DISABLED). Aditivo (2026-11-19)." },
+        "enrich_contacts": { "type": "boolean", "default": false, "description": "Só maps_scraper: visita o site de cada empresa atrás de e-mails e redes. Aditivo (2026-11-19)." },
+        "read_reviews": { "type": "boolean", "default": false, "description": "Só maps_scraper: lê até 5 avaliações por empresa. Aditivo (2026-11-19)." }
       }
     },
     "estimate": {
@@ -38,7 +42,23 @@
         },
         "daily_budget_remaining_calls": { "type": ["integer", "null"], "minimum": 0 },
         "simulated": { "type": "boolean", "description": "true quando a busca usará a Places simulada (sem chave): sem chamada real e sem custo." },
-        "source": { "type": "string", "enum": ["google_places", "openstreetmap"], "description": "Fonte que a execução usará (PLACES_PROVIDER). openstreetmap: sem custo (estimated_cost.amount = 0), teto diário de chamadas continua valendo. Aditivo (2026-11-18)." },
+        "source": { "type": "string", "enum": ["google_places", "openstreetmap", "maps_scraper"], "description": "Fonte que a execução usará (PLACES_PROVIDER). openstreetmap: sem custo (estimated_cost.amount = 0), teto diário de chamadas continua valendo. maps_scraper: sem custo de API, contenção em scraper_quota. Aditivo (2026-11-18; maps_scraper 2026-11-19)." },
+        "scraper_quota": {
+          "type": ["object", "null"],
+          "description": "Só maps_scraper (FR-PROS-008): contenção de volume. Aditivo (2026-11-19).",
+          "additionalProperties": false,
+          "required": ["searches_per_day", "searches_left_today", "max_results_per_search", "min_interval_minutes", "next_allowed_at", "blocked_until", "busy", "neighborhood_mode_enabled"],
+          "properties": {
+            "searches_per_day": { "type": "integer", "minimum": 0 },
+            "searches_left_today": { "type": "integer", "minimum": 0 },
+            "max_results_per_search": { "type": "integer", "minimum": 1 },
+            "min_interval_minutes": { "type": "integer", "minimum": 0 },
+            "next_allowed_at": { "type": ["string", "null"], "format": "date-time", "description": "Intervalo mínimo entre buscas (global no servidor)." },
+            "blocked_until": { "type": ["string", "null"], "format": "date-time", "description": "Pausa após captcha/bloqueio do Google (global no servidor)." },
+            "busy": { "type": "boolean", "description": "Já há uma coleta na fila ou rodando (1 por vez)." },
+            "neighborhood_mode_enabled": { "type": "boolean" }
+          }
+        },
         "expires_at": { "type": "string", "format": "date-time" }
       }
     },
@@ -56,7 +76,33 @@
         "filtered_count": { "type": "integer", "minimum": 0, "description": "Empresas já prospectadas, removidas da lista padrão." },
         "uncertain_count": { "type": "integer", "minimum": 0, "description": "Possíveis duplicatas aguardando revisão humana." },
         "simulated": { "type": "boolean", "description": "true quando a execução usou a Places simulada." },
-        "source": { "type": "string", "enum": ["google_places", "openstreetmap"], "description": "Fonte usada pela execução (gravada na confirmação). Aditivo (2026-11-18)." },
+        "source": { "type": "string", "enum": ["google_places", "openstreetmap", "maps_scraper"], "description": "Fonte usada pela execução (gravada na confirmação). Aditivo (2026-11-18; maps_scraper 2026-11-19)." },
+        "request": { "$ref": "#/$defs/request", "description": "Pedido da busca (histórico e GET da execução). Aditivo (2026-11-19)." },
+        "progress": {
+          "type": ["object", "null"],
+          "description": "Só maps_scraper: etapas Mapa → Avaliações → Sites & redes → Pronto e registro Ao vivo (até 50 entradas, mais antiga primeiro). Aditivo (2026-11-19).",
+          "additionalProperties": false,
+          "required": ["stage", "percent", "places", "log"],
+          "properties": {
+            "stage": { "$ref": "#/$defs/scraper_stage" },
+            "percent": { "type": "integer", "minimum": 0, "maximum": 100 },
+            "places": { "type": "integer", "minimum": 0 },
+            "log": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["at", "stage", "message"],
+                "properties": {
+                  "at": { "type": "string", "format": "date-time" },
+                  "stage": { "$ref": "#/$defs/scraper_stage" },
+                  "message": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
         "filtered_by_reason": {
           "type": "object",
           "additionalProperties": { "type": "integer", "minimum": 0 },

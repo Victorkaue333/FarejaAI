@@ -18,6 +18,14 @@ import {
   SEARCH_SKU,
 } from '../../infra/google-places/places.client';
 import { PRISMA, type Db, type Tx } from '../../infra/infra.module';
+import {
+  MAPS_SCRAPER_FIELDS,
+  MAPS_SCRAPER_SKU,
+  MapsScraperClient,
+  ScraperBlockedError,
+  type ScrapedPlace,
+  type ScraperStage,
+} from '../../infra/maps-scraper/maps-scraper.client';
 import { isOsmPlace, OSM_FIELDS, OSM_REVALIDATE_MS, OSM_SKU } from '../../infra/osm/osm-places.client';
 import { JobRegistry, JobsService } from '../../infra/queue/queue.module';
 import { AuditService } from '../audit/audit.module';
@@ -32,8 +40,12 @@ import {
   normalizeDomain,
   normalizePhone,
   resolveIdentity,
+  type ScoreRule,
+  scoreSiteV1,
   scoreV1,
+  SITE_RULES_VERSION,
   STATUS_FOR_EXCLUSION,
+  temperatureOf,
   topExclusion,
 } from './prospecting.rules';
 import { checkWebsite } from './website-check';
@@ -87,7 +99,61 @@ export interface SearchRequest {
   city: string;
   radius_m: number;
   max_calls: number;
+  /** Só maps_scraper (FR-PROS-008). */
+  mode?: 'city' | 'neighborhoods';
+  enrich_contacts?: boolean;
+  read_reviews?: boolean;
 }
+
+/** maps_scraper: opções gravadas em search_runs.options. */
+export interface ScraperOptions {
+  mode: 'city' | 'neighborhoods';
+  enrich_contacts: boolean;
+  read_reviews: boolean;
+}
+const scraperOptionsOf = (v: unknown): ScraperOptions => {
+  const o = (v ?? {}) as Partial<ScraperOptions>;
+  return {
+    mode: o.mode === 'neighborhoods' ? 'neighborhoods' : 'city',
+    enrich_contacts: o.enrich_contacts === true,
+    read_reviews: o.read_reviews === true,
+  };
+};
+export interface ScraperLogEntry {
+  at: string;
+  stage: ScraperStage;
+  message: string;
+}
+export interface ScraperProgressData {
+  stage: ScraperStage;
+  percent: number;
+  places: number;
+  log: ScraperLogEntry[];
+}
+/** Prefixo do erro de bloqueio: a cota lê o último bloqueio por ele (estado só no banco, vale para o servidor). */
+export const SCRAPER_BLOCK_ERROR =
+  'Bloqueio do Google detectado (captcha/tráfego incomum): busca interrompida; novas buscas pausadas por algumas horas.';
+const STAGE_MESSAGE: Record<ScraperStage, string> = {
+  queued: 'Na fila do coletor',
+  map: 'Mapa: lendo os resultados do Google Maps',
+  reviews: 'Avaliações: lendo as avaliações das empresas',
+  websites: 'Sites & redes: visitando os sites atrás de e-mails e redes',
+  done: 'Pronto',
+  failed: 'A coleta falhou',
+  blocked: 'O Google bloqueou a coleta (captcha/tráfego incomum)',
+};
+const LOG_MAX = 50;
+const SCRAPER_PRICE_VERSION = 'maps-scraper-sem-custo';
+type ScraperQuota = Awaited<ReturnType<ProspectingService['scraperQuota']>>;
+
+/** Pedido da busca (contrato ProspectingSearch.request); opções da coleta só quando gravadas. */
+const requestOf = (r: SearchRun) => ({
+  segment: r.segment,
+  city: r.city,
+  radius_m: r.radiusM,
+  max_calls: r.maxCalls,
+  ...(r.options ? scraperOptionsOf(r.options) : {}),
+});
 export type CandidateView = 'new' | 'previous' | 'uncertain';
 
 type CompanyWithLead = Company & { lead: Pick<Lead, 'id' | 'status' | 'lostReason'> | null };
@@ -113,6 +179,13 @@ const contentFresh = (c: Company, expiresAt: Date | null, now: Date) =>
   isOsmPlace(c.placeId) || !expiresAt || expiresAt > now;
 
 function scoreOf(c: Company, now = new Date()) {
+  // score-site-v1 (maps_scraper) depende do segmento da busca: vale o gravado na coleta.
+  if (c.rulesVersion === SITE_RULES_VERSION)
+    return {
+      score: c.score ?? 0,
+      breakdown: (Array.isArray(c.scoreBreakdown) ? c.scoreBreakdown : []) as unknown as ScoreRule[],
+      rulesVersion: SITE_RULES_VERSION,
+    };
   const fresh = Boolean(c.detailsFetchedAt && contentFresh(c, c.detailsExpiresAt, now));
   return scoreV1({
     details: fresh
@@ -134,15 +207,21 @@ function scoreOf(c: Company, now = new Date()) {
 /** LeadCandidate (docs/contracts/schemas/LeadCandidate.schema.json); conteúdo do Google só dentro do prazo. */
 export function candidateView(
   c: CompanyWithLead,
-  m: Match & { exclusion: ExclusionReason | null; duplicateOfLeadId?: string | null; simulated: boolean },
+  m: Match & {
+    exclusion: ExclusionReason | null;
+    duplicateOfLeadId?: string | null;
+    simulated: boolean;
+    source?: RunOrigin['source'];
+  },
   now = new Date(),
 ) {
   const osm = isOsmPlace(c.placeId);
+  const scraped = !osm && m.source === 'maps_scraper';
   const fresh = contentFresh(c, c.expiresAt, now);
   const detailsFresh = Boolean(c.detailsFetchedAt && contentFresh(c, c.detailsExpiresAt, now));
   const s = scoreOf(c, now);
   return {
-    source: osm ? ('openstreetmap' as const) : ('google_places' as const),
+    source: osm ? ('openstreetmap' as const) : scraped ? ('maps_scraper' as const) : ('google_places' as const),
     place_id: c.placeId ?? '',
     display_name: fresh ? (c.displayName ?? '') : '',
     formatted_address: fresh ? c.formattedAddress : null,
@@ -153,9 +232,11 @@ export function candidateView(
     expires_at: (c.expiresAt ?? c.createdAt).toISOString(),
     fields_requested: osm
       ? [...OSM_FIELDS]
-      : detailsFresh
-        ? [...SEARCH_FIELD_MASK, ...DETAILS_FIELD_MASK]
-        : [...SEARCH_FIELD_MASK],
+      : scraped
+        ? [...MAPS_SCRAPER_FIELDS]
+        : detailsFresh
+          ? [...SEARCH_FIELD_MASK, ...DETAILS_FIELD_MASK]
+          : [...SEARCH_FIELD_MASK],
     details: detailsFresh
       ? {
           website_uri: c.websiteUri,
@@ -174,6 +255,13 @@ export function candidateView(
     score: s.score,
     score_breakdown: s.breakdown,
     rules_version: s.rulesVersion,
+    ...(scraped
+      ? {
+          temperature: s.rulesVersion === SITE_RULES_VERSION ? temperatureOf(s.score) : null,
+          // Conteúdo do Google Maps: só dentro do prazo (a retenção apaga scraped_extras junto com os details).
+          extras: detailsFresh && c.scrapedExtras ? (c.scrapedExtras as Record<string, unknown>) : null,
+        }
+      : {}),
     // Sem Place Details no prazo, o score só usa sinais da busca (FR-PROS-005): a UI rotula como provisório.
     score_is_provisional: !detailsFresh,
     simulated: m.simulated,
@@ -188,11 +276,11 @@ export function candidateView(
 /** Origem pública da busca: família da fonte + flag de simulada (contrato ProspectingSearch). */
 export interface RunOrigin {
   simulated: boolean;
-  source: 'google_places' | 'openstreetmap';
+  source: 'google_places' | 'openstreetmap' | 'maps_scraper';
 }
 export const originOf = (source: PlacesSource): RunOrigin => ({
   simulated: source === 'simulated_places',
-  source: source === 'openstreetmap' ? 'openstreetmap' : 'google_places',
+  source: source === 'openstreetmap' || source === 'maps_scraper' ? source : 'google_places',
 });
 
 /** `simulated`: a execução usou (ou usará) a Places simulada — sem chamada real e sem custo. */
@@ -212,6 +300,7 @@ export function runView(r: SearchRun, origin: RunOrigin) {
     error: r.error,
     created_at: r.createdAt.toISOString(),
     finished_at: r.finishedAt?.toISOString() ?? null,
+    ...(origin.source === 'maps_scraper' ? { progress: (r.progress as ScraperProgressData | null) ?? null } : {}),
   };
 }
 
@@ -258,7 +347,8 @@ export class ProspectingService implements OnModuleInit {
   private async usedToday(tx: Tx, organizationId: string): Promise<Usage> {
     const [row] = await tx.$queryRawUnsafe<Usage[]>(
       `SELECT (SELECT COALESCE(SUM(calls_made), 0) FROM prospecting.search_runs
-                 WHERE organization_id = $1::uuid AND confirmed_at >= ${DAY_START})::int AS search,
+                 WHERE organization_id = $1::uuid AND confirmed_at >= ${DAY_START}
+                   AND sku <> '${MAPS_SCRAPER_SKU}')::int AS search,
               (SELECT COUNT(*) FROM core.audit_log
                  WHERE organization_id = $1::uuid AND action = 'prospecting.details_fetched'
                    AND COALESCE(payload->>'place_id', '') NOT LIKE 'osm:%'
@@ -271,6 +361,77 @@ export class ProspectingService implements OnModuleInit {
   /** Fonte gratuita (OpenStreetMap): sem teto de dinheiro; o teto diário de chamadas continua valendo. */
   private get free() {
     return this.places.source === 'openstreetmap';
+  }
+
+  /** maps_scraper: contenção própria (buscas/dia, intervalo, 1 por vez, bloqueio) no lugar do teto de chamadas. */
+  private get scraper() {
+    return this.places instanceof MapsScraperClient ? this.places : null;
+  }
+
+  /**
+   * Cota da coleta maps_scraper, derivada de search_runs (sku da coleta): buscas hoje por organização; intervalo
+   * mínimo, 1 por vez e bloqueio após captcha valem para o servidor inteiro (o Google bloqueia o IP).
+   */
+  async scraperQuota(tx: Tx | Db, organizationId: string) {
+    const c = this.config;
+    const [row] = await tx.$queryRawUnsafe<
+      { today: number; last_confirmed: Date | null; busy: boolean; last_block: Date | null }[]
+    >(
+      `SELECT (SELECT COUNT(*) FROM prospecting.search_runs WHERE organization_id = $1::uuid AND sku = $2
+                 AND confirmed_at >= ${DAY_START})::int AS today,
+              (SELECT MAX(confirmed_at) FROM prospecting.search_runs WHERE sku = $2) AS last_confirmed,
+              EXISTS (SELECT 1 FROM prospecting.search_runs WHERE sku = $2 AND status IN ('QUEUED', 'RUNNING')) AS busy,
+              (SELECT MAX(finished_at) FROM prospecting.search_runs WHERE sku = $2
+                 AND error LIKE 'Bloqueio do Google%') AS last_block`,
+      organizationId,
+      MAPS_SCRAPER_SKU,
+    );
+    const now = Date.now();
+    const next = row?.last_confirmed ? row.last_confirmed.getTime() + c.MAPS_SCRAPER_MIN_INTERVAL_MINUTES * 60_000 : 0;
+    const blockedUntil = row?.last_block
+      ? row.last_block.getTime() + c.MAPS_SCRAPER_BLOCK_COOLDOWN_HOURS * 3_600_000
+      : 0;
+    return {
+      searches_per_day: c.MAPS_SCRAPER_DAILY_SEARCHES,
+      searches_left_today: Math.max(0, c.MAPS_SCRAPER_DAILY_SEARCHES - (row?.today ?? 0)),
+      max_results_per_search: c.MAPS_SCRAPER_MAX_RESULTS,
+      min_interval_minutes: c.MAPS_SCRAPER_MIN_INTERVAL_MINUTES,
+      next_allowed_at: next > now ? new Date(next).toISOString() : null,
+      blocked_until: blockedUntil > now ? new Date(blockedUntil).toISOString() : null,
+      busy: Boolean(row?.busy),
+      neighborhood_mode_enabled: c.MAPS_SCRAPER_NEIGHBORHOOD_MODE === 'true',
+    };
+  }
+
+  /** Recusa a busca pela cota (ordem: bloqueio, 1 por vez, teto diário, intervalo). */
+  private assertScraperAllowed(q: ScraperQuota) {
+    if (q.blocked_until)
+      throw new AppError(
+        503,
+        'SCRAPER_BLOCKED',
+        `O Google bloqueou a coleta (captcha/tráfego incomum). Novas buscas liberadas a partir de ${q.blocked_until}.`,
+      );
+    if (q.busy) throw conflict('SCRAPER_BUSY', 'Já existe uma coleta do Google Maps na fila ou rodando (1 por vez).');
+    if (q.searches_left_today <= 0)
+      throw new AppError(
+        429,
+        'SCRAPER_DAILY_LIMIT',
+        `Limite de ${q.searches_per_day} buscas por dia no Google Maps atingido.`,
+      );
+    if (q.next_allowed_at)
+      throw new AppError(
+        429,
+        'SCRAPER_INTERVAL',
+        `Intervalo mínimo de ${q.min_interval_minutes} min entre buscas; próxima a partir de ${q.next_allowed_at}.`,
+      );
+  }
+
+  /** GET /v1/prospecting/source: fonte do servidor antes da estimativa (e a cota da coleta). */
+  async sourceInfo(actor: Actor) {
+    return {
+      ...originOf(this.places.source),
+      scraper_quota: this.scraper ? await this.scraperQuota(this.db, actor.organizationId) : null,
+    };
   }
 
   /** Teto diário de chamadas ou de dinheiro atingido para a próxima chamada do SKU. */
@@ -311,6 +472,7 @@ export class ProspectingService implements OnModuleInit {
   // --- estimativa e execução ---
 
   async estimate(actor: Actor, req: SearchRequest) {
+    if (this.scraper) return this.estimateScrape(actor, req);
     const l = await this.limits(actor.organizationId);
     const { settings, table } = l;
     const planned = planCalls(req.max_calls, [
@@ -357,15 +519,67 @@ export class ProspectingService implements OnModuleInit {
     };
   }
 
+  /** maps_scraper: 1 job por busca, sem custo de API; a cota é conferida aqui (cedo) e de novo na confirmação. */
+  private async estimateScrape(actor: Actor, req: SearchRequest) {
+    const quota = await this.scraperQuota(this.db, actor.organizationId);
+    if (req.mode === 'neighborhoods' && !quota.neighborhood_mode_enabled)
+      throw unprocessable(
+        'NEIGHBORHOOD_MODE_DISABLED',
+        'Modo bairro a bairro desligado no servidor (MAPS_SCRAPER_NEIGHBORHOOD_MODE).',
+      );
+    this.assertScraperAllowed(quota);
+    const options: ScraperOptions = scraperOptionsOf(req);
+    const run = await this.db.searchRun.create({
+      data: {
+        organizationId: actor.organizationId,
+        createdByUserId: actor.userId,
+        segment: req.segment,
+        city: req.city,
+        radiusM: req.radius_m,
+        maxCalls: req.max_calls,
+        callsPlanned: 1,
+        sku: MAPS_SCRAPER_SKU,
+        fieldMask: [...MAPS_SCRAPER_FIELDS],
+        estimatedCostAmount: 0,
+        estimatedCostCurrency: 'BRL',
+        priceTableVersion: SCRAPER_PRICE_VERSION,
+        options: options as unknown as Prisma.InputJsonValue,
+        estimateExpiresAt: new Date(Date.now() + ESTIMATE_TTL_MS),
+      },
+    });
+    return {
+      estimate_id: run.id,
+      request: requestOf(run),
+      calls_planned: 1,
+      sku: run.sku,
+      field_mask: run.fieldMask,
+      estimated_cost: { amount: 0, currency: 'BRL', price_table_version: SCRAPER_PRICE_VERSION },
+      daily_budget_remaining_calls: quota.searches_left_today,
+      ...originOf(this.places.source),
+      scraper_quota: quota,
+      expires_at: run.estimateExpiresAt.toISOString(),
+    };
+  }
+
   async confirm(actor: Actor, estimateId: string, idempotencyKey: string) {
     const run = await this.db.searchRun.findFirst({ where: { id: estimateId, organizationId: actor.organizationId } });
     if (!run) throw notFound('Estimativa');
     if (run.status) throw conflict('ESTIMATE_ALREADY_USED', 'Estimativa já confirmada; gere uma nova.');
     if (run.estimateExpiresAt <= new Date()) throw conflict('ESTIMATE_EXPIRED', 'Estimativa expirada; gere uma nova.');
-    const l = await this.limits(actor.organizationId);
-    if (this.exhausted(l, await this.usedToday(this.db, actor.organizationId), SEARCH_SKU))
-      throw new AppError(429, 'BUDGET_EXCEEDED', 'Teto diário (chamadas ou orçamento) da Places atingido.');
+    // Estimativa de outra fonte (servidor trocou de PLACES_PROVIDER no meio): gere uma nova.
+    if ((run.sku === MAPS_SCRAPER_SKU) !== Boolean(this.scraper))
+      throw conflict('ESTIMATE_SOURCE_CHANGED', 'A fonte de prospecção mudou; gere uma nova estimativa.');
+    if (!this.scraper) {
+      const l = await this.limits(actor.organizationId);
+      if (this.exhausted(l, await this.usedToday(this.db, actor.organizationId), SEARCH_SKU))
+        throw new AppError(429, 'BUDGET_EXCEEDED', 'Teto diário (chamadas ou orçamento) da Places atingido.');
+    }
     const confirmed = await this.db.$transaction(async (tx) => {
+      if (this.scraper) {
+        // Lock global: duas confirmações simultâneas nunca passam juntas pela cota (1 por vez, intervalo).
+        await lock(tx, 'maps_scraper:quota');
+        this.assertScraperAllowed(await this.scraperQuota(tx, actor.organizationId));
+      }
       const { count } = await tx.searchRun.updateMany({
         where: { id: run.id, status: null },
         data: { status: 'QUEUED', confirmedAt: new Date(), idempotencyKey },
@@ -421,6 +635,7 @@ export class ProspectingService implements OnModuleInit {
       data: { status: 'RUNNING', startedAt: new Date() },
     });
     if (started === 0) return { skipped: true };
+    if (this.scraper) return this.executeScrape(this.scraper, run, organizationId);
     let error: string | null;
     let stopped: string | null = null;
     try {
@@ -451,6 +666,180 @@ export class ProspectingService implements OnModuleInit {
   }
 
   /**
+   * maps_scraper: cria o job no serviço, acompanha por polling e grava as empresas a cada poll (os pinos vão
+   * aparecendo no mapa), com details já preenchidos e score-site-v1. Progresso + registro "Ao vivo" em
+   * search_runs.progress. Captcha/bloqueio → FAILED com SCRAPER_BLOCK_ERROR (a cota pausa novas buscas).
+   */
+  private async executeScrape(client: MapsScraperClient, run: SearchRun, organizationId: string) {
+    const opts = scraperOptionsOf(run.options);
+    const log: ScraperLogEntry[] = [];
+    const push = (stage: ScraperStage, message: string) => {
+      log.push({ at: new Date().toISOString(), stage, message });
+      if (log.length > LOG_MAX) log.shift();
+    };
+    let keywords = [`${run.segment} em ${run.city}`];
+    if (opts.mode === 'neighborhoods') {
+      const names = await client.neighborhoods(run.city, run.radiusM, this.config.MAPS_SCRAPER_MAX_NEIGHBORHOODS);
+      if (names.length) {
+        keywords = names.map((n) => `${run.segment} em ${n}, ${run.city}`);
+        push('queued', `Bairro a bairro: ${names.length} bairros`);
+      } else push('queued', 'Bairros não encontrados: buscando a cidade inteira');
+    }
+    push('queued', STAGE_MESSAGE.queued);
+    let progress: ScraperProgressData = { stage: 'queued', percent: 0, places: 0, log };
+    let alive = true;
+    const save = async (extra: Prisma.SearchRunUpdateManyMutationInput = {}) => {
+      const { count } = await this.db.searchRun.updateMany({
+        where: { id: run.id, status: 'RUNNING' },
+        data: {
+          progress: { ...progress, log: [...log] } as unknown as Prisma.InputJsonValue,
+          ...(await this.counts(run.id)),
+          ...extra,
+        },
+      });
+      alive = count > 0;
+    };
+    await save({ callsMade: 1 });
+    const seen = new Map<string, string>();
+    let error: string | null = null;
+    let finalStage: ScraperStage = 'done';
+    try {
+      await client.run(
+        {
+          name: `${run.segment} em ${run.city}`,
+          keywords,
+          maxResults: this.config.MAPS_SCRAPER_MAX_RESULTS,
+          enrichContacts: opts.enrich_contacts,
+          readReviews: opts.read_reviews,
+          maxTimeS: this.config.MAPS_SCRAPER_JOB_TIMEOUT_S,
+        },
+        async (t) => {
+          const stage = t.stage === 'blocked' || t.stage === 'failed' ? progress.stage : t.stage;
+          if (stage !== progress.stage) push(stage, STAGE_MESSAGE[stage]);
+          let added = 0;
+          for (const p of t.places) {
+            const sig = JSON.stringify(p);
+            if (seen.get(p.id) === sig) continue;
+            if (!seen.has(p.id)) added++;
+            seen.set(p.id, sig);
+            await this.persistScraped(organizationId, run, p);
+          }
+          if (added) push(stage, `+${added} empresas (${t.places.length} no total)`);
+          progress = { stage, percent: t.percent, places: t.places.length, log };
+          await save();
+        },
+        () => Promise.resolve(!alive),
+      );
+    } catch (err) {
+      if (err instanceof ScraperBlockedError) {
+        error = SCRAPER_BLOCK_ERROR;
+        finalStage = 'blocked';
+        logger.event('warn', 'maps_scraper_blocked', { runId: run.id, places: seen.size });
+        await this.db.$transaction((tx) =>
+          this.audit.record(tx, {
+            organizationId,
+            actorUserId: null,
+            action: 'prospecting.scraper_blocked',
+            targetType: 'search_run',
+            targetId: run.id,
+            payload: { places: seen.size, cooldown_hours: this.config.MAPS_SCRAPER_BLOCK_COOLDOWN_HOURS },
+          }),
+        );
+      } else {
+        error = err instanceof PlacesApiError ? err.message : 'erro ao processar resultados';
+        finalStage = 'failed';
+        logger.event('error', 'prospecting_run_failed', { runId: run.id, error: err as Error });
+      }
+    }
+    push(
+      finalStage,
+      finalStage === 'done' ? `${STAGE_MESSAGE.done}: ${seen.size} empresas` : (error ?? STAGE_MESSAGE[finalStage]),
+    );
+    progress = { ...progress, stage: finalStage, percent: finalStage === 'done' ? 100 : progress.percent, log };
+    const counts = await this.counts(run.id);
+    await this.db.searchRun.updateMany({
+      where: { id: run.id, status: 'RUNNING' },
+      data: {
+        ...counts,
+        progress: { ...progress, log: [...log] } as unknown as Prisma.InputJsonValue,
+        status: error ? 'FAILED' : 'COMPLETED',
+        error,
+        finishedAt: new Date(),
+      },
+    });
+    return runView(await this.db.searchRun.findUniqueOrThrow({ where: { id: run.id } }), originOf(this.places.source));
+  }
+
+  /** Um lugar coletado: candidato (identidade, histórico, proveniência) + details já vindos da coleta + score-site-v1. */
+  private async persistScraped(organizationId: string, run: SearchRun, p: ScrapedPlace) {
+    await this.persistCandidate(organizationId, run.id, p);
+    const website = p.websiteUri;
+    const social = isSocialOnly(website);
+    const s = scoreSiteV1({
+      segment: run.segment,
+      websiteUri: website,
+      websiteIsSocialOnly: social,
+      websiteReachable: null,
+      rating: p.rating,
+      userRatingCount: p.userRatingCount,
+      phone: p.nationalPhoneNumber,
+      businessStatus: p.businessStatus,
+    });
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + this.ttlFor(p.id));
+    const domain = normalizeDomain(website);
+    const phone = normalizePhone(p.nationalPhoneNumber);
+    await this.db.$transaction(async (tx) => {
+      await lock(tx, `place:${organizationId}:${p.id}`);
+      const company = await tx.company.update({
+        where: { organizationId_placeId: { organizationId, placeId: p.id } },
+        data: {
+          websiteUri: website,
+          nationalPhoneNumber: p.nationalPhoneNumber,
+          rating: p.rating,
+          userRatingCount: p.userRatingCount,
+          photoCount: null,
+          scrapedExtras: p.extras as unknown as Prisma.InputJsonValue,
+          detailsFetchedAt: now,
+          detailsExpiresAt: expiresAt,
+          normalizedDomain: domain,
+          normalizedPhone: phone,
+          hasWebsite: Boolean(website),
+          websiteIsSocialOnly: social,
+          hasPhone: Boolean(p.nationalPhoneNumber),
+          websiteReachable: null,
+          websiteCheckedAt: null,
+          score: s.score,
+          scoreBreakdown: s.breakdown as unknown as Prisma.InputJsonValue,
+          rulesVersion: s.rulesVersion,
+        },
+      });
+      await tx.searchRunResult.updateMany({
+        where: { searchRunId: run.id, companyId: company.id },
+        data: { score: s.score },
+      });
+      if (domain && phone) await this.reviewDomainPhone(tx, organizationId, company.id, run.id, domain, phone, p);
+    });
+  }
+
+  /** Domínio + telefone iguais a outra empresa (confiança média): revisão humana, nunca unifica sozinha. */
+  private async reviewDomainPhone(
+    tx: Tx,
+    org: string,
+    companyId: string,
+    runId: string | null,
+    domain: string,
+    phone: string,
+    p: { id: string; displayName: string | null; formattedAddress: string | null },
+  ) {
+    const same = await tx.company.findFirst({
+      where: { organizationId: org, normalizedDomain: domain, normalizedPhone: phone, id: { not: companyId } },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (same) await this.ensureReview(tx, org, runId, companyId, same.id, resolveIdentity({ byDomainPhone: same }), p);
+  }
+
+  /**
    * Retenção da Places (docs/reports/fase-1.3/places.md §5). Apaga o conteúdo vencido do Google — nome,
    * endereço, coordenadas, tipos, situação (expires_at) e site, telefone, nota, avaliações, fotos
    * (details_expires_at) — e as cópias dele: valores do Google nos motivos do score, nome/endereço nas
@@ -468,7 +857,7 @@ export class ProspectingService implements OnModuleInit {
         OR latitude IS NOT NULL OR longitude IS NOT NULL OR business_status IS NOT NULL OR cardinality(types) > 0)`;
     const details = await this.db.$executeRaw`
       UPDATE prospecting.companies c SET website_uri = NULL, national_phone_number = NULL, rating = NULL,
-        user_rating_count = NULL, photo_count = NULL,
+        user_rating_count = NULL, photo_count = NULL, scraped_extras = NULL,
         normalized_phone = CASE WHEN l.id IS NULL THEN NULL ELSE c.normalized_phone END,
         normalized_domain = CASE WHEN l.id IS NULL THEN NULL ELSE c.normalized_domain END,
         score_breakdown = CASE WHEN jsonb_typeof(c.score_breakdown) = 'array' THEN (
@@ -482,7 +871,7 @@ export class ProspectingService implements OnModuleInit {
       WHERE c2.id = c.id AND c.details_expires_at <= now() AND c.place_id NOT LIKE 'osm:%'
         AND (c.website_uri IS NOT NULL
         OR c.national_phone_number IS NOT NULL OR c.rating IS NOT NULL OR c.user_rating_count IS NOT NULL
-        OR c.photo_count IS NOT NULL
+        OR c.photo_count IS NOT NULL OR c.scraped_extras IS NOT NULL
         OR (l.id IS NULL AND (c.normalized_phone IS NOT NULL OR c.normalized_domain IS NOT NULL))
         OR (jsonb_typeof(c.score_breakdown) = 'array'
             AND jsonb_path_exists(c.score_breakdown, '$[*].reason ? (@ like_regex "[0-9]")')))`;
@@ -640,7 +1029,11 @@ export class ProspectingService implements OnModuleInit {
             searchRunId: runId,
             source: this.places.source,
             placeId: p.id,
-            fieldsRequested: this.free ? [...OSM_FIELDS] : [...SEARCH_FIELD_MASK],
+            fieldsRequested: this.free
+              ? [...OSM_FIELDS]
+              : this.scraper
+                ? [...MAPS_SCRAPER_FIELDS]
+                : [...SEARCH_FIELD_MASK],
             fetchedAt: now,
             expiresAt,
           },
@@ -766,7 +1159,7 @@ export class ProspectingService implements OnModuleInit {
         const p = r.payload as { simulated?: unknown; source?: unknown };
         const origin: RunOrigin = {
           simulated: p.simulated === true,
-          source: p.source === 'openstreetmap' ? 'openstreetmap' : 'google_places',
+          source: p.source === 'openstreetmap' || p.source === 'maps_scraper' ? p.source : 'google_places',
         };
         return [r.targetId, origin];
       }),
@@ -776,7 +1169,7 @@ export class ProspectingService implements OnModuleInit {
 
   async getRun(actor: Actor, runId: string) {
     const run = await this.confirmedRun(actor.organizationId, runId);
-    return runView(run, (await this.runOrigins([run.id]))(run.id));
+    return { ...runView(run, (await this.runOrigins([run.id]))(run.id)), request: requestOf(run) };
   }
 
   async listRuns(actor: Actor, q: { cursor?: string; limit: number }) {
@@ -791,7 +1184,7 @@ export class ProspectingService implements OnModuleInit {
     return {
       items: items.map((r) => ({
         ...runView(r, origin(r.id)),
-        request: { segment: r.segment, city: r.city, radius_m: r.radiusM, max_calls: r.maxCalls },
+        request: requestOf(r),
       })),
       next_cursor: rows.length > q.limit ? (items.at(-1)?.id ?? null) : null,
     };
@@ -816,7 +1209,7 @@ export class ProspectingService implements OnModuleInit {
       include: { suspectedCompany: { select: { lead: { select: { id: true } } } } },
     });
     const now = new Date();
-    const { simulated } = (await this.runOrigins([run.id]))(run.id);
+    const { simulated, source } = (await this.runOrigins([run.id]))(run.id);
     return {
       items: page.map((r) => {
         const review = reviews.find((v) => v.candidateCompanyId === r.companyId);
@@ -835,6 +1228,7 @@ export class ProspectingService implements OnModuleInit {
             exclusion: r.exclusionReason,
             duplicateOfLeadId: r.exclusionReason ? (review?.suspectedCompany.lead?.id ?? null) : null,
             simulated,
+            source,
           },
           now,
         );
@@ -866,6 +1260,12 @@ export class ProspectingService implements OnModuleInit {
       // OpenStreetMap: detalhes sem custo e fora do teto (uma consulta Overpass por id).
       if (!osm && this.exhausted(l, await this.usedToday(this.db, org), DETAILS_SKU))
         throw new AppError(429, 'BUDGET_EXCEEDED', 'Teto diário (chamadas ou orçamento) da Places atingido.');
+      // maps_scraper não tem consulta avulsa: os dados vêm com a busca; vencidos, só refazendo a busca.
+      if (this.scraper && !osm)
+        throw conflict(
+          'SCRAPER_REFETCH_REQUIRED',
+          'Dados do Google Maps vencidos (retenção); refaça a busca para atualizar esta empresa.',
+        );
       // Empresa OSM com o servidor em outra fonte: não manda id do OSM para a Google.
       if (osm && !this.free)
         throw new AppError(
@@ -1002,6 +1402,7 @@ export class ProspectingService implements OnModuleInit {
       exclusion: state.exclusion,
       duplicateOfLeadId: state.duplicateOfLeadId,
       simulated: source ? source.source === 'simulated_places' : this.places.simulated,
+      source: source?.source === 'maps_scraper' ? 'maps_scraper' : undefined,
     });
   }
 

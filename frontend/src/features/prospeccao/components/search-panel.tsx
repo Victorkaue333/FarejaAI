@@ -1,9 +1,9 @@
 'use client';
 
-import { useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { useState, useSyncExternalStore } from 'react';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Calculator, Filter, Play, RotateCcw, Search } from 'lucide-react';
+import { Calculator, ChevronDown, Play, RotateCcw, Search } from 'lucide-react';
 import { AnimatedIcon } from '@/components/app/animated-icon';
 import { ActionIcon } from '@/components/app/loading';
 import { SectionCard } from '@/components/app/section-card';
@@ -21,12 +21,25 @@ import type {
   ProspectingEstimate,
   ProspectingRun,
   ProspectingSearchRequest,
+  ProspectingSource,
+  ProspectingSourceInfo,
 } from '@/lib/api/contracts';
-import { describeError } from '@/lib/api/errors';
 import { isMock } from '@/lib/env';
 import { formatDateTime, formatNumber } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import { newId, useEstimate, useRunSearch } from '../hooks/use-prospecting';
+import {
+  quotaBlockReason,
+  quotaSummary,
+  SCRAPER_TERMS_NOTICE,
+  scraperErrorMessage,
+} from '../lib/scraper';
 import { searchFormSchema, type SearchFormValues } from '../schemas/search';
+import {
+  DEFAULT_SCRAPER_OPTIONS,
+  ScraperOptions,
+  type ScraperOptionsValue,
+} from './scraper-options';
 import { SegmentCombobox } from './segment-combobox';
 
 const RADII = [1, 3, 5, 10, 20, 50];
@@ -39,22 +52,56 @@ function FieldError({ id, message }: { id: string; message?: string }) {
   ) : null;
 }
 
+const MODE_LABEL = { city: 'Cidade inteira', neighborhoods: 'Bairro a bairro' } as const;
+
+/**
+ * Fonte sem custo: OpenStreetMap, coleta maps_scraper ou Places simulada. Na dúvida (fonte ainda não
+ * carregada ou desconhecida) conta como paga e exige confirmação.
+ */
+const isFreeSource = (s?: { source?: ProspectingSource; simulated?: boolean } | null) =>
+  !!s && (s.source === 'openstreetmap' || s.source === 'maps_scraper' || s.simulated === true);
+
+/* "Opções avançadas" aberta ou fechada, lembrada na sessão. useSyncExternalStore: o HTML do
+   servidor sai sempre fechado e o cliente aplica a escolha sem divergir na hidratação. */
+const ADVANCED_KEY = 'fareja.prospeccao.opcoes-avancadas';
+const advancedListeners = new Set<() => void>();
+let advancedFallback = false;
+function subscribeAdvanced(notify: () => void) {
+  advancedListeners.add(notify);
+  return () => {
+    advancedListeners.delete(notify);
+  };
+}
+function readAdvanced() {
+  try {
+    return sessionStorage.getItem(ADVANCED_KEY) === '1';
+  } catch {
+    return advancedFallback;
+  }
+}
+function setAdvanced(open: boolean) {
+  advancedFallback = open;
+  try {
+    sessionStorage.setItem(ADVANCED_KEY, open ? '1' : '0');
+  } catch {
+    /* armazenamento bloqueado: a escolha vale só nesta página */
+  }
+  advancedListeners.forEach((notify) => notify());
+}
+
+/** Estimativa da fonte paga (Places API), mostrada para confirmar antes de gastar. */
 function EstimateSummary({ estimate }: { estimate: ProspectingEstimate }) {
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-sm">
       <dt className="text-muted-foreground">Chamadas previstas</dt>
-      <dd className="tabular font-semibold">{estimate.calls_planned}</dd>
-      <dt className="text-muted-foreground">
-        {estimate.source === 'openstreetmap' ? 'Fonte' : 'SKU'}
-      </dt>
+      <dd className="tabular font-medium">{estimate.calls_planned}</dd>
+      <dt className="text-muted-foreground">SKU</dt>
       <dd>{estimate.sku}</dd>
       <dt className="text-muted-foreground">Custo estimado</dt>
       <dd>
-        {estimate.source === 'openstreetmap'
-          ? 'Sem custo (OpenStreetMap)'
-          : estimate.estimated_cost
-            ? `${new Intl.NumberFormat('pt-BR', { style: 'currency', currency: estimate.estimated_cost.currency }).format(estimate.estimated_cost.amount)} (tabela ${estimate.estimated_cost.price_table_version})`
-            : 'Tabela de preços não configurada pelo admin'}
+        {estimate.estimated_cost
+          ? `${new Intl.NumberFormat('pt-BR', { style: 'currency', currency: estimate.estimated_cost.currency }).format(estimate.estimated_cost.amount)} (tabela ${estimate.estimated_cost.price_table_version})`
+          : 'Tabela de preços não configurada pelo admin'}
       </dd>
       <dt className="text-muted-foreground">Saldo diário</dt>
       <dd>
@@ -71,26 +118,39 @@ function EstimateSummary({ estimate }: { estimate: ProspectingEstimate }) {
 }
 
 /**
- * SCR-010: busca em duas etapas. A estimativa não chama o Google; a execução (paga no
- * modo real) só fica disponível depois da estimativa e de uma confirmação explícita.
+ * SCR-010: Nicho + Cidade + "Buscar empresas"; raio, teto e opções da coleta ficam em "Opções
+ * avançadas". A estimativa vem sempre antes (o backend exige). Fonte sem custo executa logo em
+ * seguida; fonte paga (Places API) mostra a estimativa e só executa com confirmação explícita.
+ * Cota, intervalo, 1 por vez e bloqueio após captcha são decididos no backend; aqui só aparecem.
  */
 export function SearchPanel({
   onRunStarted,
   simulated = false,
+  sourceInfo = null,
 }: {
   /** Recebe também o pedido da estimativa (cidade, raio) — o run do contrato não o traz. */
   onRunStarted: (run: ProspectingRun, request: ProspectingSearchRequest) => void;
   /** A última execução veio da Places simulada do backend (empresas fictícias, sem custo). */
   simulated?: boolean;
+  /** Fonte configurada no servidor: em maps_scraper aparecem as opções da coleta e a cota. */
+  sourceInfo?: ProspectingSourceInfo | null;
 }) {
   const estimate = useEstimate();
+  const scraper = sourceInfo?.source === 'maps_scraper';
+  // A fonte é relida depois de cada execução; a cota da estimativa pode estar velha.
+  const quota = sourceInfo?.scraper_quota ?? estimate.data?.scraper_quota ?? null;
+  const quotaBlocked = scraper && quota ? quotaBlockReason(quota) : null;
+  const [scraperOpts, setScraperOpts] = useState<ScraperOptionsValue>(DEFAULT_SCRAPER_OPTIONS);
+  const advanced = useSyncExternalStore(subscribeAdvanced, readAdvanced, () => false);
   const runSearch = useRunSearch();
-  // Uma chave por estimativa confirmada: clique repetido não cria segunda execução.
+  // Uma chave por estimativa: clique repetido não cria segunda execução.
   const [runKey, setRunKey] = useState<string | null>(null);
   const {
     register,
     control,
     handleSubmit,
+    setValue,
+    setFocus,
     formState: { errors },
   } = useForm<SearchFormValues>({
     resolver: zodResolver(searchFormSchema),
@@ -102,31 +162,75 @@ export function SearchPanel({
     },
   });
 
-  const onEstimate = handleSubmit((values) => {
-    runSearch.reset();
-    setRunKey(newId());
-    estimate.mutate({
-      segment: values.segment,
-      city: values.city,
-      radius_m: values.radius_km * 1000,
-      max_calls: values.max_calls,
-    });
-  });
+  const segment = useWatch({ control, name: 'segment' });
+  const radiusKm = useWatch({ control, name: 'radius_km' });
+  // Quem decide se para na confirmação é a resposta da estimativa, não a fonte da tela.
+  const needsConfirm = !!estimate.data && !isFreeSource(estimate.data);
+  const busy = estimate.isPending || runSearch.isPending;
+
+  const startRun = (e: ProspectingEstimate, key: string) =>
+    runSearch.mutate(
+      { estimateId: e.estimate_id, key },
+      { onSuccess: (run) => onRunStarted(run, e.request) },
+    );
+
+  const onSubmit = handleSubmit(
+    (values) => {
+      runSearch.reset();
+      const key = newId();
+      setRunKey(key);
+      estimate.mutate(
+        {
+          segment: values.segment,
+          city: values.city,
+          radius_m: values.radius_km * 1000,
+          max_calls: values.max_calls,
+          // Só maps_scraper; as outras fontes não recebem os campos.
+          ...(scraper ? scraperOpts : {}),
+        },
+        {
+          onSuccess: (e) => {
+            if (isFreeSource(e)) startRun(e, key);
+          },
+        },
+      );
+    },
+    // Erro num campo recolhido: abre a seção e, se for o primeiro erro, leva o foco até ele
+    // (o foco automático do formulário não alcança campo escondido).
+    (errs) => {
+      if (!errs.radius_km && !errs.max_calls) return;
+      setAdvanced(true);
+      if (errs.max_calls && !errs.segment && !errs.city) setTimeout(() => setFocus('max_calls'));
+    },
+  );
 
   const onConfirm = () => {
-    if (!estimate.data || !runKey) return;
-    const { request } = estimate.data;
-    runSearch.mutate(
-      { estimateId: estimate.data.estimate_id, key: runKey },
-      { onSuccess: (run) => onRunStarted(run, request) },
-    );
+    if (estimate.data && runKey) startRun(estimate.data, runKey);
   };
 
+  const extras = [
+    scraperOpts.enrich_contacts && 'e-mails & redes',
+    scraperOpts.read_reviews && 'avaliações',
+  ].filter(Boolean);
+  const hint = !isFreeSource(sourceInfo)
+    ? 'Antes de executar, mostramos a estimativa de chamadas e custo para você confirmar'
+    : scraper
+      ? [
+          quota ? quotaSummary(quota) : 'Sem custo de API',
+          MODE_LABEL[scraperOpts.mode],
+          extras.length ? extras.join(' e ') : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : sourceInfo?.source === 'openstreetmap'
+        ? `Sem custo (OpenStreetMap) · raio de ${formatNumber(radiusKm)} km`
+        : 'Places simulada: empresas fictícias, sem custo';
+
   return (
-    <SectionCard title="Buscar empresas" icon={Filter} className="h-full">
-      <form onSubmit={onEstimate} noValidate className="flex flex-col gap-3">
+    <SectionCard title="Buscar empresas" className="h-full">
+      <form onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="segment">Segmento</Label>
+          <Label htmlFor="segment">Nicho</Label>
           <Controller
             control={control}
             name="segment"
@@ -142,7 +246,7 @@ export function SearchPanel({
             )}
           />
           <p id="segment-hint" className="text-xs text-muted-foreground">
-            Escolha um nicho sugerido ou digite qualquer outro.
+            Escolha um nicho sugerido ou digite qualquer outro
           </p>
           <FieldError id="segment-error" message={errors.segment?.message} />
         </div>
@@ -156,79 +260,113 @@ export function SearchPanel({
           />
           <FieldError id="city-error" message={errors.city?.message} />
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="radius">Raio de busca</Label>
-            <Controller
-              control={control}
-              name="radius_km"
-              render={({ field }) => (
-                <Select
-                  value={String(field.value)}
-                  onValueChange={(v) => field.onChange(Number(v))}
-                >
-                  <SelectTrigger id="radius" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {RADII.map((r) => (
-                      <SelectItem key={r} value={String(r)}>
-                        {r} km
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="max_calls">Teto de chamadas</Label>
-            <Input
-              id="max_calls"
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={21}
-              aria-invalid={!!errors.max_calls}
-              aria-describedby="max-calls-error"
-              {...register('max_calls', { valueAsNumber: true })}
-            />
-            <FieldError id="max-calls-error" message={errors.max_calls?.message} />
+
+        <Button
+          type="button"
+          variant="ghost"
+          className="self-start px-2"
+          aria-expanded={advanced}
+          aria-controls="search-advanced"
+          onClick={() => setAdvanced(!advanced)}
+        >
+          <ChevronDown
+            aria-hidden="true"
+            className={cn('transition-transform', advanced && 'rotate-180')}
+          />
+          Opções avançadas
+        </Button>
+        {/* hidden em vez de desmontar: os valores e as escolhas da coleta ficam ao recolher. */}
+        <div id="search-advanced" hidden={!advanced}>
+          <div className="flex flex-col gap-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="radius">Raio de busca</Label>
+                <Controller
+                  control={control}
+                  name="radius_km"
+                  render={({ field }) => (
+                    <Select
+                      value={String(field.value)}
+                      onValueChange={(v) => field.onChange(Number(v))}
+                    >
+                      <SelectTrigger id="radius" className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {RADII.map((r) => (
+                          <SelectItem key={r} value={String(r)}>
+                            {r} km
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="max_calls">Teto de chamadas</Label>
+                <Input
+                  id="max_calls"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={21}
+                  aria-invalid={!!errors.max_calls}
+                  aria-describedby="max-calls-error"
+                  {...register('max_calls', { valueAsNumber: true })}
+                />
+                <FieldError id="max-calls-error" message={errors.max_calls?.message} />
+              </div>
+            </div>
+            {scraper && (
+              <ScraperOptions
+                value={scraperOpts}
+                onChange={setScraperOpts}
+                segment={segment}
+                onPickNiche={(n) => setValue('segment', n, { shouldValidate: true })}
+                neighborhoodEnabled={quota?.neighborhood_mode_enabled ?? false}
+              />
+            )}
           </div>
         </div>
+
         <Button
           type="submit"
           size="lg"
-          variant={estimate.data ? 'outline' : 'default'}
-          disabled={estimate.isPending}
-          aria-describedby="search-hint"
+          variant={needsConfirm ? 'outline' : 'default'}
+          disabled={busy || !!quotaBlocked}
+          aria-describedby={quotaBlocked ? 'search-hint quota-block' : 'search-hint'}
         >
-          <ActionIcon icon={estimate.data ? Calculator : Search} busy={estimate.isPending} />
-          {estimate.data ? 'Refazer estimativa' : 'Buscar empresas'}
+          <ActionIcon icon={needsConfirm ? Calculator : Search} busy={busy} />
+          {needsConfirm ? 'Refazer estimativa' : 'Buscar empresas'}
         </Button>
         <p id="search-hint" className="text-xs text-muted-foreground">
-          Antes de executar, mostramos a estimativa de chamadas e custo para você confirmar.
+          {hint}
         </p>
+        {quotaBlocked && (
+          <p id="quota-block" role="note" className="rounded-md bg-tint-danger p-2 text-xs">
+            {quotaBlocked}
+          </p>
+        )}
+        {scraper && <p className="text-xs text-muted-foreground">{SCRAPER_TERMS_NOTICE}</p>}
       </form>
 
       <div aria-live="polite" className="mt-4 flex flex-col gap-3">
         {estimate.isError && (
           <p role="alert" className="rounded-md bg-tint-danger p-3 text-sm">
-            {describeError(estimate.error)}
+            {scraperErrorMessage(estimate.error)}
           </p>
         )}
-        {estimate.data && (
-          <div className="rounded-lg border border-border-strong bg-subtle p-3">
+        {needsConfirm && estimate.data && (
+          <div className="rounded-lg border border-border bg-subtle p-3">
             <p className="mb-2 text-sm font-semibold">Estimativa antes de executar</p>
             <EstimateSummary estimate={estimate.data} />
             <p className="mt-3 text-xs text-muted-foreground">
               {isMock()
                 ? 'Modo demonstração: nenhuma chamada real é feita e os resultados são fictícios.'
-                : estimate.data.source === 'openstreetmap'
-                  ? 'Fonte: OpenStreetMap (dados abertos, sem custo). O teto diário de chamadas continua valendo para não sobrecarregar a API pública.'
-                  : (estimate.data.simulated ?? simulated)
-                    ? 'O servidor está com a Places simulada: a execução gera empresas fictícias, sem chamar o Google e sem custo.'
-                    : 'Executar consome chamadas pagas da Places API dentro do teto acima.'}
+                : simulated
+                  ? 'O servidor está com a Places simulada: a execução gera empresas fictícias, sem chamar o Google e sem custo.'
+                  : 'Executar consome chamadas pagas da Places API dentro do teto acima.'}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button onClick={onConfirm} disabled={runSearch.isPending || runSearch.isSuccess}>
@@ -243,7 +381,7 @@ export function SearchPanel({
         )}
         {runSearch.isError && (
           <p role="alert" className="rounded-md bg-tint-danger p-3 text-sm">
-            {describeError(runSearch.error)}
+            {scraperErrorMessage(runSearch.error)}
           </p>
         )}
         {runSearch.isSuccess && (

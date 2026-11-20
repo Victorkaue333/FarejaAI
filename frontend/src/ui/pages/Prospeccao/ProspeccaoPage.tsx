@@ -1,19 +1,11 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { motion } from 'motion/react';
-import {
-  Building2,
-  CheckCircle2,
-  FlaskConical,
-  Flame,
-  Globe,
-  Layers,
-  MapPinned,
-  Users,
-} from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { CheckCircle2, FlaskConical, Flame, Globe, Layers, MapPinned, Users } from 'lucide-react';
 import { DataTable } from '@/components/app/data-table';
 import { InitialsAvatar } from '@/components/app/initials-avatar';
 import { KpiCard } from '@/components/app/kpi-card';
@@ -42,10 +34,19 @@ import { CompanyPanel } from '@/features/prospeccao/components/company-panel';
 import { DedupBanner, DedupTabs } from '@/features/prospeccao/components/dedup';
 import { SearchPanel } from '@/features/prospeccao/components/search-panel';
 import {
+  HuntHistory,
+  RankedLeadList,
+  SpotlightCard,
+} from '@/features/prospeccao/components/scraper-leads';
+import { ScraperTermsNotice } from '@/features/prospeccao/components/scraper-options';
+import { ScraperProgressPanel } from '@/features/prospeccao/components/scraper-progress';
+import {
   newId,
+  prospectingKeys,
   useCandidateDetails,
   useCandidates,
   useImportCandidates,
+  useProspectingSource,
   useResolveMatch,
   useRun,
   useSearches,
@@ -62,9 +63,15 @@ import {
   sortCandidates,
   type SortOrder,
 } from '@/features/prospeccao/lib/display';
+import {
+  scraperErrorMessage,
+  spotlightLead,
+  TEMPERATURE_STYLE,
+} from '@/features/prospeccao/lib/scraper';
 import type {
   CandidateView,
   LeadCandidate,
+  LeadTemperature,
   ProspectingRun,
   ProspectingSearchRequest,
 } from '@/lib/api/contracts';
@@ -77,6 +84,22 @@ import { Pagination } from './sections/pagination';
 import { hasMapsKey, MapArea } from './sections/MapArea';
 
 const ALL = '__all__';
+
+/** Filtro "Site" da caçada maps_scraper (a partir de `signals`). */
+const SITE_FILTERS = {
+  none: 'Sem site',
+  social: 'Só rede social',
+  own: 'Com site próprio',
+} as const;
+type SiteFilter = keyof typeof SITE_FILTERS;
+const siteKind = (c: LeadCandidate): SiteFilter | null =>
+  c.signals.has_website === false
+    ? 'none'
+    : c.signals.website_is_social_only
+      ? 'social'
+      : c.signals.has_website
+        ? 'own'
+        : null;
 const PAGE_SIZE = 10;
 
 const runStatusText: Record<ProspectingRun['status'], string> = {
@@ -90,7 +113,9 @@ const runStatusText: Record<ProspectingRun['status'], string> = {
 
 export function ProspeccaoPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const searches = useSearches();
+  const source = useProspectingSource();
   const [startedRunId, setStartedRunId] = useState<string | null>(null);
   // Pedido da busca iniciada nesta sessão; o run do contrato não traz cidade nem raio.
   const [request, setRequest] = useState<ProspectingSearchRequest | null>(null);
@@ -98,11 +123,31 @@ export function ProspeccaoPage() {
   const run = useRun(runId);
   const completed = run.data?.status === 'COMPLETED' || run.data?.status === 'BUDGET_EXCEEDED';
   const failed = run.data?.status === 'FAILED' || run.data?.status === 'CANCELLED';
+  const running = run.data?.status === 'QUEUED' || run.data?.status === 'RUNNING';
+  // Fonte do servidor (formulário, aviso, cota) x fonte da execução aberta (mapa, lista, painel).
+  const scraperServer = source.data?.source === 'maps_scraper';
+  const scraperRun = run.data?.source === 'maps_scraper';
 
   const [view, setView] = useState<CandidateView>('new');
-  const candidates = useCandidates(runId, view, completed);
+  // maps_scraper: a lista vale durante a coleta e é refeita a cada ~3 s (pinos chegando).
+  const candidates = useCandidates(runId, view, completed || scraperRun, scraperRun && running);
+  // Fim da coleta (pronta, falha ou bloqueio): o polling para; relê a lista final uma vez e a cota
+  // (busy, intervalo, bloqueio) mudou.
+  const ended = completed || failed;
+  useEffect(() => {
+    if (!scraperRun || !ended || !runId) return;
+    void queryClient.invalidateQueries({ queryKey: ['prospecting', 'candidates', runId] });
+    void queryClient.invalidateQueries({ queryKey: prospectingKeys.source });
+  }, [scraperRun, ended, runId, queryClient]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [openId, setOpenId] = useState<string | null>(null);
+  // Empresa escolhida (pino ou lista) continua destacada depois de fechar o painel; foco/hover da
+  // lista ranqueada destaca o pino sem abrir nada.
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  const openPanel = (id: string) => (setPickedId(id), setOpenId(id));
+  const [temp, setTempState] = useState<LeadTemperature | typeof ALL>(ALL);
+  const [site, setSiteState] = useState<SiteFilter | typeof ALL>(ALL);
   const [city, setCityState] = useState(ALL);
   const [niche, setNicheState] = useState(ALL);
   const [order, setOrderState] = useState<SortOrder>('score_desc');
@@ -110,6 +155,8 @@ export function ProspeccaoPage() {
   const setCity = (v: string) => (setCityState(v), setPage(1));
   const setNiche = (v: string) => (setNicheState(v), setPage(1));
   const setOrder = (v: SortOrder) => (setOrderState(v), setPage(1));
+  const setTemp = (v: LeadTemperature | typeof ALL) => (setTempState(v), setPage(1));
+  const setSite = (v: SiteFilter | typeof ALL) => (setSiteState(v), setPage(1));
   const [notice, setNotice] = useState<{
     kind: 'ok' | 'error';
     text: string;
@@ -118,15 +165,25 @@ export function ProspeccaoPage() {
 
   const importMutation = useImportCandidates(runId);
   const details = useCandidateDetails(runId);
+  const openRun = (id: string) => {
+    setStartedRunId(id);
+    setRequest(null);
+    setPickedId(null);
+    changeView('new');
+  };
   const resolve = useResolveMatch();
 
   const items = useMemo(() => candidates.data?.items ?? [], [candidates.data]);
   const filtered = useMemo(
     () =>
       items.filter(
-        (c) => (city === ALL || cityOf(c) === city) && (niche === ALL || nicheLabel(c) === niche),
+        (c) =>
+          (city === ALL || cityOf(c) === city) &&
+          (niche === ALL || nicheLabel(c) === niche) &&
+          (!scraperRun || temp === ALL || c.temperature === temp) &&
+          (!scraperRun || site === ALL || siteKind(c) === site),
       ),
-    [items, city, niche],
+    [items, city, niche, temp, site, scraperRun],
   );
   const sorted = useMemo(() => sortCandidates(filtered, order), [filtered, order]);
   const pageCount = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
@@ -147,6 +204,8 @@ export function ProspeccaoPage() {
     setSelected(new Set());
     setCityState(ALL);
     setNicheState(ALL);
+    setTempState(ALL);
+    setSiteState(ALL);
     setPage(1);
   };
 
@@ -194,7 +253,7 @@ export function ProspeccaoPage() {
         else next.add(id);
         return next;
       }),
-    open: (c: LeadCandidate) => setOpenId(c.place_id),
+    open: (c: LeadCandidate) => openPanel(c.place_id),
     importOne: (c: LeadCandidate) => void doImport([c.place_id]),
     converse: (c: LeadCandidate) => void converse(c),
     resolve: (c: LeadCandidate, decision: 'SAME' | 'DIFFERENT') =>
@@ -218,23 +277,34 @@ export function ProspeccaoPage() {
   const counts = candidates.data?.counts;
   const newItems = view === 'new' ? items : [];
 
+  // O histórico (GET /searches) traz o pedido; a execução recém-iniciada guarda o da estimativa.
+  // O contrato só garante `request` na lista; GET /searches/{id} pode não trazê-lo.
+  const runRequest =
+    run.data?.request ??
+    searches.data?.find((r) => r.id === runId)?.request ??
+    (request && startedRunId === run.data?.id ? request : null);
   const resultsDescription = !run.data
     ? 'Faça uma busca para ver empresas'
-    : request && startedRunId === run.data.id
-      ? `${formatNumber(run.data.candidates_count)} empresas em ${request.city} (raio de ${formatNumber(request.radius_m / 1000)} km)`
+    : runRequest
+      ? `${formatNumber(run.data.candidates_count)} empresas em ${runRequest.city} (raio de ${formatNumber(runRequest.radius_m / 1000)} km)`
       : `${formatNumber(run.data.candidates_count)} empresas nesta execução`;
+  const showScraper = scraperServer || scraperRun;
+  const spotlight = scraperRun ? spotlightLead(newItems) : null;
 
   return (
     <>
       <PageHeader
         title="Prospecção"
-        description="Encontre empresas, analise presença digital e envie para CRM ou Conversas"
+        description="Encontre empresas locais, veja o que falta na presença digital e envie as melhores para o CRM ou Conversas"
       />
+
+      {showScraper && <ScraperTermsNotice />}
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <div className="xl:col-span-4">
           <SearchPanel
             simulated={simulated}
+            sourceInfo={source.data}
             onRunStarted={(r, req) => {
               setStartedRunId(r.id);
               setRequest(req);
@@ -245,16 +315,68 @@ export function ProspeccaoPage() {
         <div className="flex min-w-0 xl:col-span-8">
           <MapArea
             candidates={placesBlocked ? [] : filtered}
-            selectedId={openId}
-            onSelect={setOpenId}
+            selectedId={hoverId ?? pickedId ?? openId}
+            onSelect={openPanel}
             osm={osm}
+            scraper={scraperRun}
+            fitKey={scraperRun ? `${runId}:${completed}` : undefined}
           />
         </div>
       </div>
 
-      {(run.data || simulated || osm) && (
+      {showScraper && (
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+          <SectionCard
+            title="Andamento da caçada"
+            description={
+              runRequest
+                ? `${runRequest.segment} · ${runRequest.city}`
+                : 'Acompanhe as etapas da coleta'
+            }
+            className="xl:col-span-5"
+          >
+            {scraperRun && run.data?.progress ? (
+              <ScraperProgressPanel
+                progress={run.data.progress}
+                request={runRequest ?? undefined}
+              />
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Nenhuma caçada no Google Maps aberta. Faça uma busca ou reabra uma caçada do
+                histórico.
+              </p>
+            )}
+            {scraperRun && run.data?.error && (
+              <p role="alert" className="mt-3 rounded-md bg-tint-danger p-2 text-sm">
+                {run.data.error}
+              </p>
+            )}
+          </SectionCard>
+          <div className="flex min-w-0 flex-col gap-4 xl:col-span-4">
+            <SpotlightCard lead={spotlight} onOpen={openPanel} />
+            <div className="rounded-xl border border-border bg-card p-5 shadow-card">
+              <RankedLeadList
+                candidates={scraperRun && !placesBlocked ? filtered : []}
+                selectedId={pickedId}
+                onHighlight={setHoverId}
+                onOpen={openPanel}
+              />
+            </div>
+          </div>
+          <div className="min-w-0 xl:col-span-3">
+            <HuntHistory
+              // a execução aberta vem do polling (status/contagem atuais); a lista só muda ao buscar
+              runs={(searches.data ?? []).map((r) => (r.id === run.data?.id ? run.data : r))}
+              currentId={runId}
+              onOpen={openRun}
+            />
+          </div>
+        </div>
+      )}
+
+      {((run.data && !scraperRun) || simulated || osm) && (
         <div className="flex flex-col gap-3">
-          {run.data && (
+          {run.data && !scraperRun && (
             // Sem total conhecido de antemão: status e contadores reais do run, sem porcentagem.
             <ProgressStatus
               label={runStatusText[run.data.status]}
@@ -341,7 +463,6 @@ export function ProspeccaoPage() {
       <SectionCard
         title="Resultados da busca"
         description={resultsDescription}
-        icon={Building2}
         bodyClassName="flex flex-col gap-3 px-0 pb-0"
       >
         <div className="flex flex-col gap-3 px-5">
@@ -409,6 +530,45 @@ export function ProspeccaoPage() {
                 </SelectContent>
               </Select>
             </div>
+            {scraperRun && (
+              <>
+                <div className="flex w-full flex-col gap-1 sm:w-44">
+                  <Label htmlFor="filter-temp">Temperatura</Label>
+                  <Select
+                    value={temp}
+                    onValueChange={(v) => setTemp(v as LeadTemperature | typeof ALL)}
+                  >
+                    <SelectTrigger id="filter-temp" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={ALL}>Todas</SelectItem>
+                      {(Object.keys(TEMPERATURE_STYLE) as LeadTemperature[]).map((t) => (
+                        <SelectItem key={t} value={t}>
+                          {TEMPERATURE_STYLE[t].label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex w-full flex-col gap-1 sm:w-44">
+                  <Label htmlFor="filter-site">Site</Label>
+                  <Select value={site} onValueChange={(v) => setSite(v as SiteFilter | typeof ALL)}>
+                    <SelectTrigger id="filter-site" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={ALL}>Com ou sem site</SelectItem>
+                      {(Object.keys(SITE_FILTERS) as SiteFilter[]).map((k) => (
+                        <SelectItem key={k} value={k}>
+                          {SITE_FILTERS[k]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </>
+            )}
             {view === 'new' && (
               <Button
                 className="w-full sm:ml-auto sm:w-auto"
@@ -449,11 +609,11 @@ export function ProspeccaoPage() {
         ) : !runId ? (
           <EmptyState
             title="Nenhuma busca ainda"
-            description="Preencha segmento, cidade e raio, confira a estimativa e execute."
+            description="Preencha segmento, cidade e raio, confira a estimativa e execute"
           />
         ) : run.isError ? (
           <ErrorState error={run.error} onRetry={() => void run.refetch()} />
-        ) : !completed ? (
+        ) : !completed && !(scraperRun && items.length > 0) ? (
           run.data && failed ? (
             <ErrorState
               title={runStatusText[run.data.status]}
@@ -475,7 +635,7 @@ export function ProspeccaoPage() {
                   ? 'Nenhuma empresa já prospectada nesta busca'
                   : 'Nada para revisar'
             }
-            description={items.length > 0 ? 'Ajuste os filtros de cidade e nicho.' : undefined}
+            description={items.length > 0 ? 'Ajuste os filtros' : undefined}
           />
         ) : (
           <motion.div key={view} {...fadeIn}>
@@ -525,7 +685,7 @@ export function ProspeccaoPage() {
                 />
                 {details.isError && (
                   <p role="alert" className="mt-3 rounded-md bg-tint-danger p-2 text-sm">
-                    {describeError(details.error)}
+                    {scraperErrorMessage(details.error)}
                   </p>
                 )}
               </div>

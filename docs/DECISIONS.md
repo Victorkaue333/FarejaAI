@@ -22,10 +22,11 @@
 | ADR-10 | Design System baseado na marca | Aceita (planejamento) |
 | ADR-11 | Templates licenciados e exportáveis | Aceita (planejamento) |
 | ADR-12 | Logs, idempotência e eventos | Proposta |
+| ADR-13 | Coleta via Google Maps (motor do Garimpo) como fonte opcional | Aceita (planejamento) — decisão do Victor, 2026-11-19, risco assumido; ratificação com Jhonata PENDENTE |
 
 Status possíveis: **Proposta**, **Aceita**, **Substituída** (indica a substituta) e **Rejeitada**. "Aceita (planejamento)" significa aceita por Victor para orientar o plano; a ratificação conjunta com Jhonata continua PENDENTE (CLAUDE.md, "Decisões fixas").
 
-As posições ADR-13 a ADR-80 vêm da estrutura-base e **não fazem parte do registro vigente** (as segundas ocorrências duplicadas de ADR-49 a ADR-52 foram renumeradas para ADR-77 a ADR-80): estão marcadas PENDENTE, sem decisão, apenas para preservar a numeração. Decisões novas devem reutilizar essas posições, em ordem, quando forem registradas.
+As posições ADR-14 a ADR-80 vêm da estrutura-base (ADR-13 foi a primeira reutilizada, em 2026-11-19) e **não fazem parte do registro vigente** (as segundas ocorrências duplicadas de ADR-49 a ADR-52 foram renumeradas para ADR-77 a ADR-80): estão marcadas PENDENTE, sem decisão, apenas para preservar a numeração. Decisões novas devem reutilizar essas posições, em ordem, quando forem registradas.
 
 Decisões em aberto sem ADR atribuída: workspace na raiz, provedor de identidade, gerador do cliente OpenAPI, embeddings, modelo do Ollama. Ver [plano-fundacao.md](spec/plano-fundacao.md).
 
@@ -334,30 +335,50 @@ Eventos apenas em memória (rejeitada: perde eventos em falha). Ferramenta exter
 FR-EVT-001 e FR-ANALYTICS-001 dependem desta decisão. Ferramenta de observabilidade é PENDENTE.
 
 
-## ADR-13 — Posição herdada: decisão a reavaliar
+## ADR-13 — Coleta via Google Maps (motor do Garimpo) como fonte opcional
 
-**PENDENTE (ADR-13):** posição legada sem decisão do Fareja.AI; numeração reservada.
+**Status:** Aceita para planejamento — 2026-11-19, por Victor (dono), com o risco assumido por ele. Ratificação conjunta com Jhonata: PENDENTE. A Places API oficial (ADR-04) continua sendo o alvo de produto.
 
 
 ### Contexto
 
-PENDENTE — ADR-13, contexto: sem conteúdo.
+A Places API é paga e o OpenStreetMap (FR-PROS-007) não traz nota, avaliações nem telefone de muitas empresas. O projeto Garimpo vendoriza o google-maps-scraper-kit (MIT, de Mahan; commit `15dd80b`), que coleta do Google Maps com um Chrome sem janela e expõe uma API de jobs (desenho herdado do gosom/google-maps-scraper). Essa coleta é automatizada e **não oficial**: pode violar os termos de serviço do Google e o IP pode ser bloqueado.
 
 
 ### Decisão
 
-PENDENTE — ADR-13, decisão: sem conteúdo.
+Importar do Garimpo **só o motor de coleta** e as ideias visuais do radar, como fonte opcional `PLACES_PROVIDER=maps_scraper` (FR-PROS-008):
+
+- O motor fica no serviço local `backend/gateways/maps-scraper`, fora do backend, como o gateway do WhatsApp (ADR-07).
+  - Só a API de jobs fica ligada, com token interno obrigatório.
+  - A porta fica só em localhost ou na rede interna. A imagem Docker sai no perfil `scraper`.
+- O conteúdo coletado segue a **mesma retenção do conteúdo Google**. Ele não é tratado como dado próprio; o `place_id` persiste.
+- O volume é contido por configuração. Os padrões são conservadores:
+  - 6 buscas por dia por organização;
+  - 40 resultados por busca;
+  - 5 minutos entre buscas, uma busca por vez;
+  - modo bairro a bairro desligado.
+- Ao primeiro captcha ou bloqueio, a busca para e as novas buscas ficam pausadas por algumas horas.
+- A UI avisa: "Fonte: Google Maps (coleta automatizada, não oficial) — use com moderação; pode violar os termos do Google".
 
 
 ### Alternativas consideradas
 
-PENDENTE — ADR-13, alternativas consideradas: sem conteúdo.
+- **Trazer o Garimpo inteiro.** Rejeitada:
+  - o sonar, as mensagens e a fila de disparo duplicam campanhas e conversas, que têm consentimento e handoff;
+  - o WhatsApp do Garimpo (gowa/Evolution) conflita com o ADR-07;
+  - o `claude`/diag_ai é LLM em nuvem, proibido pelo ADR-05;
+  - a atualização via git pull e a publicação rsync ficam fora do controle de versão do Fareja.
+- **Só Places API ou OSM.** Mantidas como padrão. Esta fonte é opcional e precisa ser ligada no `.env`.
 
 
 ### Consequências
 
-PENDENTE — ADR-13, consequências: sem conteúdo.
-
+- Risco jurídico e operacional assumido pelo dono: possível violação dos termos do Google e bloqueio de IP.
+- Nenhum teste faz scraping real.
+- Alterações no motor são registradas no `NOTICE` do serviço.
+- Aumentar os limites exige nova decisão explícita.
+- Se a ratificação com Jhonata recusar a fonte, basta voltar `PLACES_PROVIDER` para `google`/`osm`: os dados coletados já vencem pela retenção.
 
 ## ADR-14 — Posição herdada: decisão a reavaliar
 

@@ -144,6 +144,100 @@ export function scoreV1({ details: d, signals: s }: ScoreInput) {
   return { score, breakdown, rulesVersion: RULES_VERSION };
 }
 
+// --- score-site-v1 (maps_scraper, FR-PROS-008) ---
+
+export const SITE_RULES_VERSION = 'score-site-v1';
+export type Temperature = 'hot' | 'warm' | 'cold';
+export const HOT_MIN = 70;
+export const WARM_MIN = 45;
+
+/**
+ * Nichos de ticket mais alto (mesma lista do grupo "Ticket mais alto" de
+ * frontend/src/features/prospeccao/lib/niches.ts; o teste confere a paridade lendo o arquivo).
+ */
+const HIGH_TICKET = [
+  /odonto|dentist|ortodont|implante/,
+  /estetica|harmonizacao/,
+  /clinica|medic|consultorio/,
+  /fisioterap/,
+  /psicolog|psicoterap/,
+  /advoca|advogad|juridic/,
+  /contab|contador/,
+  /imobiliari|corretor de imove/,
+  /arquitet/,
+  /interiores/,
+  /solar|fotovoltaic/,
+  /construtora|incorporadora/,
+  /reforma|marcenari/,
+  /oficina|mecanic|auto ?center/,
+  /funilari|pintura automotiva/,
+  /pilates|academia/,
+  /escola|curso/,
+  /buffet|eventos|festas/,
+  /pousada|hotel/,
+  /veterinari/,
+  /pet ?shop/,
+];
+export const isHighTicketNiche = (segment: string | null | undefined) =>
+  HIGH_TICKET.some((r) => r.test(foldText(segment ?? '')));
+
+export const temperatureOf = (score: number): Temperature =>
+  score >= HOT_MIN ? 'hot' : score >= WARM_MIN ? 'warm' : 'cold';
+
+export interface SiteScoreInput {
+  segment: string;
+  websiteUri: string | null;
+  websiteIsSocialOnly: boolean;
+  websiteReachable: boolean | null;
+  rating: number | null;
+  userRatingCount: number | null;
+  phone: string | null;
+  businessStatus: string | null;
+}
+
+/**
+ * Score para vender site (0-100) e temperatura: quente ≥ 70, morno ≥ 45, frio < 45. Quem não tem site (ou só
+ * tem rede social) e está ativo (avaliações, nota, telefone) num nicho de ticket alto é o melhor alvo. Empresa
+ * fechada = 0. Motivos em texto no mesmo formato do score-v1 (rule, points, reason).
+ */
+export function scoreSiteV1(i: SiteScoreInput) {
+  const b: ScoreRule[] = [];
+  if (!i.websiteUri) b.push({ rule: 'NO_WEBSITE', points: 50, reason: 'sem site: precisa de um' });
+  else if (i.websiteIsSocialOnly)
+    b.push({ rule: 'SOCIAL_ONLY', points: 40, reason: 'só rede social no lugar do site' });
+  else if (i.websiteReachable === false) b.push({ rule: 'WEBSITE_DOWN', points: 25, reason: 'site não responde' });
+  else b.push({ rule: 'HAS_WEBSITE', points: 0, reason: 'já tem site próprio' });
+  const reviews = i.userRatingCount;
+  if (reviews === null) b.push({ rule: 'REVIEWS', points: 0, reason: 'avaliações: sem dado na fonte' });
+  else if (reviews >= 50)
+    b.push({ rule: 'REVIEWS_HIGH', points: 15, reason: `${reviews} avaliações (≥ 50): empresa ativa` });
+  else if (reviews >= 10) b.push({ rule: 'REVIEWS_MEDIUM', points: 8, reason: `${reviews} avaliações (≥ 10)` });
+  else b.push({ rule: 'REVIEWS', points: 0, reason: `${reviews} avaliações (< 10)` });
+  b.push({
+    rule: 'RATING_GOOD',
+    points: i.rating !== null && i.rating >= 4 ? 10 : 0,
+    reason: i.rating === null ? 'nota: sem dado na fonte' : `nota ${i.rating} (meta ≥ 4,0)`,
+  });
+  const phone = Boolean(i.phone?.trim());
+  b.push({ rule: 'HAS_PHONE', points: phone ? 10 : 0, reason: phone ? 'telefone para contato' : 'sem telefone' });
+  const high = isHighTicketNiche(i.segment);
+  b.push({
+    rule: 'HIGH_TICKET_NICHE',
+    points: high ? 15 : 0,
+    reason: high ? 'nicho de ticket mais alto' : 'nicho fora da lista de ticket alto',
+  });
+  const closed = /^CLOSED/.test(i.businessStatus ?? '');
+  if (closed) b.push({ rule: 'CLOSED', points: -100, reason: 'empresa fechada no Google Maps' });
+  const score = Math.max(
+    0,
+    Math.min(
+      100,
+      b.reduce((sum, r) => sum + r.points, 0),
+    ),
+  );
+  return { score, breakdown: b, rulesVersion: SITE_RULES_VERSION, temperature: temperatureOf(score) };
+}
+
 // --- identidade (FR-LEAD-005) ---
 
 export interface MatchCandidates<T> {

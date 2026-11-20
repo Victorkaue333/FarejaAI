@@ -2,6 +2,7 @@ import { AtSign, Globe, HelpCircle, TriangleAlert, XCircle, type LucideIcon } fr
 import type { Tone } from '@/components/app/status-badge';
 import type { LeadCandidate } from '@/lib/api/contracts';
 import { candidateView } from './eligibility';
+import { TEMPERATURE_STYLE } from './scraper';
 
 const NICHES: Record<string, string> = {
   barber_shop: 'Barbearia',
@@ -52,7 +53,8 @@ const NICHES: Record<string, string> = {
 // Tipos genéricos da Places que não dizem o nicho.
 const GENERIC_TYPES = new Set(['point_of_interest', 'establishment']);
 
-export const nicheLabel = (c: Pick<LeadCandidate, 'types'>) => {
+export const nicheLabel = (c: Pick<LeadCandidate, 'types' | 'extras'>) => {
+  if (c.extras?.category) return c.extras.category; // maps_scraper: categoria do próprio Maps
   const type = c.types?.find((t) => !GENERIC_TYPES.has(t));
   return type ? (NICHES[type] ?? type.replaceAll('_', ' ')) : 'Sem categoria';
 };
@@ -143,6 +145,19 @@ export const MARKER_STYLE: Record<MapMarkerKind, { label: string; className: str
   previous: { label: 'Já prospectada', className: 'bg-subtle text-foreground' },
   other: { label: 'Outras', className: 'bg-card text-foreground' },
 };
+
+/**
+ * Pino do mapa: empresas do maps_scraper usam a temperatura (cor + forma + rótulo); as demais fontes
+ * seguem MARKER_STYLE. Já prospectada vence a temperatura (não é lead novo).
+ */
+export function markerStyle(c: LeadCandidate): { label: string; className: string } {
+  const kind = mapMarkerKind(c);
+  if (c.temperature && kind !== 'previous') {
+    const t = TEMPERATURE_STYLE[c.temperature];
+    return { label: t.label, className: t.pin };
+  }
+  return { ...MARKER_STYLE[kind], className: `rounded-full ${MARKER_STYLE[kind].className}` };
+}
 
 export const SORT_ORDERS = {
   score_desc: 'Maior potencial',

@@ -1,0 +1,6 @@
+# Dados do motor (jobs, resultados raspados, perfis do Chrome, Chrome baixado): nunca versionar.
+.engine/
+.venv/
+.pytest_cache/
+__pycache__/
+.env

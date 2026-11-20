@@ -6,23 +6,62 @@ import type {
   ProspectingEstimate,
   ProspectingRun,
   ProspectingSearchRequest,
+  ProspectingSourceInfo,
 } from '@/lib/api/contracts';
 import { mockDelay, mockProblem } from '@/lib/api/mock';
 import { routeNotInContract } from '@/lib/api/pending';
 import type { Page } from '@/lib/api/provisional';
-import { isMock } from '@/lib/env';
+import { isMock, MOCK_PROSPECTING_SOURCE } from '@/lib/env';
 import { mockLeads } from '@/features/crm/mocks/leads';
 import { cityOf, nicheLabel } from '../lib/display';
 import { candidateView } from '../lib/eligibility';
+import {
+  advanceScraperRun,
+  buildScraperEstimate,
+  scraperAllCandidates,
+  scraperHistory,
+  scraperLiveCandidates,
+  scraperQuotaSeed,
+} from '../mocks/maps-scraper';
 import { buildMockEstimate, mockCandidates, mockRun, MOCK_RUN_ID } from '../mocks/prospecting';
+
+// Cenário maps_scraper do mock (env NEXT_PUBLIC_MOCK_PROSPECTING_SOURCE); o padrão segue o da Places.
+const scraperMock = MOCK_PROSPECTING_SOURCE === 'maps_scraper';
+const history = scraperMock ? scraperHistory() : [];
 
 // Estado em memória do mock (importações e decisões de revisão persistem na aba).
 const store = {
-  candidates: structuredClone(mockCandidates),
-  runs: [structuredClone(mockRun)],
+  candidates: structuredClone(scraperMock ? scraperAllCandidates : mockCandidates),
+  runs: scraperMock ? history.map((h) => h.run) : [structuredClone(mockRun)],
   polls: new Map<string, number>(),
   importKeys: new Map<string, { created: number; duplicates: number }>(),
+  /** maps_scraper: empresas de cada caçada (as outras execuções do mock compartilham o conjunto). */
+  runPlaces: new Map(history.map((h) => [h.run.id, h.placeIds])),
+  estimates: new Map<string, ProspectingSearchRequest>(),
+  quota: structuredClone(scraperQuotaSeed),
 };
+
+/** GET /v1/prospecting/source — fonte configurada no servidor, antes de qualquer estimativa. */
+export function getProspectingSource(): Promise<ProspectingSourceInfo> {
+  if (!isMock()) return apiFetch<ProspectingSourceInfo>('/v1/prospecting/source');
+  return mockDelay(() =>
+    scraperMock
+      ? { source: 'maps_scraper', simulated: false, scraper_quota: store.quota }
+      : { source: 'google_places', simulated: false, scraper_quota: null },
+  );
+}
+
+/** Mesmas travas de contenção do servidor, para o mock exercitar as mensagens de erro. */
+function checkScraperQuota(request: ProspectingSearchRequest) {
+  const q = store.quota;
+  const future = (at: string | null) => !!at && new Date(at).getTime() > Date.now();
+  if (request.mode === 'neighborhoods' && !q.neighborhood_mode_enabled)
+    mockProblem(422, 'NEIGHBORHOOD_MODE_DISABLED', 'Modo bairro a bairro desligado');
+  if (future(q.blocked_until)) mockProblem(503, 'SCRAPER_BLOCKED', 'Coleta bloqueada');
+  if (q.busy) mockProblem(409, 'SCRAPER_BUSY', 'Já há uma busca em andamento');
+  if (q.searches_left_today <= 0) mockProblem(429, 'SCRAPER_DAILY_LIMIT', 'Limite diário');
+  if (future(q.next_allowed_at)) mockProblem(429, 'SCRAPER_INTERVAL', 'Intervalo mínimo');
+}
 
 /** GET /v1/prospecting/searches — última execução para abrir a página com resultados. */
 export async function listSearches(): Promise<ProspectingRun[]> {
@@ -32,7 +71,15 @@ export async function listSearches(): Promise<ProspectingRun[]> {
 }
 
 /** POST /v1/prospecting/estimates — sem chamada ao Google (FR-PROS-002). */
-export function estimateSearch(request: ProspectingSearchRequest): Promise<ProspectingEstimate> {
+export async function estimateSearch(
+  request: ProspectingSearchRequest,
+): Promise<ProspectingEstimate> {
+  if (isMock() && scraperMock) {
+    checkScraperQuota(request);
+    const estimate = buildScraperEstimate(request, store.quota);
+    store.estimates.set(estimate.estimate_id, estimate.request);
+    return mockDelay(estimate, 500);
+  }
   if (isMock()) return mockDelay(buildMockEstimate(request), 500);
   return apiFetch<ProspectingEstimate>('/v1/prospecting/estimates', {
     method: 'POST',
@@ -51,6 +98,37 @@ export async function runSearch(
       body: { estimate_id: estimateId },
       idempotencyKey,
     });
+  }
+  if (scraperMock) {
+    const request = store.estimates.get(estimateId);
+    if (!request) return mockProblem(410, 'ESTIMATE_EXPIRED', 'Estimativa expirada');
+    checkScraperQuota(request);
+    const now = Date.now();
+    store.quota = {
+      ...store.quota,
+      busy: true,
+      searches_left_today: store.quota.searches_left_today - 1,
+      next_allowed_at: new Date(now + store.quota.min_interval_minutes * 60_000).toISOString(),
+    };
+    const run: ProspectingRun = {
+      id: crypto.randomUUID(),
+      estimate_id: estimateId,
+      status: 'QUEUED',
+      calls_made: 0,
+      candidates_count: 0,
+      source: 'maps_scraper',
+      error: null,
+      created_at: new Date(now).toISOString(),
+      finished_at: null,
+      request,
+      progress: { stage: 'queued', percent: 0, places: 0, log: [] },
+    };
+    store.runs.unshift(run);
+    store.runPlaces.set(
+      run.id,
+      scraperLiveCandidates.map((c) => c.place_id),
+    );
+    return mockDelay(run, 400);
   }
   const run: ProspectingRun = {
     ...structuredClone(mockRun),
@@ -73,6 +151,13 @@ export async function getSearch(runId: string): Promise<ProspectingRun> {
   if (!run) return mockProblem(404, 'SEARCH_NOT_FOUND', 'Busca não encontrada');
   const polls = (store.polls.get(runId) ?? 0) + 1;
   store.polls.set(runId, polls);
+  if (run.source === 'maps_scraper') {
+    if (run.status === 'QUEUED' || run.status === 'RUNNING') {
+      advanceScraperRun(run, polls);
+      if (run.progress?.stage === 'done') store.quota = { ...store.quota, busy: false };
+    }
+    return mockDelay(run, 300);
+  }
   if (run.status !== 'COMPLETED') {
     run.status = polls >= 2 ? 'COMPLETED' : 'RUNNING';
     if (run.status === 'COMPLETED') {
@@ -84,14 +169,24 @@ export async function getSearch(runId: string): Promise<ProspectingRun> {
   return mockDelay(run, 300);
 }
 
-function mockCounts(): CandidatesPage['counts'] {
+/** Empresas da execução: maps_scraper revela só as que a coleta já achou (pinos chegando ao vivo). */
+function runCandidates(runId: string): LeadCandidate[] {
+  const ids = store.runPlaces.get(runId);
+  if (!ids) return store.candidates;
+  const run = store.runs.find((r) => r.id === runId);
+  const live = run && (run.status === 'QUEUED' || run.status === 'RUNNING');
+  const visible = live ? ids.slice(0, run.progress?.places ?? 0) : ids;
+  return store.candidates.filter((c) => visible.includes(c.place_id));
+}
+
+function mockCounts(list: LeadCandidate[]): CandidatesPage['counts'] {
   const counts = {
     new: 0,
     previous: 0,
     uncertain: 0,
     previous_by_reason: {} as Record<string, number>,
   };
-  for (const c of store.candidates) {
+  for (const c of list) {
     const view = candidateView(c);
     counts[view] += 1;
     if (view === 'previous' && c.exclusion_reason) {
@@ -109,12 +204,15 @@ export function listCandidates(runId: string, view: CandidateView): Promise<Cand
       query: { view },
     });
   }
-  void runId; // o mock usa o mesmo conjunto fictício para qualquer execução
-  return mockDelay(() => ({
-    items: store.candidates.filter((c) => candidateView(c) === view),
-    counts: mockCounts(),
-    next_cursor: null,
-  }));
+  // Fora do cenário maps_scraper o mock usa o mesmo conjunto fictício para qualquer execução.
+  return mockDelay(() => {
+    const list = runCandidates(runId);
+    return {
+      items: list.filter((c) => candidateView(c) === view),
+      counts: mockCounts(list),
+      next_cursor: null,
+    };
+  });
 }
 
 /** POST /v1/prospecting/candidates/{placeId}/details — Place Details sob demanda (FR-PROS-005). */
@@ -133,6 +231,8 @@ export async function fetchCandidateDetails(
   }
   const c = store.candidates.find((x) => x.place_id === placeId);
   if (!c) return mockProblem(404, 'CANDIDATE_NOT_FOUND', 'Empresa não encontrada');
+  if (c.source === 'maps_scraper' && !c.details)
+    return mockProblem(409, 'SCRAPER_REFETCH_REQUIRED', 'Refaça a busca');
   if (!c.details) {
     c.details = {
       website_uri: null,

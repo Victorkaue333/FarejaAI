@@ -441,6 +441,22 @@ export class OsmPlacesClient implements PlacesClient {
     return found ?? null;
   }
 
+  /** Nomes de bairros (place=suburb|neighbourhood|quarter) no raio; usado pelo modo "bairro a bairro" do maps_scraper. */
+  async neighborhoods(center: LatLng, radiusM: number, limit: number): Promise<string[]> {
+    const q =
+      `[out:json][timeout:25];\nnode["place"~"^(suburb|neighbourhood|quarter)$"]["name"]` +
+      `(around:${Math.round(radiusM)},${center.lat},${center.lng});\nout tags ${Math.max(1, limit * 3)};`;
+    const data = await this.request('Overpass', this.overpassUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ data: q }).toString(),
+    });
+    const names = (Array.isArray(data?.elements) ? data.elements : [])
+      .map((e: { tags?: Record<string, string> }) => e.tags?.name?.trim())
+      .filter((n: unknown): n is string => typeof n === 'string' && n.length > 1 && n.length <= 80);
+    return [...new Set<string>(names)].slice(0, limit);
+  }
+
   private async overpass(query: string): Promise<PlaceDetails[]> {
     const data = await this.request('Overpass', this.overpassUrl, {
       method: 'POST',
