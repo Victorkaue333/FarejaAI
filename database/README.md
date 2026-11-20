@@ -191,6 +191,11 @@ na forma que o Postgres normaliza (ex.: `= ANY (ARRAY[...])`), senão o migrate 
 | ai (3) | ai_runs, knowledge_documents, training_scenarios | FR-AI-002..005, FR-CAMP-002 |
 | studio (2) | template_catalog, client_sites | FR-STUDIO-002 |
 
+Documentos comerciais (migration aditiva `20261119100200_documents`, FR-ADMIN-004, FR-CRM-004/005): `core.organization_brands`
+(marca e logo em `bytea`, até 1 MB, PNG/JPEG), `crm.document_sequences` (contador `PROP`/`CONT` por organização e ano),
+`crm.contracts` e `crm.contract_versions` (PDF emitido + `pdf_sha256`), mais `number`/`details`/`sent_at` nulos em `crm.proposals`
+(único `(organization_id, number)`). Triggers: `contract_versions` sem UPDATE/DELETE; contrato com `current_version > 0` não é apagado.
+
 Fora desta migration (Pós-MVP ou sem requisito): `core.webhook_endpoints`, `messaging.push_subscriptions`,
 `studio.site_exports`, `studio.media_assets`, `studio.deployments`.
 

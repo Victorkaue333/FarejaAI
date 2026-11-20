@@ -29,6 +29,7 @@ import type { Activity, Lead, Opportunity } from '@/lib/api/provisional';
 import { formatBRL, formatDateTime, formatRelative } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { MoveMenu } from './MoveMenu';
+import { LeadDocuments } from './LeadDocuments';
 import { NameReview, NameReviewBadge } from './NameReview';
 import { ProposalForm } from './ProposalForm';
 
@@ -173,7 +174,7 @@ export function LeadDrawer({
                 {opportunity ? (
                   <>
                     <p className="mt-1 text-muted-foreground">{opportunity.title}</p>
-                    <p className="tabular mt-2 text-2xl font-semibold">
+                    <p className="tabular mt-2 text-xl font-medium">
                       {opportunity.value_amount
                         ? formatBRL(opportunity.value_amount)
                         : 'Sem proposta'}
@@ -182,7 +183,7 @@ export function LeadDrawer({
                       Valor sempre informado por uma pessoa; a IA não define preço (FR-CRM-003).
                     </p>
                     {opportunity.next_action && (
-                      <p className="mt-2 flex items-center gap-1.5">
+                      <p className="mt-2 flex items-center gap-2">
                         <CalendarClock className="size-4" aria-hidden="true" />
                         {opportunity.next_action.label} ·{' '}
                         {formatDateTime(opportunity.next_action.due_at)}
@@ -191,7 +192,7 @@ export function LeadDrawer({
                   </>
                 ) : (
                   <p className="mt-1 text-muted-foreground">
-                    Ainda sem oportunidade aberta para este lead.
+                    Ainda sem oportunidade aberta para este lead
                   </p>
                 )}
                 {['REPLIED', 'INTERESTED', 'PROPOSAL'].includes(lead.status) && (
@@ -203,6 +204,8 @@ export function LeadDrawer({
                   />
                 )}
               </section>
+
+              <LeadDocuments lead={lead} />
 
               <section
                 aria-labelledby="score-title-crm"

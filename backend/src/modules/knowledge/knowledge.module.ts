@@ -19,7 +19,7 @@ const COLLECTIONS = [
   'business_knowledge',
 ] as const;
 
-const CreateBody = z.object({
+export const CreateBody = z.object({
   /** Mesma chave = nova versão do mesmo documento. */
   document_key: z
     .string()
@@ -105,22 +105,27 @@ export class KnowledgeService {
       return d;
     });
 
+    return docView(await this.index(doc, b.collection));
+  }
+
+  /** Indexa (ou reindexa) uma versão já gravada; falha fica FAILED, o documento continua. */
+  async index(doc: KnowledgeDocument, collection?: (typeof COLLECTIONS)[number]) {
     const run = this.indexing.then(() =>
       this.ai.indexDocuments({
-        organization_id: actor.organizationId,
+        organization_id: doc.organizationId,
         documents: [
           {
             document_id: doc.id,
             version: doc.version,
             kind: doc.kind.toLowerCase(),
-            ...(b.collection ? { collection: b.collection } : {}),
+            ...(collection ? { collection } : {}),
             text: doc.body,
           },
         ],
       }),
     );
     this.indexing = run.catch(() => undefined);
-    const updated = await run.then(
+    return run.then(
       (r) =>
         this.db.knowledgeDocument.update({
           where: { id: doc.id },
@@ -131,7 +136,6 @@ export class KnowledgeService {
         return this.db.knowledgeDocument.update({ where: { id: doc.id }, data: { indexStatus: 'FAILED' } });
       },
     );
-    return docView(updated);
   }
 }
 
@@ -151,5 +155,5 @@ export class KnowledgeController {
   }
 }
 
-@Module({ controllers: [KnowledgeController], providers: [KnowledgeService] })
+@Module({ controllers: [KnowledgeController], providers: [KnowledgeService], exports: [KnowledgeService] })
 export class KnowledgeModule {}

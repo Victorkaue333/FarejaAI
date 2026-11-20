@@ -148,11 +148,11 @@ function CRMContent() {
           <button
             type="button"
             onClick={() => setOpenLead(info.row.original.id)}
-            className="flex items-center gap-2.5 text-left"
+            className="flex items-center gap-3 text-left"
           >
             <InitialsAvatar name={info.getValue()} className="size-8" />
             <span>
-              <span className="block font-semibold hover:underline">{info.getValue()}</span>
+              <span className="block font-medium hover:underline">{info.getValue()}</span>
               <IdentityHint
                 source={info.row.original.identity_source}
                 simulated={info.row.original.contact_simulated}
@@ -230,11 +230,11 @@ function CRMContent() {
           <button
             type="button"
             onClick={() => setOpenLead(info.row.original.lead_id)}
-            className="flex items-center gap-2.5 text-left"
+            className="flex items-center gap-3 text-left"
           >
             <InitialsAvatar name={info.row.original.lead.company_name} className="size-8" />
             <span>
-              <span className="block font-semibold hover:underline">
+              <span className="block font-medium hover:underline">
                 {info.row.original.lead.company_name}
               </span>
               <span className="block text-xs text-muted-foreground">
@@ -263,7 +263,7 @@ function CRMContent() {
         cell: (info) => {
           const v = info.getValue();
           return v ? (
-            <span className="tabular font-semibold">{formatBRL(v)}</span>
+            <span className="tabular font-medium">{formatBRL(v)}</span>
           ) : (
             <span className="text-muted-foreground">sem proposta</span>
           );

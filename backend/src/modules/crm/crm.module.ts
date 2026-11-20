@@ -350,5 +350,5 @@ export class CrmController {
   }
 }
 
-@Module({ imports: [LeadsModule], controllers: [CrmController], providers: [CrmService] })
+@Module({ imports: [LeadsModule], controllers: [CrmController], providers: [CrmService], exports: [CrmService] })
 export class CrmModule {}

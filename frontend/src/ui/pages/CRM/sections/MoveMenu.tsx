@@ -98,7 +98,7 @@ export function MoveMenu({
               O motivo é obrigatório e fica no histórico do lead.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-2">
             <Label htmlFor={`lost-${lead.id}`}>Motivo</Label>
             <Textarea
               id={`lost-${lead.id}`}

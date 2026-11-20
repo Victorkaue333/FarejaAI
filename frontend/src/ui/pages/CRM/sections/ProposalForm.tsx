@@ -94,7 +94,7 @@ export function ProposalForm({
         ) : mutation.isSuccess ? (
           <p>Proposta registrada. Agora o lead pode ir para Proposta.</p>
         ) : (
-          <p className="text-muted-foreground">Exigido antes de mover o lead para Proposta.</p>
+          <p className="text-muted-foreground">Exigido antes de mover o lead para Proposta</p>
         )}
       </div>
     </form>

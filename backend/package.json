@@ -13,6 +13,7 @@
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/main.js",
     "start:worker": "node dist/worker.js",
+    "seed:comercial": "tsc -p tsconfig.build.json && node --env-file-if-exists=../.env dist/scripts/seed-comercial.js",
     "db:generate": "pnpm --dir ../database run generate",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -32,6 +33,7 @@
     "bullmq": "6.7.7",
     "cookie-parser": "1.4.7",
     "ioredis": "5.11.1",
+    "pdfmake": "0.3.13",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
     "zod": "4.6.7"

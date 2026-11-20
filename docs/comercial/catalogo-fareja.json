@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "services": [
+    {
+      "service_id": "landing-page",
+      "name": "Landing Page",
+      "aliases": ["landing page", "página única", "one page", "página de vendas"],
+      "price_text": "R$ 897",
+      "lead_time_text": "5 dias úteis após receber o material"
+    },
+    {
+      "service_id": "site-profissional",
+      "name": "Site Profissional (até 5 páginas)",
+      "aliases": ["site institucional", "site profissional", "site", "site completo básico"],
+      "price_text": "R$ 1.497",
+      "lead_time_text": "10 dias úteis após receber o material"
+    },
+    {
+      "service_id": "site-completo",
+      "name": "Site Completo (até 8 páginas, agendamento ou orçamento online)",
+      "aliases": ["site com agendamento", "site com orçamento", "site completo", "portfólio", "blog"],
+      "price_text": "R$ 1.997",
+      "lead_time_text": "15 dias úteis após receber o material"
+    },
+    {
+      "service_id": "manutencao-mensal",
+      "name": "Manutenção mensal (hospedagem, segurança e 2 alterações/mês)",
+      "aliases": ["manutenção", "hospedagem", "mensalidade"],
+      "price_text": "R$ 89 por mês",
+      "lead_time_text": "contínuo"
+    },
+    {
+      "service_id": "google-meu-negocio",
+      "name": "Otimização do Google Meu Negócio",
+      "aliases": ["google meu negócio", "google maps", "perfil da empresa no google", "google business"],
+      "price_text": "R$ 297",
+      "lead_time_text": "3 dias úteis"
+    }
+  ],
+  "free_offers": [
+    { "description": "1 mês de manutenção incluso no Site Completo" }
+  ]
+}

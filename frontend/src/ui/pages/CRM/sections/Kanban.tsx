@@ -60,7 +60,7 @@ export function Kanban({
 
   return (
     <div className="relative -mx-1 overflow-x-auto px-1 pb-2">
-      <div className="grid min-w-[920px] grid-cols-5 gap-2.5">
+      <div className="grid min-w-[920px] grid-cols-5 gap-3">
         {KANBAN_COLUMNS.map((col) => {
           const cards = leads.filter((l) => col.statuses.includes(l.status));
           const total = cards.reduce((sum, l) => sum + (valueOf(l) ?? 0), 0);
@@ -90,9 +90,7 @@ export function Kanban({
                   <h3 id={`col-${col.id}`} className="text-sm font-semibold">
                     {col.title}
                   </h3>
-                  <span className="tabular rounded-full bg-card px-2 text-xs font-semibold">
-                    {cards.length}
-                  </span>
+                  <span className="tabular text-xs text-muted-foreground">{cards.length}</span>
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {total ? `${formatBRL(total)} em propostas` : 'sem valor informado'}
@@ -119,7 +117,7 @@ export function Kanban({
                       >
                         <InitialsAvatar name={lead.company_name} className="size-8" />
                         <span className="min-w-0">
-                          <span className="block text-sm font-semibold break-words hover:underline">
+                          <span className="block text-sm font-medium break-words hover:underline">
                             {lead.company_name}
                           </span>
                           <IdentityHint
@@ -139,7 +137,7 @@ export function Kanban({
                       <p className="mt-2 flex items-center gap-1 text-xs text-muted-foreground">
                         <MapPin className="size-3.5" aria-hidden="true" /> {lead.city}
                       </p>
-                      <p className="tabular mt-1 text-sm font-semibold">
+                      <p className="tabular mt-1 text-sm font-medium">
                         {value ? (
                           formatBRL(value)
                         ) : (

@@ -81,7 +81,7 @@ export function NameReview({ lead }: { lead: Lead }) {
             </p>
           )}
           {candidates.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-muted-foreground">Sugestões:</span>
               {candidates.map(([source, candidate]) => (
                 <Button

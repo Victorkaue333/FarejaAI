@@ -253,7 +253,7 @@ export function ImportCsvDialog() {
                   {file ? `Arquivo recebido: ${file.name} (${fmtSize(file.size)})` : ''}
                 </p>
               </div>
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-2">
                 <Label htmlFor={`${ids}-text`}>Ou cole aqui o conteúdo da planilha</Label>
                 <Textarea
                   id={`${ids}-text`}
@@ -309,7 +309,7 @@ export function ImportCsvDialog() {
                   const id = `${ids}-map-${field}`;
                   const value = mapping[field];
                   return (
-                    <div key={field} className="flex min-w-0 flex-col gap-1.5">
+                    <div key={field} className="flex min-w-0 flex-col gap-2">
                       <Label htmlFor={id}>{FIELD_LABEL[field]}</Label>
                       <Select
                         value={value == null ? NONE : String(value)}
@@ -338,7 +338,7 @@ export function ImportCsvDialog() {
                     </div>
                   );
                 })}
-                <div className="flex min-w-0 flex-col gap-1.5">
+                <div className="flex min-w-0 flex-col gap-2">
                   <Label htmlFor={`${ids}-segment`}>Segmento padrão (opcional)</Label>
                   <Input
                     id={`${ids}-segment`}
@@ -441,7 +441,7 @@ function ImportResult({ report }: { report: LeadImportReport }) {
         {tiles.map(([label, n]) => (
           <div key={label} className="rounded-md border border-border p-3">
             <dt className="text-xs text-muted-foreground">{label}</dt>
-            <dd className="text-xl font-semibold">{formatNumber(n)}</dd>
+            <dd className="tabular text-xl font-medium">{formatNumber(n)}</dd>
           </div>
         ))}
       </dl>
