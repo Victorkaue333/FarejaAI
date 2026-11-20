@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Bot, Building2, Globe, Info, Loader2, Save } from 'lucide-react';
+import { Bot, Info, Loader2, Save } from 'lucide-react';
 import { SectionCard } from '@/components/app/section-card';
 import { ErrorState, LoadingSkeleton } from '@/components/app/states';
 import { Button } from '@/components/ui/button';
@@ -23,16 +23,44 @@ import {
 } from '@/features/configuracoes/hooks/use-configuracoes';
 import { WebsiteSchema } from '@/features/configuracoes/lib/settings-lib';
 import { describeError } from '@/lib/api/errors';
-import { canAdmin, describedBy, Field, ReadOnlyNote, SaveStatus, useRole } from './shared';
+import {
+  canAdmin,
+  describedBy,
+  Field,
+  ReadOnlyNote,
+  SaveStatus,
+  SettingsLayout,
+  useRole,
+  useUnsaved,
+  WhereItem,
+  WherePanel,
+} from './shared';
 
 export function EmpresaSection() {
   const role = useRole();
   return (
-    <div className="grid gap-4">
+    <SettingsLayout
+      aside={
+        <WherePanel>
+          <WhereItem title="Nome comercial, apresentação e regiões">
+            <p className="text-sm text-muted-foreground">
+              Contexto do agente de IA: como ele apresenta a empresa nas conversas e nos rascunhos
+              de campanha. Passam a valer quando o rascunho do agente é ativado
+            </p>
+          </WhereItem>
+          <WhereItem title="Site">
+            <p className="text-sm text-muted-foreground">
+              Sai no cabeçalho das propostas e contratos quando o site da aba Marca e documentos
+              estiver vazio. O agente de IA não usa este campo
+            </p>
+          </WhereItem>
+        </WherePanel>
+      }
+    >
       <ReadOnlyNote role={role} />
       <WebsiteCard editable={canAdmin(role)} />
       <AgentProfileCard role={role} />
-    </div>
+    </SettingsLayout>
   );
 }
 
@@ -48,6 +76,7 @@ function WebsiteForm({ initial, editable }: { initial: string; editable: boolean
   const client = useQueryClient();
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<string | null>(null);
+  const markSaved = useUnsaved('empresa-site', value);
   const save = useMutation({
     mutationFn: updateWebsite,
     onSuccess: (org) => client.setQueryData(settingsKeys.org, org),
@@ -56,11 +85,12 @@ function WebsiteForm({ initial, editable }: { initial: string; editable: boolean
     e.preventDefault();
     const parsed = WebsiteSchema.safeParse(value);
     setError(parsed.success ? null : parsed.error.issues[0]!.message);
-    if (parsed.success) save.mutate(parsed.data === '' ? null : parsed.data);
+    if (parsed.success)
+      save.mutate(parsed.data === '' ? null : parsed.data, { onSuccess: markSaved });
   };
   return (
-    <SectionCard title="Site da empresa" description="Endereço público da sua empresa" icon={Globe}>
-      <form onSubmit={submit} noValidate className="grid max-w-xl gap-4">
+    <SectionCard title="Site da empresa" description="Endereço público da sua empresa">
+      <form onSubmit={submit} noValidate className="grid gap-4">
         <Field
           id="org-website"
           label="Site"
@@ -114,7 +144,6 @@ function AgentProfileCard({ role }: { role: ReturnType<typeof useRole> }) {
   const header = {
     title: 'Sobre a empresa',
     description: 'O que o agente de IA conta sobre vocês nas conversas',
-    icon: Building2,
   };
   if (!role || (canRead && agent.isPending)) return <LoadingSkeleton rows={4} />;
   if (!canRead)
@@ -158,6 +187,7 @@ function AgentProfileForm({
   const [about, setAbout] = useState(profile.company_presentation ?? '');
   const [regions, setRegions] = useState((profile.service_regions ?? []).join('\n'));
   const [error, setError] = useState<string | null>(null);
+  const markSaved = useUnsaved('empresa-agente', [name, about, regions]);
 
   const save = useMutation({
     mutationFn: async () => {
@@ -195,7 +225,7 @@ function AgentProfileForm({
               ? 'Cada região: até 60 caracteres.'
               : null;
     setError(problem);
-    if (!problem) save.mutate();
+    if (!problem) save.mutate(undefined, { onSuccess: markSaved });
   };
 
   const status = overview.draft
@@ -205,7 +235,7 @@ function AgentProfileForm({
       : 'Ainda não configurado';
 
   return (
-    <form onSubmit={submit} noValidate className="grid max-w-2xl gap-4">
+    <form onSubmit={submit} noValidate className="grid gap-4">
       <p className="text-sm text-muted-foreground">
         Estado: <span className="font-medium text-foreground">{status}</span>
       </p>

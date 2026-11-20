@@ -5,16 +5,13 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   CheckCircle2,
-  CircleHelp,
   FlaskConical,
   KeyRound,
   Loader2,
   LogOut,
   QrCode,
   RefreshCw,
-  ServerCog,
   ShieldAlert,
-  Smartphone,
   Unplug,
   XCircle,
   type LucideIcon,
@@ -44,7 +41,7 @@ import {
 import type { MessagingStatus } from '@/lib/api/contracts';
 import { describeError } from '@/lib/api/errors';
 import { formatDateTime } from '@/lib/format';
-import { canAdmin, describedBy, Field, SaveStatus, useRole } from './shared';
+import { canAdmin, describedBy, Field, SaveStatus, SettingsLayout, useRole } from './shared';
 
 const connectionStyle: Record<MessagingStatus['connection'], [Tone, LucideIcon, string]> = {
   not_applicable: ['muted', FlaskConical, 'Simulado'],
@@ -75,15 +72,16 @@ export function WhatsAppSection() {
     if (reported === 'pairing' || reported === 'connected') setAwaiting(false);
   }
 
+  // O estado da conexão é o painel lateral desta aba (abaixo do conteúdo no celular).
   return (
-    <div className="grid gap-4">
+    <SettingsLayout aside={s && <StatusCard status={s} />}>
       <RiskNotice />
       {status.isPending ? (
         <LoadingSkeleton rows={3} />
       ) : status.isError ? (
         <ErrorState error={status.error} onRetry={() => void status.refetch()} />
       ) : !s ? (
-        <SectionCard title="Estado da conexão" icon={CircleHelp}>
+        <SectionCard title="Estado da conexão">
           <p className="text-sm text-muted-foreground">
             O servidor ainda não informa o estado do canal. Nenhuma conexão é exibida sem essa
             confirmação.
@@ -91,9 +89,8 @@ export function WhatsAppSection() {
         </SectionCard>
       ) : (
         <>
-          <StatusCard status={s} />
           {s.connection === 'unreachable' ? (
-            <SectionCard title="Gateway inacessível" icon={AlertTriangle}>
+            <SectionCard title="Gateway inacessível">
               <p className="text-sm text-muted-foreground">
                 O backend não conseguiu falar com o gateway WhatsApp. Confira se o serviço está no
                 ar e tente de novo.
@@ -123,7 +120,7 @@ export function WhatsAppSection() {
           )}
         </>
       )}
-    </div>
+    </SettingsLayout>
   );
 }
 
@@ -164,11 +161,7 @@ function StatusCard({ status: s }: { status: MessagingStatus }) {
           ? 'Gateway em modo simulado'
           : 'Não informado';
   return (
-    <SectionCard
-      title="Estado da conexão"
-      description="Consultado no servidor agora"
-      icon={Smartphone}
-    >
+    <SectionCard title="Estado da conexão" description="Consultado no servidor agora">
       <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-[auto_1fr]">
         <dt className="text-muted-foreground">Conexão</dt>
         <dd>
@@ -199,7 +192,6 @@ function SimulatedSetup({ status: s }: { status: MessagingStatus }) {
     <SectionCard
       title="Modo simulado"
       description="Nenhuma mensagem sai do sistema. Para conectar um número de verdade, o servidor precisa ser configurado."
-      icon={ServerCog}
     >
       <ol className="grid list-decimal gap-3 pl-5 text-sm">
         <li>
@@ -307,7 +299,6 @@ function ConnectCard({
           ? 'O número está vinculado. Envios continuam sujeitos às políticas do Fareja.AI.'
           : 'Escolha como vincular o número dedicado da empresa'
       }
-      icon={Smartphone}
     >
       {!connected && !showPairing && (
         <div className="grid gap-4 md:grid-cols-2">

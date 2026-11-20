@@ -1,7 +1,8 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
 import { CheckCircle2, Lock } from 'lucide-react';
+import { SectionCard } from '@/components/app/section-card';
 import { atLeast, roleLabel } from '@/features/agente/lib/permissions';
 import { useSession } from '@/features/auth/hooks/use-session';
 import type { Role } from '@/lib/api/provisional';
@@ -30,7 +31,7 @@ export function Field({
   className?: string;
 }) {
   return (
-    <div className={cn('flex min-w-0 flex-col gap-1.5', className)}>
+    <div className={cn('flex min-w-0 flex-col gap-2', className)}>
       <label htmlFor={id} className="text-sm font-medium">
         {label}
       </label>
@@ -58,7 +59,7 @@ export function SaveStatus({ ok, error }: { ok?: string | null; error?: string |
       {error ? (
         <span className="font-medium text-danger">{error}</span>
       ) : ok ? (
-        <span className="inline-flex items-center gap-1.5 text-foreground">
+        <span className="inline-flex items-center gap-2 text-foreground">
           <CheckCircle2 className="size-4" aria-hidden="true" /> {ok}
         </span>
       ) : null}
@@ -74,5 +75,65 @@ export function ReadOnlyNote({ role, min = 'admin' }: { role: Role | undefined; 
       <Lock className="size-4 shrink-0" aria-hidden="true" />
       Somente leitura: só proprietário e administradores alteram. Seu papel: {roleLabel[role]}.
     </p>
+  );
+}
+
+/** A página registra aqui quais formulários têm alteração não salva; fora dela (testes da seção), nada. */
+export const UnsavedContext = createContext<(key: string, dirty: boolean) => void>(() => {});
+
+/**
+ * Compara `value` com o último estado salvo e avisa a página. Devolve `markSaved`, para chamar no sucesso
+ * do salvar (o snapshot é o do momento do envio; editar durante o envio continua contando como pendente).
+ */
+export function useUnsaved(key: string, value: unknown) {
+  const snap = JSON.stringify(value);
+  const [saved, setSaved] = useState(snap);
+  const report = useContext(UnsavedContext);
+  const dirty = snap !== saved;
+  useEffect(() => report(key, dirty), [report, key, dirty]);
+  useEffect(() => () => report(key, false), [report, key]);
+  return () => setSaved(snap);
+}
+
+/**
+ * Molde de todas as abas: formulário com largura de leitura e o painel ao lado (a partir de lg) ou
+ * abaixo dele. Sem `sticky`: o painel rola com a página.
+ */
+export function SettingsLayout({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
+  return (
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,40rem)_minmax(16rem,28rem)] lg:items-start">
+      <div className="grid max-w-[40rem] min-w-0 content-start gap-4">{children}</div>
+      {aside && (
+        <div className="grid max-w-[40rem] min-w-0 content-start gap-4 lg:max-w-none">{aside}</div>
+      )}
+    </div>
+  );
+}
+
+/** Painel "Onde isso aparece": só usos que existem no produto. */
+export function WherePanel({ children }: { children: ReactNode }) {
+  return (
+    <SectionCard title="Onde isso aparece" bodyClassName="grid gap-5 pt-4">
+      {children}
+    </SectionCard>
+  );
+}
+
+export function WhereItem({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-2">
+      <h3 className="text-sm font-semibold">{title}</h3>
+      {children}
+    </div>
+  );
+}
+
+/** Texto de exemplo, sempre rotulado como exemplo. */
+export function Example({ label = 'Exemplo', children }: { label?: string; children: ReactNode }) {
+  return (
+    <figure className="grid gap-1">
+      <figcaption className="text-xs text-muted-foreground">{label}</figcaption>
+      {children}
+    </figure>
   );
 }

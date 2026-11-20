@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MessagingStatus } from '@/lib/api/contracts';
@@ -94,6 +94,45 @@ describe('ConfiguracoesPage — abas em ?tab=', () => {
   });
 });
 
+describe('Alterações não salvas', () => {
+  it('pergunta antes de trocar de aba (clique e seta); continuar mantém, descartar troca', async () => {
+    const user = userEvent.setup();
+    renderAt();
+    const name = await screen.findByLabelText('Nome de exibição');
+    await user.clear(name);
+    await user.type(name, 'Ana Souza');
+    expect(screen.getByText('Olá, tudo bem? Aqui é Ana. …')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Empresa' }));
+    expect(nav.pushed).toEqual([]);
+    const ask = screen.getByRole('alertdialog', { name: 'Alterações não salvas' });
+    const stay = within(ask).getByRole('button', { name: 'Continuar editando' });
+    await waitFor(() => expect(stay).toHaveFocus());
+    await user.click(stay);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Perfil' })).toHaveFocus();
+    expect(name).toHaveValue('Ana Souza');
+
+    await user.keyboard('{ArrowRight}');
+    expect(nav.pushed).toEqual([]);
+    await user.click(screen.getByRole('button', { name: 'Descartar e ir para Empresa' }));
+    expect(nav.pushed).toEqual(['/configuracoes?tab=empresa']);
+    expect(screen.getByRole('tab', { name: 'Empresa' })).toHaveFocus();
+  });
+
+  it('depois de salvar, troca sem perguntar', async () => {
+    const user = userEvent.setup();
+    renderAt();
+    const name = await screen.findByLabelText('Nome de exibição');
+    await user.type(name, ' Alves');
+    await user.click(screen.getByRole('button', { name: 'Salvar nome' }));
+    expect(await screen.findByText('Nome salvo.')).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Empresa' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(nav.pushed.at(-1)).toBe('/configuracoes?tab=empresa');
+  });
+});
+
 describe('Perfil', () => {
   it('valida o nome, salva e mantém o e-mail só leitura', async () => {
     renderAt();
@@ -147,10 +186,13 @@ describe('Catálogo comercial', () => {
   it('explica a falha fechada; valida o teto do desconto; salva com nova revisão', async () => {
     renderAt('tab=catalogo');
     expect(
-      screen.getByText(
+      await screen.findByText(
         'Sem catálogo, a IA manda para revisão humana todo rascunho que cite serviço ou preço.',
       ),
     ).toBeInTheDocument();
+    // Painel "Onde isso aparece": o pacote do catálogo com preço e prazo.
+    expect(screen.getByRole('heading', { name: 'Onde isso aparece' })).toBeInTheDocument();
+    expect(screen.getByText('Prazo: 15 dias úteis')).toBeInTheDocument();
     const max = await screen.findByLabelText('Teto (%)');
     await userEvent.clear(max);
     await userEvent.type(max, '150');

@@ -1,0 +1,67 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { mockDocs } from '@/features/documentos/mocks/documentos';
+import type { Role } from '@/lib/api/provisional';
+import { parseSettingsTab } from '../ConfiguracoesPage';
+import { MarcaSection } from './marca';
+
+const session = vi.hoisted(() => ({ role: 'owner' as Role }));
+vi.mock('@/features/auth/hooks/use-session', () => ({
+  sessionKey: ['session'],
+  useSession: () => ({ data: { role: session.role }, isError: false }),
+}));
+
+const wrap = () =>
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <MarcaSection />
+    </QueryClientProvider>,
+  );
+
+describe('Configurações → Marca e documentos (SCR-072)', () => {
+  it('aba própria em ?tab=marca', () => {
+    expect(parseSettingsTab('marca')).toBe('marca');
+  });
+
+  it('owner edita e salva os dados de emissão; CNPJ inválido é barrado', async () => {
+    session.role = 'owner';
+    const user = userEvent.setup();
+    wrap();
+    const trade = await screen.findByLabelText('Nome fantasia');
+    expect(trade).toHaveValue('VK Software');
+    await user.clear(trade);
+    await user.type(trade, 'VK Software Sites');
+    // Prévia do cabeçalho do PDF acompanha o que é digitado.
+    expect(
+      screen.getByRole('heading', { name: 'Cabeçalho das propostas e contratos em PDF' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('VK Software Sites')).toBeInTheDocument();
+    const tax = screen.getByLabelText('CNPJ ou CPF (opcional)');
+    await user.clear(tax);
+    await user.type(tax, '123');
+    await user.click(screen.getByRole('button', { name: 'Salvar dados de emissão' }));
+    expect(await screen.findByText('CNPJ (14 dígitos) ou CPF (11 dígitos).')).toBeInTheDocument();
+    await user.clear(tax);
+    await user.click(screen.getByRole('button', { name: 'Salvar dados de emissão' }));
+    expect(await screen.findByText('Dados de emissão salvos.')).toBeInTheDocument();
+    expect(mockDocs.brand.trade_name).toBe('VK Software Sites');
+    expect(screen.getByLabelText('Enviar logotipo')).toHaveAttribute(
+      'accept',
+      'image/png,image/jpeg',
+    );
+  });
+
+  it('sales só lê', async () => {
+    session.role = 'sales';
+    wrap();
+    expect(await screen.findByLabelText('Nome fantasia')).toHaveAttribute('readonly');
+    expect(
+      screen.queryByRole('button', { name: 'Salvar dados de emissão' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Enviar logotipo')).not.toBeInTheDocument();
+  });
+});
