@@ -124,6 +124,8 @@ const companyFresh = (c: Company, now: Date) => {
   const expiry = c.detailsExpiresAt ?? c.expiresAt;
   return isOsmPlace(c.placeId) || !expiry || expiry > now;
 };
+/** Telefone digitado no CRM (phone_owned_at) é dado próprio e não vence com o conteúdo da Google. */
+const phoneFresh = (c: Company, now: Date) => c.phoneOwnedAt !== null || companyFresh(c, now);
 const companyName = (l: Lead & { company: Company }, now: Date) =>
   l.confirmedName ??
   (isOsmPlace(l.company.placeId) || !l.company.expiresAt || l.company.expiresAt > now ? l.company.displayName : null);
@@ -267,7 +269,7 @@ export class CampaignsService implements OnModuleInit {
           recontactDays: opts.recontactDays,
           now: opts.now,
           inOtherLiveCampaign: live.some((c) => c.leadId === l.id),
-          phone: companyFresh(l.company, opts.now) ? l.company.normalizedPhone : null,
+          phone: phoneFresh(l.company, opts.now) ? l.company.normalizedPhone : null,
           score: l.company.score,
           minScore: f?.min_score ?? 0,
           websiteOk: f
@@ -510,7 +512,7 @@ export class CampaignsService implements OnModuleInit {
           niche: r.niche,
           status: r.status,
           company_name: companyName(r.lead, now),
-          phone: companyFresh(r.lead.company, now) ? r.lead.company.normalizedPhone : null,
+          phone: phoneFresh(r.lead.company, now) ? r.lead.company.normalizedPhone : null,
           score: r.lead.company.score,
           lead_status: r.lead.status,
           gaps: gapsOf(this.signals(r.lead.company)),

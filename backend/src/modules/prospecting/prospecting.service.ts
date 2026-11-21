@@ -806,6 +806,12 @@ export class ProspectingService implements OnModuleInit {
     const phone = normalizePhone(p.nationalPhoneNumber);
     await this.db.$transaction(async (tx) => {
       await lock(tx, `place:${organizationId}:${p.id}`);
+      // Telefone digitado no CRM (phone_owned_at) vence o da coleta: nova busca não o sobrescreve.
+      const owned = await tx.company.findUnique({
+        where: { organizationId_placeId: { organizationId, placeId: p.id } },
+        select: { phoneOwnedAt: true },
+      });
+      const keepPhone = owned?.phoneOwnedAt != null;
       const company = await tx.company.update({
         where: { organizationId_placeId: { organizationId, placeId: p.id } },
         data: {
@@ -818,10 +824,9 @@ export class ProspectingService implements OnModuleInit {
           detailsFetchedAt: now,
           detailsExpiresAt: expiresAt,
           normalizedDomain: domain,
-          normalizedPhone: phone,
+          ...(keepPhone ? {} : { normalizedPhone: phone, hasPhone: Boolean(p.nationalPhoneNumber) }),
           hasWebsite: Boolean(website),
           websiteIsSocialOnly: social,
-          hasPhone: Boolean(p.nationalPhoneNumber),
           websiteReachable: null,
           websiteCheckedAt: null,
           score: s.score,
@@ -1351,10 +1356,10 @@ export class ProspectingService implements OnModuleInit {
             detailsFetchedAt: now,
             detailsExpiresAt: expiresAt,
             normalizedDomain: domain,
-            normalizedPhone: phone,
+            // Telefone digitado no CRM (phone_owned_at) vence o da Places/coleta.
+            ...(company.phoneOwnedAt ? {} : { normalizedPhone: phone, hasPhone: Boolean(d.nationalPhoneNumber) }),
             hasWebsite: Boolean(website),
             websiteIsSocialOnly: social,
-            hasPhone: Boolean(d.nationalPhoneNumber),
             websiteReachable: reachable,
             websiteCheckedAt: reachable === null ? null : now,
             score: s.score,

@@ -893,4 +893,18 @@ describe('rotas do lead: base legal numa ação só e telefone corrigido', () =>
     });
     expect((await o.owner.patch(`/v1/leads/${supp.lead.id}/phone`, { phone: '(11) 98765-4321' })).status).toBe(409);
   });
+
+  it('telefone digitado em lead sem conversa é dado próprio: a conversa usa ele mesmo com a Google vencida', async () => {
+    const o = await org();
+    const l = await lead(o.org.id, 'Padarias', 90, { phone: '+555532221234' });
+    const past = new Date(Date.now() - 60_000);
+    await db.company.update({ where: { id: l.company.id }, data: { expiresAt: past, detailsExpiresAt: past } });
+    expect((await o.owner.patch(`/v1/leads/${l.lead.id}/phone`, { phone: '(55) 99123-4567' })).status).toBe(200);
+    const r = await o.owner.post('/v1/conversations', { lead_id: l.lead.id }, key());
+    expect(r.status).toBe(201);
+    expect(await db.conversation.findUniqueOrThrow({ where: { id: r.body.id } })).toMatchObject({
+      contactAddress: '+5555991234567',
+      contactAddressSource: 'CHANNEL',
+    });
+  });
 });

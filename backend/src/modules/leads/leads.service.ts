@@ -684,7 +684,10 @@ export class LeadsService {
           'CONTACT_SUPPRESSED',
           'Contato com opt-out/supressão: o telefone não pode ser trocado.',
         );
-      await t.company.update({ where: { id: lead.companyId }, data: { normalizedPhone: phone, hasPhone: true } });
+      await t.company.update({
+        where: { id: lead.companyId },
+        data: { normalizedPhone: phone, hasPhone: true, phoneOwnedAt: new Date() },
+      });
       // CHANNEL = dado próprio do CRM (ADR-04, complemento 2): a retenção da Google não apaga o número digitado.
       const conversations = await t.conversation.updateMany({
         where: {

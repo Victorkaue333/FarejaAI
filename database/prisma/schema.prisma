@@ -871,6 +871,8 @@ model Company {
   hasWebsite               Boolean?          @map("has_website")
   websiteIsSocialOnly      Boolean?          @map("website_is_social_only")
   hasPhone                 Boolean?          @map("has_phone")
+  /// Telefone digitado por humano no CRM: dado próprio, não vence com o conteúdo da Google/Maps.
+  phoneOwnedAt             DateTime?         @map("phone_owned_at") @db.Timestamptz(6)
   websiteReachable         Boolean?          @map("website_reachable")
   websiteCheckedAt         DateTime?         @map("website_checked_at") @db.Timestamptz(6)
   // Score do candidato antes da importação (FR-LEAD-002).

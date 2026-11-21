@@ -121,6 +121,7 @@ Catálogo completo das entidades canônicas. Em relação às versões anteriore
 | crm | `campaigns` | campanha, aprovação e agenda | FR-CAMP-001, FR-CAMP-003 | MVP |
 | crm | `campaign_leads` | lead participante e rascunho | FR-CAMP-001, FR-CAMP-002 | MVP |
 | crm | `campaign_followups` | follow-up de campanha: no máximo um por lead (único `(organization_id, lead_id)` e `campaign_lead_id`), rascunho, aprovação, envio e motivo de cancelamento; `crm.campaigns.followup_after_business_days` (0–10, padrão 2) — migration `20261121100600_alerts_followups` | FR-CAMP-004 | MVP |
+| prospecting | `companies.phone_owned_at` | telefone digitado por humano no CRM: dado próprio, não vence com o conteúdo da Google/Maps nem é sobrescrito por nova coleta — migration `20261121120000_company_phone_owned` | FR-LEAD-003 | MVP |
 | core | `alert_settings` | alertas ao dono: celular E.164 BR (CHECK) e eventos ligados, um por organização | FR-NOTIF-003 | MVP |
 | messaging | `alert_deliveries` | tentativa de alerta sem texto (evento, conversa, desfecho, id externo); único `(organization_id, source_key)` = um alerta por evento de domínio | FR-NOTIF-003 | MVP |
 | crm | `opportunities` | funil comercial | FR-CRM-001 | MVP |

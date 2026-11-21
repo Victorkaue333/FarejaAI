@@ -314,16 +314,20 @@ export class ConversationsService {
       // OpenStreetMap (ODbL): número não vence nem é apagado pela retenção; rotulado OPENSTREETMAP.
       const osm = isOsmPlace(lead.company.placeId);
       const phoneExpiry = lead.company.detailsExpiresAt ?? lead.company.expiresAt;
-      const companyPhone = osm || !phoneExpiry || phoneExpiry > new Date() ? lead.company.normalizedPhone : null;
+      // Número digitado no CRM (phone_owned_at) é dado próprio: não vence e entra como CHANNEL (a retenção não apaga).
+      const owned = lead.company.phoneOwnedAt !== null && lead.company.normalizedPhone !== null;
+      const companyPhone =
+        owned || osm || !phoneExpiry || phoneExpiry > new Date() ? lead.company.normalizedPhone : null;
       const address = {
         contactAddress: known?.contactAddress ?? companyPhone,
-        contactAddressSource: known
-          ? ('CHANNEL' as const)
-          : companyPhone
-            ? osm
-              ? ('OPENSTREETMAP' as const)
-              : ('GOOGLE_PLACES' as const)
-            : null,
+        contactAddressSource:
+          known || owned
+            ? ('CHANNEL' as const)
+            : companyPhone
+              ? osm
+                ? ('OPENSTREETMAP' as const)
+                : ('GOOGLE_PLACES' as const)
+              : null,
       };
       const existing = await tx.conversation.findFirst({
         where: { organizationId: actor.organizationId, leadId, state: { not: 'CLOSED' } },
