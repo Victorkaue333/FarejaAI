@@ -1,10 +1,23 @@
-import { Controller, Get, Global, Inject, Injectable, Module, Query } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Global,
+  HttpCode,
+  Inject,
+  Injectable,
+  Module,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 import type { MembershipRole, NotificationType, Prisma } from '@fareja/database';
 import { z } from 'zod';
 
-import { CursorQuery, zp } from '../../common/http';
+import { notFound } from '../../common/errors';
+import { CursorQuery, UuidParam, zp } from '../../common/http';
 import { PRISMA, type Db, type Tx } from '../../infra/infra.module';
-import { type Actor, CurrentActor } from '../auth/auth.decorators';
+import { type Actor, CurrentActor, MinRole } from '../auth/auth.decorators';
 
 export interface NotifyInput {
   organizationId: string;
@@ -74,6 +87,28 @@ export class NotificationsController {
       created_at: n.createdAt.toISOString(),
     }));
     return { items, next_cursor: rows.length > q.limit ? (items.at(-1)?.id ?? null) : null };
+  }
+
+  /** Marca como lida só a notificação do próprio usuário; repetir não muda read_at (idempotente). */
+  @MinRole('viewer')
+  @Patch(':notificationId/read')
+  async read(@CurrentActor() actor: Actor, @Param('notificationId', UuidParam) id: string) {
+    const mine = { id, organizationId: actor.organizationId, userId: actor.userId };
+    await this.db.notification.updateMany({ where: { ...mine, readAt: null }, data: { readAt: new Date() } });
+    const n = await this.db.notification.findFirst({ where: mine, select: { id: true, readAt: true } });
+    if (!n) throw notFound('Notificação');
+    return { id: n.id, read_at: n.readAt?.toISOString() ?? null };
+  }
+
+  @MinRole('viewer')
+  @Post('read-all')
+  @HttpCode(200)
+  async readAll(@CurrentActor() actor: Actor) {
+    const { count } = await this.db.notification.updateMany({
+      where: { organizationId: actor.organizationId, userId: actor.userId, readAt: null },
+      data: { readAt: new Date() },
+    });
+    return { updated: count };
   }
 }
 

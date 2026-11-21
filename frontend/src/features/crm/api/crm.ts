@@ -1,12 +1,27 @@
 import { z } from 'zod';
-import { fetchAll, parseWire, toLead, toOpportunity, wire } from '@/lib/api/adapters';
-import { apiFetch } from '@/lib/api/client';
+import {
+  fetchAll,
+  fetchAllPages,
+  isTruncated,
+  markTruncated,
+  parseWire,
+  toLead,
+  toOpportunity,
+  wire,
+} from '@/lib/api/adapters';
+import { apiFetch, newId } from '@/lib/api/client';
 import type { LeadStatus } from '@/lib/api/contracts';
 import { mockDelay, mockProblem } from '@/lib/api/mock';
-import type { Lead, Opportunity } from '@/lib/api/provisional';
+import type { Activity, Lead, Opportunity } from '@/lib/api/provisional';
 import { isMock } from '@/lib/env';
 import { type CrmOpportunity, OPPORTUNITY_STAGES, opportunityStageOf } from '../lib/crm-params';
 import { checkUserTransition } from '../lib/lead-fsm';
+import {
+  type ActivityType,
+  type LeadTimeline,
+  timelineWire,
+  toLeadTimeline,
+} from '../lib/timeline';
 import { mockLeads, mockOpportunities } from '../mocks/leads';
 
 // Estado em memória do mock, compartilhado com Prospecção e Conversas (mesmos arrays):
@@ -26,17 +41,51 @@ export async function listLeads(
       ),
     );
   }
-  return (await fetchAll('/v1/leads', wire.lead, 'A lista de leads', filters)).map(toLead);
+  const [page, names] = await Promise.all([
+    fetchAllPages('/v1/leads', wire.lead, 'A lista de leads', filters),
+    ownerNames(),
+  ]);
+  return markTruncated(
+    page.items.map((w) => withOwner(w, names)),
+    page.truncated,
+  );
 }
 
 /** GET /v1/leads/{id} — lead fora da lista carregada (ex.: conversa recém-aberta). */
 export async function getLead(id: string): Promise<Lead> {
-  return toLead(parseWire(wire.lead, await apiFetch<unknown>(`/v1/leads/${id}`), 'O lead'));
+  const [raw, names] = await Promise.all([apiFetch<unknown>(`/v1/leads/${id}`), ownerNames()]);
+  return withOwner(parseWire(wire.lead, raw, 'O lead'), names);
 }
+
+const membersWire = z.object({
+  items: z.array(z.object({ user_id: z.string(), display_name: z.string().nullish() })),
+});
+
+/** Responsável = dono do lead (owner_user_id) com o nome da lista de membros da organização. */
+async function ownerNames(): Promise<Map<string, string>> {
+  try {
+    const raw = await apiFetch<unknown>('/v1/organizations/current/members');
+    return new Map(
+      parseWire(membersWire, raw, 'A lista de membros').items.flatMap((m) =>
+        m.display_name ? [[m.user_id, m.display_name] as const] : [],
+      ),
+    );
+  } catch {
+    // Sem a lista de membros o CRM continua; só o responsável fica em branco.
+    return new Map();
+  }
+}
+
+const withOwner = (w: z.output<typeof wire.lead>, names: Map<string, string>): Lead => ({
+  ...toLead(w),
+  owner_name: (w.owner_user_id && names.get(w.owner_user_id)) || null,
+});
 
 /** Índice id → lead para juntar oportunidades e conversas ao lead (o backend só manda lead_id). */
 export async function leadsById(): Promise<Map<string, Lead>> {
-  return new Map((await listLeads()).map((l) => [l.id, l]));
+  const leads = await listLeads();
+  // Índice incompleto: quem junta por lead_id (conversas) também fica incompleto e precisa avisar.
+  return markTruncated(new Map(leads.map((l) => [l.id, l])), isTruncated(leads));
 }
 
 // Estágio e data de fechamento vêm do backend; o adaptador comum (wire.opportunity) os descarta.
@@ -104,6 +153,7 @@ export async function registerProposal(
           await apiFetch<unknown>('/v1/opportunities', {
             method: 'POST',
             body: { lead_id: lead.id, title: defaultOpportunityTitle(confirmedName) },
+            idempotencyKey: newId(),
           }),
           'A oportunidade criada',
         ),
@@ -150,11 +200,12 @@ export async function transitionLead(
   leadId: string,
   to: LeadStatus,
   reason?: string,
+  lostReason?: 'PROPOSAL_REJECTED' | 'NO_INTEREST',
 ): Promise<void> {
   if (!isMock()) {
     await apiFetch<unknown>(`/v1/leads/${leadId}/transitions`, {
       method: 'POST',
-      body: { to, reason },
+      body: { to, reason, ...(lostReason && { lost_reason: lostReason }) },
     });
     return;
   }
@@ -216,4 +267,117 @@ export async function dismissNameReview(id: string): Promise<void> {
   await mockDelay(null, 300);
   const lead = store.leads.find((l) => l.id === id);
   if (lead) lead.name_review_required = false;
+}
+
+/**
+ * PATCH /v1/leads/{id}/phone — telefone corrigido por uma pessoa (ex.: lead só com fixo). O backend normaliza (DDD
+ * 55 incluso), aceita celular ou fixo BR, troca o número usado no WhatsApp sem apagar histórico e recusa (409) contato
+ * com opt-out/supressão.
+ */
+export async function updateLeadPhone(id: string, phone: string): Promise<void> {
+  const clean = phone.trim();
+  if (clean.replace(/\D/g, '').length < 10)
+    return mockProblem(422, 'PHONE_INVALID', 'Telefone inválido', 'Informe o número com DDD.');
+  if (!isMock()) {
+    await apiFetch(`/v1/leads/${id}/phone`, { method: 'PATCH', body: { phone: clean } });
+    return;
+  }
+  await mockDelay(null, 300);
+  const lead = store.leads.find((l) => l.id === id);
+  if (!lead) return mockProblem(404, 'NOT_FOUND', 'Lead não encontrado');
+  lead.phone = clean;
+}
+
+// --- Histórico, notas e próxima ação (FR-CRM-002) ---
+
+/** GET /v1/leads/{leadId}/timeline: atividades, notas, etapas e propostas do lead. */
+export async function getLeadTimeline(leadId: string): Promise<LeadTimeline> {
+  if (isMock()) {
+    return mockDelay(() => {
+      const opp = store.opportunities.find((o) => o.lead_id === leadId);
+      return {
+        truncated: false,
+        last_contact_at: opp?.last_contact_at ?? null,
+        next_action: opp?.next_action
+          ? { activity_id: `next-${opp.id}`, opportunity_id: opp.id, ...opp.next_action }
+          : null,
+        items: structuredClone(opp?.activities ?? mockNotes.get(leadId) ?? []),
+      };
+    }, 200);
+  }
+  return toLeadTimeline(
+    parseWire(
+      timelineWire,
+      await apiFetch<unknown>(`/v1/leads/${leadId}/timeline`),
+      'O histórico do lead',
+    ),
+  );
+}
+
+const mockNotes = new Map<string, Activity[]>();
+const mockEntry = (kind: Activity['kind'], summary: string): Activity => ({
+  id: crypto.randomUUID(),
+  kind,
+  summary,
+  author_name: 'Usuária Demonstração',
+  created_at: new Date().toISOString(),
+});
+
+/** Nota no lead (PATCH /v1/leads/{id} { note }): vale também para lead sem oportunidade. */
+export async function addLeadNote(leadId: string, note: string): Promise<void> {
+  const clean = note.trim();
+  if (!clean || clean.length > 5000)
+    return mockProblem(
+      422,
+      'VALIDATION_FAILED',
+      'Nota inválida',
+      'Escreva de 1 a 5.000 caracteres.',
+    );
+  if (!isMock()) {
+    await apiFetch(`/v1/leads/${leadId}`, { method: 'PATCH', body: { note: clean } });
+    return;
+  }
+  await mockDelay(null, 200);
+  const opp = store.opportunities.find((o) => o.lead_id === leadId);
+  const list = opp?.activities ?? mockNotes.get(leadId) ?? [];
+  list.unshift(mockEntry('NOTE', clean));
+  if (!opp) mockNotes.set(leadId, list);
+}
+
+/** POST /v1/opportunities/{id}/activities. TASK com `due_at` = próxima ação. */
+export async function addActivity(
+  opportunityId: string,
+  body: { type: ActivityType; description?: string; due_at?: string },
+): Promise<void> {
+  if (body.type === 'TASK' && !body.due_at)
+    return mockProblem(
+      422,
+      'VALIDATION_FAILED',
+      'Data obrigatória',
+      'Informe quando fazer a próxima ação.',
+    );
+  if (!isMock()) {
+    await apiFetch(`/v1/opportunities/${opportunityId}/activities`, { method: 'POST', body });
+    return;
+  }
+  await mockDelay(null, 200);
+  const opp = store.opportunities.find((o) => o.id === opportunityId);
+  if (!opp) return mockProblem(404, 'NOT_FOUND', 'Oportunidade não encontrada');
+  if (body.type === 'TASK' && body.due_at)
+    opp.next_action = { label: body.description || 'Próxima ação', due_at: body.due_at };
+  opp.activities.unshift(mockEntry(body.type === 'TASK' ? 'TASK' : 'NOTE', body.description ?? ''));
+}
+
+/** PATCH /v1/opportunities/{id}/activities/{activityId} { completed: true }. */
+export async function completeActivity(opportunityId: string, activityId: string): Promise<void> {
+  if (!isMock()) {
+    await apiFetch(`/v1/opportunities/${opportunityId}/activities/${activityId}`, {
+      method: 'PATCH',
+      body: { completed: true },
+    });
+    return;
+  }
+  await mockDelay(null, 200);
+  const opp = store.opportunities.find((o) => o.id === opportunityId);
+  if (opp) opp.next_action = null;
 }

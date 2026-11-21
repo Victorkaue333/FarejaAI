@@ -1,13 +1,16 @@
 import { Controller, Get, Inject, Module, Query } from '@nestjs/common';
 import { Prisma } from '@fareja/database';
+import { z } from 'zod';
 
-import { zp } from '../../common/http';
+import { CursorQuery, zp } from '../../common/http';
 import { PRISMA, type Db } from '../../infra/infra.module';
 import { LEAD_STATUSES } from '../ai-gateway/ai-schemas';
 import { type Actor, CurrentActor } from '../auth/auth.decorators';
+import { describeAuditEvent, feedWhere } from './activity-feed';
 import { type PeriodParams, PeriodQuery, type PeriodRange, resolvePeriod } from './period';
 
 const DAY = 86_400_000;
+const FeedQuery = CursorQuery.extend({ limit: z.coerce.number().int().min(1).max(30).default(10) });
 
 /** Etapas consecutivas do funil (FSM de LeadStatus, docs/contracts/README.md#leadstatus). */
 export const FUNNEL = [
@@ -223,6 +226,28 @@ export class AnalyticsController {
         (a, b) => order(a.stage) - order(b.stage) || a.currency.localeCompare(b.currency),
       ),
     };
+  }
+
+  /** Atividades recentes da organização (audit_log traduzido em frases; ver activity-feed.ts). */
+  @Get('activities')
+  async activities(@CurrentActor() actor: Actor, @Query(zp(FeedQuery)) q: z.infer<typeof FeedQuery>) {
+    const rows = await this.db.auditLog.findMany({
+      where: feedWhere(actor.organizationId),
+      include: { actor: { select: { displayName: true } } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
+      take: q.limit + 1,
+    });
+    const page = rows.slice(0, q.limit);
+    const items = page.flatMap((r) => {
+      const d = describeAuditEvent(
+        r.action,
+        (r.payload ?? {}) as Record<string, unknown>,
+        r.actor?.displayName ?? null,
+      );
+      return d ? [{ id: r.id, ...d, created_at: r.createdAt.toISOString() }] : [];
+    });
+    return { items, next_cursor: rows.length > q.limit ? (page.at(-1)?.id ?? null) : null };
   }
 
   /** Estoque atual por LeadStatus, todos os status na ordem da FSM (zerados quando vazios). */

@@ -19,7 +19,7 @@ import { InitialsAvatar } from '@/components/app/initials-avatar';
 import { KpiCard } from '@/components/app/kpi-card';
 import { PageHeader } from '@/components/app/page-header';
 import { ScoreBadge } from '@/components/app/score-badge';
-import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/app/states';
+import { EmptyState, ErrorState, LoadingSkeleton, TruncatedNote } from '@/components/app/states';
 import { LeadStatusBadge, Pill } from '@/components/app/status-badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -52,8 +52,9 @@ import { LEAD_STATUSES, type LeadStatus } from '@/lib/api/contracts';
 import { describeError } from '@/lib/api/errors';
 import type { Lead } from '@/lib/api/provisional';
 import { isMock } from '@/lib/env';
-import { formatBRL, formatNumber, formatRelative } from '@/lib/format';
+import { formatBRL, formatDateTime, formatNumber, formatRelative } from '@/lib/format';
 import { leadStatusLabel } from '@/lib/labels';
+import { BulkBar, SelectionProvider, SelectLeadCell } from './sections/BulkActions';
 import { ImportCsvDialog } from './sections/ImportCsvDialog';
 import { Kanban } from './sections/Kanban';
 import { LeadDrawer } from './sections/LeadDrawer';
@@ -81,6 +82,17 @@ function CRMContent() {
   const transition = useTransitionLead();
   const [search, setSearch] = useState('');
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const selection = {
+    selected,
+    toggle: (id: string) =>
+      setSelected((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      }),
+  };
 
   // Filtros atuais num ref: as colunas memorizadas não guardam filtros velhos e não são recriadas
   // a cada mudança de URL (recriar remontava a linha da tabela e o foco não voltava ao fechar o drawer).
@@ -141,6 +153,11 @@ function CRMContent() {
 
   const columns = useMemo<DataTableColumn<Lead>[]>(
     () => [
+      h.display({
+        id: 'select',
+        header: () => <span className="sr-only">Selecionar</span>,
+        cell: (info) => <SelectLeadCell lead={info.row.original} />,
+      }),
       h.accessor('company_name', {
         header: 'Empresa',
         sortFn: 'text',
@@ -257,6 +274,31 @@ function CRMContent() {
           );
         },
       }),
+      oh.display({
+        id: 'next',
+        header: 'Próxima ação',
+        cell: (info) => {
+          const n = info.row.original.next_action;
+          return n ? (
+            <span>
+              {n.label}
+              <span className="block text-xs text-muted-foreground">
+                {formatDateTime(n.due_at)}
+              </span>
+            </span>
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          );
+        },
+      }),
+      oh.display({
+        id: 'contact',
+        header: 'Último contato',
+        cell: (info) =>
+          info.row.original.last_contact_at
+            ? formatRelative(info.row.original.last_contact_at)
+            : '—',
+      }),
       oh.accessor('value_amount', {
         header: 'Valor',
         sortFn: 'basic',
@@ -302,6 +344,7 @@ function CRMContent() {
         description="Organize leads, negociações e clientes em um funil único"
         actions={<ImportCsvDialog />}
       />
+      <TruncatedNote list={leads.data} />
 
       {leads.data && (
         <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
@@ -515,7 +558,7 @@ function CRMContent() {
               data={visibleOpps}
               caption="Oportunidades do CRM"
               getRowId={(o) => o.id}
-              minWidth="min-w-[860px]"
+              minWidth="min-w-[1080px]"
             />
           </div>
         ) : mode === 'kanban' ? (
@@ -527,15 +570,24 @@ function CRMContent() {
             busy={transition.isPending}
           />
         ) : (
-          <div className="-mx-4">
-            <DataTable
-              columns={columns}
-              data={visible}
-              caption="Leads do CRM"
-              getRowId={(l) => l.id}
-              minWidth="min-w-[960px]"
+          // Lote age só sobre os selecionados que o filtro atual mostra.
+          <SelectionProvider value={selection}>
+            <BulkBar
+              leads={visible.filter((l) => selected.has(l.id))}
+              onClear={() => setSelected(new Set())}
+              onNotice={setNotice}
             />
-          </div>
+            <div className="-mx-4">
+              <DataTable
+                columns={columns}
+                data={visible}
+                caption="Leads do CRM"
+                getRowId={(l) => l.id}
+                isRowSelected={(l) => selected.has(l.id)}
+                minWidth="min-w-[1000px]"
+              />
+            </div>
+          </SelectionProvider>
         )}
         {mode === 'kanban' && visible.some((l) => l.status === 'OPTED_OUT') && (
           <p className="text-xs text-muted-foreground">

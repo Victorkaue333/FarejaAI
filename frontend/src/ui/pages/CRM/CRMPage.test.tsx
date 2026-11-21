@@ -7,6 +7,16 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { DashboardPage, toPoints } from '@/ui/pages/Dashboard/DashboardPage';
 import { CRMPage } from './CRMPage';
 
+// Radix (Checkbox da seleção em lote) mede o controle com ResizeObserver, ausente no jsdom.
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+);
+
 // Roteador com estado: replace/push mudam a URL e a tela re-renderiza a partir dela (como no Next).
 const nav = {
   path: '/crm',
@@ -159,5 +169,66 @@ describe('regressões de URL e série', () => {
     });
     expect(weekly.at(-1)!.values.leads).toBe(4);
     expect(toPoints(series(31))).toHaveLength(31);
+  });
+});
+
+describe('Seleção em lote na tabela do CRM', () => {
+  it('seleciona leads e cria campanha com exatamente os selecionados', async () => {
+    renderAt('/crm?view=table&status=NEW');
+    const table = await screen.findByRole('table', { name: 'Leads do CRM' });
+    const boxes = within(table).getAllByRole('checkbox', { name: /^Selecionar / });
+    expect(boxes).toHaveLength(2);
+    for (const b of boxes) await userEvent.click(b);
+    const bar = screen.getByRole('region', { name: 'Ações em lote' });
+    expect(within(bar).getByText('2 selecionado(s)')).toBeInTheDocument();
+    await userEvent.click(
+      within(bar).getByRole('button', { name: /Criar campanha com 2 selecionado/ }),
+    );
+    expect(nav.path).toBe('/campanhas');
+    expect(nav.search.get('leads')?.split(',')).toEqual([
+      '10000000-0000-4000-8000-000000000001',
+      '10000000-0000-4000-8000-000000000003',
+    ]);
+  });
+
+  it('lead fora de status de campanha não entra na contagem do botão', async () => {
+    renderAt('/crm?view=table&status=WON');
+    const table = await screen.findByRole('table', { name: 'Leads do CRM' });
+    await userEvent.click(within(table).getAllByRole('checkbox', { name: /^Selecionar / })[0]!);
+    const bar = screen.getByRole('region', { name: 'Ações em lote' });
+    expect(
+      within(bar).getByRole('button', { name: /Criar campanha com 0 selecionado/ }),
+    ).toBeDisabled();
+    await userEvent.click(within(bar).getByRole('button', { name: /Limpar seleção/ }));
+    expect(screen.queryByRole('region', { name: 'Ações em lote' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Gaveta do lead: acompanhamento e histórico (FR-CRM-002)', () => {
+  it('agenda a próxima ação com data e ela aparece no acompanhamento e no histórico', async () => {
+    renderAt('/crm?view=table&lead=10000000-0000-4000-8000-000000000009');
+    const drawer = await screen.findByRole('dialog');
+    expect(
+      await within(drawer).findByText(/Conversa registrada no canal simulado/),
+    ).toBeInTheDocument();
+    await userEvent.type(within(drawer).getByLabelText('Próxima ação'), 'Ligar para fechar');
+    await userEvent.type(within(drawer).getByLabelText('Quando'), '2026-12-01T10:30');
+    await userEvent.click(within(drawer).getByRole('button', { name: /Agendar/ }));
+    expect(await within(drawer).findByText(/Ligar para fechar ·/)).toBeInTheDocument();
+    await userEvent.click(within(drawer).getByRole('button', { name: /Concluir/ }));
+    expect(await within(drawer).findByText('Nenhuma agendada')).toBeInTheDocument();
+  });
+
+  it('lead sem oportunidade aceita nota e explica onde ficam as atividades', async () => {
+    renderAt('/crm?view=table&lead=10000000-0000-4000-8000-000000000008');
+    const drawer = await screen.findByRole('dialog');
+    expect(within(drawer).getByText(/abre quando o lead responde/)).toBeInTheDocument();
+    expect(within(drawer).queryByLabelText('Próxima ação')).not.toBeInTheDocument();
+    await userEvent.type(
+      within(drawer).getByLabelText('Texto da nota ou atividade'),
+      'Prefere contato à tarde',
+    );
+    await userEvent.click(within(drawer).getByRole('button', { name: /Salvar/ }));
+    expect(await within(drawer).findByText('Prefere contato à tarde')).toBeInTheDocument();
   });
 });

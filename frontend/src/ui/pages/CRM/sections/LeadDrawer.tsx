@@ -2,21 +2,11 @@
 
 import { IdentityHint } from '@/components/app/identity-hint';
 import Link from 'next/link';
-import {
-  Bot,
-  CalendarClock,
-  FileText,
-  Globe,
-  History,
-  Layers,
-  MessageCircle,
-  Phone,
-  StickyNote,
-  type LucideIcon,
-} from 'lucide-react';
+import { Globe, Layers, Megaphone, MessageCircle } from 'lucide-react';
 import { ScoreBreakdownList, scoreTone } from '@/components/app/score-badge';
 import { LeadStatusBadge, Pill } from '@/components/app/status-badge';
 import { Button } from '@/components/ui/button';
+import { campaignFromLeadsHref } from '@/features/campanhas/lib/campanhas-lib';
 import {
   Sheet,
   SheetContent,
@@ -25,22 +15,15 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import type { LeadStatus } from '@/lib/api/contracts';
-import type { Activity, Lead, Opportunity } from '@/lib/api/provisional';
-import { formatBRL, formatDateTime, formatRelative } from '@/lib/format';
+import type { Lead, Opportunity } from '@/lib/api/provisional';
+import { formatBRL, formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { MoveMenu } from './MoveMenu';
 import { LeadDocuments } from './LeadDocuments';
 import { NameReview, NameReviewBadge } from './NameReview';
+import { PhoneEdit } from './PhoneEdit';
+import { LeadTimeline } from './LeadTimeline';
 import { ProposalForm } from './ProposalForm';
-
-const activityIcon: Record<Activity['kind'], LucideIcon> = {
-  NOTE: StickyNote,
-  CALL: Phone,
-  MESSAGE: MessageCircle,
-  STAGE_CHANGE: History,
-  PROPOSAL: FileText,
-  AI_EVENT: Bot,
-};
 
 /** SCR-021: detalhe do lead e da oportunidade, com atalhos para Conversas e Studio. */
 export function LeadDrawer({
@@ -105,6 +88,14 @@ export function LeadDrawer({
                   />
                 )}
               </div>
+              {/* Campanha já com este lead (para vários, seleção em lote na tabela). */}
+              {['NEW', 'RESEARCHED', 'QUALIFIED', 'CONTACT_ALLOWED'].includes(lead.status) && (
+                <Button asChild variant="ghost" size="sm" className="self-start">
+                  <Link href={campaignFromLeadsHref([lead.id])}>
+                    <Megaphone aria-hidden="true" /> Criar campanha com este lead
+                  </Link>
+                </Button>
+              )}
               {lead.status === 'WON' && (
                 <div className="flex justify-end">
                   <MoveMenu
@@ -128,8 +119,8 @@ export function LeadDrawer({
                   <dt className="text-muted-foreground">Responsável</dt>
                   <dd>{lead.owner_name ?? 'Sem responsável'}</dd>
                   <dt className="text-muted-foreground">Telefone</dt>
-                  <dd className="tabular">
-                    {lead.phone ?? '—'}
+                  <dd>
+                    <PhoneEdit key={`${lead.id}-${lead.phone ?? ''}`} lead={lead} />
                     {lead.contact_address_source === 'GOOGLE_PLACES' && (
                       <span className="block text-xs font-normal text-muted-foreground">
                         Número da Google; expira se o cliente não responder.
@@ -182,13 +173,6 @@ export function LeadDrawer({
                     <p className="text-xs text-muted-foreground">
                       Valor sempre informado por uma pessoa; a IA não define preço (FR-CRM-003).
                     </p>
-                    {opportunity.next_action && (
-                      <p className="mt-2 flex items-center gap-2">
-                        <CalendarClock className="size-4" aria-hidden="true" />
-                        {opportunity.next_action.label} ·{' '}
-                        {formatDateTime(opportunity.next_action.due_at)}
-                      </p>
-                    )}
                   </>
                 ) : (
                   <p className="mt-1 text-muted-foreground">
@@ -204,6 +188,8 @@ export function LeadDrawer({
                   />
                 )}
               </section>
+
+              <LeadTimeline lead={lead} opportunity={opportunity} />
 
               <LeadDocuments lead={lead} />
 
@@ -231,30 +217,6 @@ export function LeadDrawer({
                   />
                 </div>
               </section>
-
-              {opportunity && opportunity.activities.length > 0 && (
-                <section aria-labelledby="hist-title">
-                  <h3 id="hist-title" className="text-sm font-semibold">
-                    Histórico e automações
-                  </h3>
-                  <ol className="mt-2 flex flex-col gap-3 border-l border-border pl-4">
-                    {opportunity.activities.map((a) => {
-                      const Icon = activityIcon[a.kind];
-                      return (
-                        <li key={a.id} className="relative text-sm">
-                          <span className="absolute top-0.5 -left-[25px] flex size-4 items-center justify-center rounded-full bg-card">
-                            <Icon className="size-3.5" aria-hidden="true" />
-                          </span>
-                          <p className="font-medium">{a.summary}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {a.author_name} · {formatRelative(a.created_at)}
-                          </p>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                </section>
-              )}
             </div>
           </>
         )}

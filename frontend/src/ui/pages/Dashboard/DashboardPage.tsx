@@ -13,6 +13,8 @@ import {
   Filter,
   Flame,
   Handshake,
+  KanbanSquare,
+  Megaphone,
   MessagesSquare,
   Store,
   Target,
@@ -61,6 +63,8 @@ const activityIcons: Record<RecentActivity['kind'], LucideIcon> = {
   LEADS_FOUND: Users,
   HOT: Flame,
   GOAL: Target,
+  CRM: KanbanSquare,
+  CAMPAIGN: Megaphone,
 };
 
 const CLOSED = ['WON', 'LOST', 'OPTED_OUT'];

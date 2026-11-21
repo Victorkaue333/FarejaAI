@@ -4,11 +4,13 @@ import { z } from 'zod';
 
 import { AppError, notFound } from '../../common/errors';
 import { CursorQuery, UuidParam, zp } from '../../common/http';
-import { PRISMA, type Db } from '../../infra/infra.module';
+import { Idempotent } from '../../common/idempotency';
+import { PRISMA, type Db, type Tx } from '../../infra/infra.module';
 import { AuditService } from '../audit/audit.module';
 import { type Actor, CurrentActor } from '../auth/auth.decorators';
 import { LeadsModule } from '../leads/leads.module';
 import { LeadsService } from '../leads/leads.service';
+import { buildTimeline, lastContact, pickNextAction } from './timeline';
 
 const STAGES = ['INTERESTED', 'PROPOSAL', 'NEGOTIATION', 'WON', 'LOST'] as const;
 
@@ -69,6 +71,7 @@ const ProposalBody = z.object({
   valid_until: z.iso.datetime().optional(),
   status: z.enum(['DRAFT', 'SENT']).default('DRAFT'),
 });
+const CompleteBody = z.object({ completed: z.literal(true) });
 const ListQuery = CursorQuery.extend({ stage: z.enum(STAGES).optional() });
 
 const oppView = (o: Opportunity) => ({
@@ -113,9 +116,97 @@ export class CrmService {
         _count: { _all: true },
       }),
     ]);
-    const items = rows.slice(0, q.limit).map(oppView);
+    const page = rows.slice(0, q.limit);
+    // Último contato e próxima ação da página: duas consultas em lote, não uma por oportunidade.
+    const [convs, tasks] = await Promise.all([
+      this.db.conversation.findMany({
+        where: { organizationId: actor.organizationId, leadId: { in: page.map((o) => o.leadId) } },
+        select: { leadId: true, lastInboundAt: true, lastOutboundAt: true },
+      }),
+      this.db.activity.findMany({
+        where: {
+          organizationId: actor.organizationId,
+          opportunityId: { in: page.map((o) => o.id) },
+          type: 'TASK',
+          completedAt: null,
+          dueAt: { not: null },
+        },
+      }),
+    ]);
+    const items = page.map((o) => ({
+      ...oppView(o),
+      last_contact_at: lastContact(convs.filter((c) => c.leadId === o.leadId)),
+      next_action: pickNextAction(tasks.filter((t) => t.opportunityId === o.id)),
+    }));
     const counts = Object.fromEntries(STAGES.map((s) => [s, groups.find((g) => g.stage === s)?._count._all ?? 0]));
     return { items, counts, next_cursor: rows.length > q.limit ? (items.at(-1)?.id ?? null) : null };
+  }
+
+  /** Histórico do lead (FR-CRM-002): atividades e propostas das oportunidades, notas e mudanças de etapa. */
+  async timeline(actor: Actor, leadId: string) {
+    const organizationId = actor.organizationId;
+    const lead = await this.db.lead.findFirst({ where: { id: leadId, organizationId }, select: { id: true } });
+    if (!lead) throw notFound('Lead');
+    const oppIds = (
+      await this.db.opportunity.findMany({ where: { organizationId, leadId }, select: { id: true } })
+    ).map((o) => o.id);
+    // Mostra os 50 mais novos; cada fonte traz 1 a mais para saber se ficou algo de fora (`truncated`).
+    const LIMIT = 50;
+    const recent = { orderBy: { createdAt: 'desc' as const }, take: LIMIT + 1 };
+    const [activities, notes, history, proposals, convs] = await Promise.all([
+      this.db.activity.findMany({
+        where: { organizationId, opportunityId: { in: oppIds } },
+        orderBy: { occurredAt: 'desc' },
+        take: 100,
+      }),
+      this.db.note.findMany({
+        where: { organizationId, OR: [{ leadId }, { opportunityId: { in: oppIds } }] },
+        ...recent,
+      }),
+      this.db.stageHistory.findMany({ where: { organizationId, leadId }, ...recent }),
+      this.db.proposal.findMany({ where: { organizationId, opportunityId: { in: oppIds } }, ...recent }),
+      this.db.conversation.findMany({
+        where: { organizationId, leadId },
+        select: { lastInboundAt: true, lastOutboundAt: true },
+      }),
+    ]);
+    const userIds = [
+      ...new Set(
+        [
+          ...activities.map((a) => a.authorUserId),
+          ...notes.map((n) => n.authorUserId),
+          ...history.map((h) => h.actorUserId),
+          ...proposals.map((p) => p.createdByUserId),
+        ].filter((id): id is string => !!id),
+      ),
+    ];
+    const users = await this.db.user.findMany({
+      where: { id: { in: userIds } },
+      select: { id: true, displayName: true },
+    });
+    return {
+      lead_id: leadId,
+      last_contact_at: lastContact(convs),
+      next_action: pickNextAction(activities),
+      items: buildTimeline(
+        { activities, notes, history, proposals },
+        new Map(users.map((u) => [u.id, u.displayName])),
+        LIMIT,
+      ),
+      // shortcut: sem cursor; o histórico mais antigo que os 50 itens só aparece como aviso na tela.
+      truncated: activities.length + notes.length + history.length + proposals.length > LIMIT,
+    };
+  }
+
+  /** Concluir uma atividade (ex.: a próxima ação foi feita). Idempotente. */
+  async completeActivity(actor: Actor, opportunityId: string, activityId: string) {
+    const a = await this.db.activity.findFirst({
+      where: { id: activityId, opportunityId, organizationId: actor.organizationId },
+    });
+    if (!a) throw notFound('Atividade');
+    const done = a.completedAt ?? new Date();
+    if (!a.completedAt) await this.db.activity.update({ where: { id: a.id }, data: { completedAt: done } });
+    return { id: a.id, opportunity_id: a.opportunityId, completed_at: done.toISOString() };
   }
 
   /**
@@ -177,8 +268,10 @@ export class CrmService {
     });
   }
 
-  async moveStage(actor: Actor, id: string, b: z.infer<typeof StageBody>) {
-    return this.db.$transaction(async (tx) => {
+  /** `outer`: roda na transação de quem chama (ex.: proposta recusada/aceita move o card no mesmo commit). */
+  async moveStage(actor: Actor, id: string, b: z.infer<typeof StageBody>, outer?: Tx) {
+    const run = <T>(fn: (tx: Tx) => Promise<T>) => (outer ? fn(outer) : this.db.$transaction(fn));
+    return run(async (tx) => {
       await tx.$queryRaw`SELECT id FROM crm.opportunities WHERE id = ${id}::uuid AND organization_id = ${actor.organizationId}::uuid FOR UPDATE`;
       const o = await tx.opportunity.findFirst({
         where: { id, organizationId: actor.organizationId },
@@ -320,6 +413,7 @@ export class CrmController {
     return this.crm.list(actor, q);
   }
   @Post()
+  @Idempotent()
   create(@CurrentActor() actor: Actor, @Body(zp(CreateBody)) b: z.infer<typeof CreateBody>) {
     return this.crm.create(actor, b);
   }
@@ -340,6 +434,16 @@ export class CrmController {
   ) {
     return this.crm.addActivity(actor, id, b);
   }
+  @Patch(':opportunityId/activities/:activityId')
+  @HttpCode(200)
+  completeActivity(
+    @CurrentActor() actor: Actor,
+    @Param('opportunityId', UuidParam) id: string,
+    @Param('activityId', UuidParam) activityId: string,
+    @Body(zp(CompleteBody)) _b: z.infer<typeof CompleteBody>,
+  ) {
+    return this.crm.completeActivity(actor, id, activityId);
+  }
   @Post(':opportunityId/proposals')
   proposal(
     @CurrentActor() actor: Actor,
@@ -350,5 +454,21 @@ export class CrmController {
   }
 }
 
-@Module({ imports: [LeadsModule], controllers: [CrmController], providers: [CrmService], exports: [CrmService] })
+/** Rotas do CRM que partem do lead (o lead pode ainda não ter oportunidade). */
+@Controller('leads')
+export class CrmLeadsController {
+  constructor(private readonly crm: CrmService) {}
+
+  @Get(':leadId/timeline')
+  timeline(@CurrentActor() actor: Actor, @Param('leadId', UuidParam) leadId: string) {
+    return this.crm.timeline(actor, leadId);
+  }
+}
+
+@Module({
+  imports: [LeadsModule],
+  controllers: [CrmController, CrmLeadsController],
+  providers: [CrmService],
+  exports: [CrmService],
+})
 export class CrmModule {}

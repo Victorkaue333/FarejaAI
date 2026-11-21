@@ -6,6 +6,10 @@ import type { LeadImportPreview, LeadImportReport } from '@/lib/api/contracts';
 import { ImportCsvDialog } from './ImportCsvDialog';
 
 const api = vi.hoisted(() => ({ previewLeadImport: vi.fn(), importLeads: vi.fn() }));
+vi.mock('@/features/auth/hooks/use-session', () => ({
+  sessionKey: ['session'],
+  useSession: () => ({ data: { user: { id: 'u1' }, role: 'owner' } }),
+}));
 vi.mock('@/features/crm/api/lead-import', () => api);
 
 const PREVIEW: LeadImportPreview = {
@@ -103,6 +107,23 @@ describe('Importar CSV no CRM (FR-LEAD-006)', () => {
     expect(screen.queryByText(/Arquivo recebido/)).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Continuar' }));
     expect(api.previewLeadImport).toHaveBeenCalledWith({ text: 'Nome;Telefone' });
+  });
+
+  it('fechar antes de importar guarda o texto colado; depois de importar ele some', async () => {
+    const { user } = setup();
+    const pasted = () => screen.getByLabelText('Ou cole aqui o conteúdo da planilha');
+    await user.click(screen.getByRole('button', { name: 'Importar CSV' }));
+    await user.type(pasted(), 'Nome;Telefone');
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Importar CSV' }));
+    expect(pasted()).toHaveValue('Nome;Telefone');
+
+    await user.click(screen.getByRole('button', { name: 'Continuar' }));
+    await user.click(await screen.findByRole('button', { name: 'Importar 3 linhas' }));
+    await screen.findByText(/Passo 3 de 3/);
+    await user.click(screen.getByRole('button', { name: 'Concluir' }));
+    await user.click(screen.getByRole('button', { name: 'Importar CSV' }));
+    expect(pasted()).toHaveValue('');
   });
 
   it('sem coluna de nome não importa; erro do backend aparece', async () => {

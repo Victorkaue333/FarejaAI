@@ -35,6 +35,7 @@ import {
 } from '@/lib/api/contracts';
 import { describeError } from '@/lib/api/errors';
 import { formatNumber } from '@/lib/format';
+import { useDraft } from '@/lib/hooks/use-draft';
 import { exclusionReasonLabel } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 
@@ -95,7 +96,8 @@ export function ImportCsvDialog() {
   const fileInput = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
-  const [text, setText] = useState('');
+  // Texto colado sobrevive a fechar o diálogo, recarregar e sessão expirada; some depois de importar.
+  const [text, setText] = useDraft('csv-import', '');
   const [sourceError, setSourceError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [preview, setPreview] = useState<LeadImportPreview | null>(null);
@@ -122,13 +124,15 @@ export function ImportCsvDialog() {
       importLeads(vars.source, vars.mapping, vars.segment, idemKey.current),
     onSuccess: (r) => {
       setReport(r);
+      setText('');
       void queryClient.invalidateQueries({ queryKey: ['crm'] });
     },
   });
 
-  function reset() {
+  /** `keepText`: fechar antes de importar guarda o que foi colado (o arquivo escolhido não é guardado). */
+  function reset(keepText = false) {
     setFile(null);
-    setText('');
+    if (!keepText) setText('');
     setSourceError(null);
     setPreview(null);
     setMapping({});
@@ -191,7 +195,7 @@ export function ImportCsvDialog() {
         open={open}
         onOpenChange={(o) => {
           setOpen(o);
-          if (!o) reset();
+          if (!o) reset(true);
         }}
       >
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
@@ -409,10 +413,17 @@ export function ImportCsvDialog() {
           {step === 3 && report && <ImportResult report={report} />}
           {step === 3 && (
             <DialogFooter>
-              <Button variant="ghost" onClick={reset}>
+              <Button variant="ghost" onClick={() => reset()}>
                 Importar outro arquivo
               </Button>
-              <Button onClick={() => setOpen(false)}>Concluir</Button>
+              <Button
+                onClick={() => {
+                  setOpen(false);
+                  reset();
+                }}
+              >
+                Concluir
+              </Button>
             </DialogFooter>
           )}
         </DialogContent>
