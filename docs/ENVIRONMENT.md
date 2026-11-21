@@ -52,6 +52,15 @@ Variáveis de autenticação de usuário (segredo de sessão, credenciais de pro
 | `OLLAMA_MODEL` | `ai_engine/.env` | ai-engine | sim | **PENDENTE** | modelo ainda não avaliado em pt-BR |
 | `OLLAMA_EMBED_MODEL` | `ai_engine/.env` | ai-engine | depende do spike | **PENDENTE** | só existe se o spike escolher embeddings via Ollama |
 | `TXTAI_INDEX_PATH` | `ai_engine/.env` | ai-engine | sim | `/data/txtai` (ilustrativo) | caminho montado no volume `txtai_indexes` |
+| `PROMPT_TEMPLATE` | `ai_engine/.env` (host) · `.env` (compose) | ai-engine | não | `legacy` | `legacy` = prompt fixo; `universal` = template `universal@N` com o perfil da empresa (agent-config **ativo**, Configurações → Empresa → Ativação do agente). Só com `universal` o perfil entra no prompt. Fica `legacy` até a medição ao vivo; o modo em uso aparece em Agente IA (`GET /v1/ai/status` → `prompt_template`). Valor vazio derruba o engine (o compose sempre manda literal) |
+| `LOW_CONFIDENCE_THRESHOLD` | idem | ai-engine | não | `0.6` | confiança abaixo disso marca `LOW_CONFIDENCE` no engine (o backend decide com `AI_CONFIDENCE_THRESHOLD_DEFAULT`) |
+| `OLLAMA_CHAT_TIMEOUT_S` · `OLLAMA_EMBED_TIMEOUT_S` · `OLLAMA_HEALTH_TIMEOUT_S` | idem | ai-engine | não | `120` · `60` · `3` | segundos; o chat precisa ficar abaixo de `AI_ENGINE_TIMEOUT_MS` do backend |
+| `OLLAMA_NUM_CTX` | idem | ai-engine | não | `8192` | contexto fixo do modelo de chat |
+| `INDEX_PLAYBOOKS_ON_STARTUP` | idem | ai-engine | não | `true` | indexa os playbooks em segundo plano ao subir; falha não impede o boot |
+| `AI_ENGINE_TIMEOUT_MS` | `.env` | backend, worker | não | `150000` | timeout por chamada ao AI Engine (ms); acima de `OLLAMA_CHAT_TIMEOUT_S` |
+| `AI_CONFIDENCE_THRESHOLD_DEFAULT` | `.env` | backend, worker | não | `0.7` | limiar do motor de decisão quando `app_settings.ai_confidence_threshold` é nulo |
+| `SESSION_TTL_HOURS` | `.env` | backend | não | `168` | validade da sessão (1–720 h) |
+| `NEXT_PUBLIC_DATA_SOURCE` | `frontend/.env.local` | frontend | não | `api` | `api` = backend real; `mock` = demonstração com dados fictícios. **Sem a variável o app sobe em mock**, com a faixa "Modo demonstração" no topo de toda tela |
 
 Não há variável de endereço para prospecção: ela é um módulo do backend (ADR-04, ver [DECISIONS](DECISIONS.md)), não um serviço separado, e usa apenas a chave e os tetos acima.
 

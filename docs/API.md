@@ -59,6 +59,8 @@ A chamada backend → AI Engine usa `Authorization: Bearer ${AI_INTERNAL_TOKEN}`
 | GET | `/v1/leads/{leadId}` | FR-LEAD-002 | — |
 | PATCH | `/v1/leads/{leadId}` | FR-LEAD-003 | — |
 | POST | `/v1/leads/{leadId}/transitions` | FR-LEAD-004 | — |
+| POST | `/v1/leads/{leadId}/legal-basis` | FR-COMP-001 | sim |
+| PATCH | `/v1/leads/{leadId}/phone` | FR-LEAD-003 | — |
 | POST | `/v1/leads/imports/preview` | FR-LEAD-006 | — |
 | POST | `/v1/leads/imports` | FR-LEAD-006 | sim |
 | POST | `/v1/compliance/permissions` | FR-COMP-001 | — |
@@ -69,13 +71,26 @@ A chamada backend → AI Engine usa `Authorization: Bearer ${AI_INTERNAL_TOKEN}`
 | POST | `/v1/campaigns/{campaignId}/drafts` | FR-CAMP-002 | — |
 | POST | `/v1/campaigns/{campaignId}/approval` | FR-CAMP-002 | — |
 | POST | `/v1/campaigns/{campaignId}/schedule` | FR-CAMP-003 | sim |
+| GET | `/v1/campaigns/{campaignId}/followup-settings` | FR-CAMP-004 | — |
+| PUT | `/v1/campaigns/{campaignId}/followup-settings` | FR-CAMP-004 | — |
+| GET | `/v1/followups` | FR-CAMP-004 | — |
+| POST | `/v1/followups/approval` | FR-CAMP-004 | — |
+| PATCH | `/v1/followups/{followupId}` | FR-CAMP-004 | — |
+| POST | `/v1/followups/{followupId}/discard` | FR-CAMP-004 | — |
+| GET | `/v1/alerts/settings` | FR-NOTIF-003 | — |
+| PUT | `/v1/alerts/settings` | FR-NOTIF-003 | — |
+| POST | `/v1/alerts/test` | FR-NOTIF-003 | — |
 | GET | `/v1/opportunities` | FR-CRM-001 | — |
-| POST | `/v1/opportunities` | FR-CRM-001 | — |
+| POST | `/v1/opportunities` | FR-CRM-001 | sim |
 | PATCH | `/v1/opportunities/{opportunityId}/stage` | FR-CRM-001 | — |
 | POST | `/v1/opportunities/{opportunityId}/activities` | FR-CRM-002 | — |
+| PATCH | `/v1/opportunities/{opportunityId}/activities/{activityId}` | FR-CRM-002 | — |
+| GET | `/v1/leads/{leadId}/timeline` | FR-CRM-002 | — |
 | POST | `/v1/opportunities/{opportunityId}/proposals` | FR-CRM-003 | — |
 | GET | `/v1/conversations` | FR-MSG-001 | — |
 | GET | `/v1/conversations/{conversationId}/messages` | FR-MSG-001 | — |
+| POST | `/v1/conversations/{conversationId}/read` | FR-MSG-001 | — |
+| GET | `/v1/conversations/{conversationId}/insight` | FR-AI-002 | — |
 | POST | `/v1/conversations/{conversationId}/messages` | FR-MSG-004 | sim |
 | POST | `/v1/messages/{messageId}/send-review` | FR-MSG-004 | — |
 | POST | `/v1/conversations/{conversationId}/handoff` | FR-MSG-003 | sim |
@@ -83,9 +98,14 @@ A chamada backend → AI Engine usa `Authorization: Bearer ${AI_INTERNAL_TOKEN}`
 | POST | `/v1/conversations/{conversationId}/automation` | FR-MSG-003 | — |
 | POST | `/v1/ai/providers/test` | FR-AI-001 | — |
 | POST | `/v1/ai/simulations` | FR-AI-005 | — |
+| POST | `/v1/ai/simulations/message` | FR-AI-005 | — |
+| GET | `/v1/ai/scenarios` | FR-AI-005 | — |
 | GET | `/v1/knowledge/documents` | FR-AI-004 | — |
 | POST | `/v1/knowledge/documents` | FR-AI-004 | — |
 | GET | `/v1/notifications` | FR-NOTIF-001 | — |
+| PATCH | `/v1/notifications/{notificationId}/read` | FR-NOTIF-001 | — |
+| POST | `/v1/notifications/read-all` | FR-NOTIF-001 | — |
+| GET | `/v1/analytics/activities` | FR-ANALYTICS-001 | — |
 | GET | `/v1/analytics/summary` | FR-ANALYTICS-001 | — |
 
 Oito operações não aparecem na coluna "Endpoints" da matriz de rastreabilidade: `GET /v1/health`, `GET /v1/organizations/current/members`, `GET /v1/campaigns`, `GET /v1/compliance/suppressions`, `POST /v1/opportunities`, `GET /v1/conversations/{conversationId}/messages`, `POST /v1/conversations/{conversationId}/automation` e `GET /v1/knowledge/documents`. Para elas, o requisito indicado acima é o mais próximo e deve ser confirmado na revisão da matriz.
@@ -163,10 +183,12 @@ No primeiro acesso o criador da organização vira `owner` único (FR-AUTH-002).
 
 | Operação | Função | Respostas declaradas |
 |---|---|---|
-| `GET /v1/opportunities` | funil kanban por estágio (FR-CRM-001) | `200` |
-| `POST /v1/opportunities` | cria oportunidade | `201` |
+| `GET /v1/opportunities` | funil kanban por estágio (FR-CRM-001); cada item com `last_contact_at` e `next_action` (FR-CRM-002) | `200` |
+| `POST /v1/opportunities` | cria oportunidade; `Idempotency-Key` obrigatória (2026-11-21): repetir não cria outra | `201`, `400` |
 | `PATCH /v1/opportunities/{opportunityId}/stage` | move de estágio e grava `crm.stage_history` | `200`, `409` |
-| `POST /v1/opportunities/{opportunityId}/activities` | atividade ou nota com autor e data (FR-CRM-002) | `201` |
+| `POST /v1/opportunities/{opportunityId}/activities` | atividade ou nota com autor e data (FR-CRM-002); TASK com `due_at` = próxima ação | `201` |
+| `PATCH /v1/opportunities/{opportunityId}/activities/{activityId}` | `{ completed: true }` conclui a atividade (idempotente) | `200`, `404` |
+| `GET /v1/leads/{leadId}/timeline` | histórico do lead: atividades, notas, etapas e propostas, com último contato e próxima ação | `200`, `404` |
 | `POST /v1/opportunities/{opportunityId}/proposals` | proposta com valor informado por humano (FR-CRM-003) | `201` |
 
 O `409` da mudança de estágio indica movimento não permitido. A IA nunca preenche preço de proposta. A lista de estágios da oportunidade ainda não está definida nos contratos.
@@ -194,6 +216,8 @@ Fonte (FR-PROS-007, aditivo em 2026-11-18): estimativa, execução e candidato t
 | `GET /v1/leads/{leadId}` | `200`, `404` | inclui `score_breakdown`, `rules_version` e histórico |
 | `PATCH /v1/leads/{leadId}` | `200` | apenas tags e notas; **não** altera status |
 | `POST /v1/leads/{leadId}/transitions` | `200`, `409` | corpo `{ "to": LeadStatus, "reason"?: string }` |
+| `POST /v1/leads/{leadId}/legal-basis` | `200`, `403`, `404`, `409`, `422` | owner/admin, `Idempotency-Key`; corpo `{ channel, justification (≥ 30) }`; interesse legítimo B2B + FSM até `CONTACT_ALLOWED` numa transação; repetir não duplica (`permission_created: false`); opt-out/supressão → `409 CONTACT_SUPPRESSED` (FR-COMP-001) |
+| `PATCH /v1/leads/{leadId}/phone` | `200`, `404`, `409`, `422` | sales+; corpo `{ phone }`; normaliza (DDD 55 incluso), celular ou fixo BR (`422 PHONE_INVALID`); troca o número das conversas vindo da Google/OSM (origem passa a `CHANNEL`), nunca o que o cliente usou; opt-out/supressão → `409 CONTACT_SUPPRESSED`; auditado sem o número |
 | `POST /v1/leads/imports/preview` | `200`, `403`, `413`, `422` | multipart (`file` ou `text`, até 2 MB / 5.000 linhas); devolve colunas, amostra e `suggested_mapping`; nada é gravado (FR-LEAD-006) |
 | `POST /v1/leads/imports` | `200`, `403`, `409`, `413`, `422` | multipart + `mapping` (JSON) + `default_segment`; lead `NEW`, fonte `csv_import`, sem permissão de contato; mesmo arquivo devolve o relatório do lote (`replayed`) |
 
@@ -204,10 +228,12 @@ Os valores de [`LeadStatus`](contracts/schemas/LeadStatus.schema.json) estão no
 | Operação | Respostas declaradas | Observação |
 |---|---|---|
 | `GET /v1/campaigns` | `200` | lista da organização |
-| `POST /v1/campaigns` | `201`, `422` | só aceita leads `CONTACT_ALLOWED` sem supressão (FR-CAMP-001) |
+| `POST /v1/campaigns` | `201`, `422` | `filters.niches` (top N por nicho) ou `filters.lead_ids` (lista explícita, até 100; aditivo 2026-11-20); exclusões obrigatórias nas duas origens, `excluded_leads` um a um na prévia/lote da lista (FR-CAMP-001) |
 | `POST /v1/campaigns/{campaignId}/drafts` | `202` | rascunhos gerados pela IA local, em fila |
 | `POST /v1/campaigns/{campaignId}/approval` | `200` | aprovação humana obrigatória (FR-CAMP-002) |
 | `POST /v1/campaigns/{campaignId}/schedule` | `202`, `409` | idempotente; respeita limite de taxa e janela (FR-CAMP-003) |
+
+**Follow-up (FR-CAMP-004, 2026-11-21):** `GET/PUT /v1/campaigns/{campaignId}/followup-settings` (`after_business_days` 0–10, padrão 2; 0 desliga), `GET /v1/followups?campaign_id=` (pendentes e os do dia), `POST /v1/followups/approval` (owner/admin, em lote; recusados voltam em `skipped` com motivo), `PATCH /v1/followups/{followupId}` (texto do rascunho) e `POST /v1/followups/{followupId}/discard`. O worker gera no máximo um follow-up por lead depois de N dias úteis sem resposta e envia pelo agendador da campanha (os follow-ups contam no teto diário).
 
 O `422` da criação devolve o motivo de cada lead inelegível. Agendar uma campanha sem aprovação retorna `409`. Enquanto o canal de mensagens (ADR-07) não for decidido, o agendamento não produz envio real.
 
@@ -223,19 +249,21 @@ O `422` da criação devolve o motivo de cada lead inelegível. Agendar uma camp
 
 | Operação | Respostas declaradas | Observação |
 |---|---|---|
-| `GET /v1/conversations` | `200` | filtro `state` (`ConversationState`) e `cursor` |
-| `GET /v1/conversations/{conversationId}/messages` | `200` | paginado por cursor |
+| `GET /v1/conversations` | `200` | filtro `state` (`ConversationState`) e `cursor`; cada item traz `last_message_preview` (até 80 caracteres), `last_message_at`, `unread_count` (da pessoa da sessão) e `handoff` aberto ou null |
+| `GET /v1/conversations/{conversationId}/messages` | `200` | paginado por cursor; `conversation` traz o mesmo resumo da lista |
+| `POST /v1/conversations/{conversationId}/read` | `204`, `404` | marca como lida pela pessoa da sessão (viewer+); não muda a conversa |
+| `GET /v1/conversations/{conversationId}/insight` | `200`, `404` | última análise gravada (forma de `POST .../suggestions`), `{}` sem análise; `outdated=true` sem rascunho quando chegou mensagem depois; nunca chama a IA |
 | `POST /v1/conversations/{conversationId}/messages` | `202`, `409`, `422`, `502`, `503` | envio humano, sempre pela política do backend; idempotente. 503 = não enviado (pode tentar de novo); 502 `SEND_OUTCOME_UNKNOWN` e 409 `SEND_OUTCOME_PENDING` = não reenvie (Fase 1.4) |
 | `POST /v1/messages/{messageId}/send-review` | `200`, `403`, `404`, `409`, `422` | revisão humana de envio não confirmado (`OUTCOME_UNKNOWN`); nunca envia |
 | `POST /v1/conversations/{conversationId}/handoff` | `201` | cria `HumanHandoff` e muda a conversa para `HUMAN_PENDING` na mesma transação; idempotente |
 | `POST /v1/conversations/{conversationId}/handoff/accept` | `200` | vendedor assume; conversa passa a `HUMAN_ACTIVE` |
-| `POST /v1/conversations/{conversationId}/automation` | `200`, `409` | corpo `{ "to": "AI_ACTIVE" \| "AUTOMATION_PAUSED" }`; auditado |
+| `POST /v1/conversations/{conversationId}/automation` | `200`, `409`, `422` | corpo `{ "to": "AI_ACTIVE" \| "AUTOMATION_PAUSED", "reason"? }`; `reason` obrigatório para devolver à IA (HUMAN_ACTIVE → AI_ACTIVE); auditado |
 
 Os valores de [`ConversationState`](contracts/schemas/ConversationState.schema.json) estão no schema e em [DATABASE](DATABASE.md). Só `AI_ACTIVE` permite avaliar sugestão de IA; os demais estados bloqueiam envio automático. A decisão por mensagem recebida é um [`AgentAction`](contracts/schemas/AgentAction.schema.json) calculado pelo motor determinístico do backend, que pode rebaixar a recomendação da IA, nunca promovê-la (FR-MSG-004, ADR-06). A ingestão de mensagens recebidas virá pelo webhook do gateway, ainda **PENDENTE** (ADR-07), com deduplicação por `external_message_id` (FR-MSG-002).
 
 ### `notifications` — `/v1/notifications`
 
-`GET /v1/notifications` lista alertas in-app da organização: handoff pendente, Ollama indisponível e falha de fila (FR-NOTIF-001). Marcar como lida não tem rota no contrato atual. Notificação por e-mail e push é Pós-MVP (FR-NOTIF-002) e não tem canal nem provedor escolhidos.
+`GET /v1/notifications` lista alertas in-app da organização: handoff pendente, Ollama indisponível e falha de fila (FR-NOTIF-001). `PATCH /v1/notifications/{notificationId}/read` marca uma como lida (só a do próprio usuário, idempotente, viewer+) e `POST /v1/notifications/read-all` marca todas as não lidas do usuário. Alertas no WhatsApp pessoal do dono (FR-NOTIF-003, owner/admin): `GET/PUT /v1/alerts/settings` (número E.164 BR e eventos) e `POST /v1/alerts/test`; com o WhatsApp desconectado o alerta vira notificação `OWNER_ALERT` no sino. Notificação por e-mail e push é Pós-MVP (FR-NOTIF-002) e não tem canal nem provedor escolhidos.
 
 ### `prospecting` — candidatos, detalhes e importação
 
@@ -243,7 +271,7 @@ Os valores de [`ConversationState`](contracts/schemas/ConversationState.schema.j
 |---|---|---|
 | `GET /v1/prospecting/searches/{runId}/candidates` | `200` | página de `LeadCandidate` com `next_cursor` |
 | `POST /v1/prospecting/candidates/{placeId}/details` | `200`, `429` | Place Details só para candidatos selecionados e verificação HTTP própria do site; idempotente |
-| `POST /v1/prospecting/searches/{runId}/import` | `200` | corpo `{ "place_ids": [...] }` (1 a 200); devolve `created` e `duplicates`; idempotente |
+| `POST /v1/prospecting/searches/{runId}/import` | `200` | corpo `{ "place_ids": [...] }` (1 a 200); devolve `created`, `duplicates` e (aditivo 2026-11-20) `leads[]` = `{ place_id, lead_id }` de cada empresa com lead; idempotente |
 
 Todo candidato carrega `source`, `place_id`, `fields_requested`, `fetched_at` e `expires_at` (FR-PROS-003). Os resultados só são exibidos em mapa Google com atribuição (FR-PROS-004). A verificação HTTP do site bloqueia IPs privados para evitar SSRF (FR-PROS-005). A importação deduplica por `(organization_id, place_id)`: importar o mesmo lugar duas vezes não cria lead novo (FR-LEAD-001). Ausência de site é sinal de score, nunca filtro (FR-LEAD-002).
 
@@ -256,7 +284,10 @@ Todo candidato carrega `source`, `place_id`, `fields_requested`, `fetched_at` e 
 | Operação | Respostas declaradas | Observação |
 |---|---|---|
 | `POST /v1/ai/providers/test` | `200` | testa o Ollama configurado no servidor; **não aceita URL** do cliente (FR-AI-001) |
-| `POST /v1/ai/simulations` | `202` | enfileira simulações e regressão com cenários (FR-AI-005) |
+| `GET /v1/ai/status` | `200` | estado do engine/Ollama/índice, `prompt_template` (legacy/universal/null) e latência média real (`avg_latency_ms`, `latency_runs`: execuções CLASSIFY/SUGGEST_REPLY bem-sucedidas da org nos últimos 7 dias) (FR-AI-001) |
+| `POST /v1/ai/simulations` | `202`, `422` | enfileira simulações e regressão com cenários; sem `scenario_ids` e sem cenário crítico, semeia o conjunto padrão; ids inexistentes → `NO_SCENARIOS` (FR-AI-005) |
+| `POST /v1/ai/simulations/message` | `200`, `403`, `422` | laboratório (sales+): classify + suggest-reply + motor de decisão para uma mensagem digitada, com o contexto ativo da org e resposta automática desligada; não cria conversa, não grava `ai_run`, não envia nem aplica handoff/opt-out; engine fora → `ai_available: false` (FR-AI-005) |
+| `GET /v1/ai/scenarios` | `200` | cenários de regressão da org com o último resultado (entre as 20 últimas simulações) (FR-AI-005) |
 
 Por trás dessas rotas, o backend chama o AI Engine interno: `POST /v1/providers/check`, `POST /v1/classify` (`AIClassification`, FR-AI-002), `POST /v1/suggest-reply` (`SuggestedReply`, FR-AI-003) e `POST /v1/simulations/run`. Saída inválida no schema, confiança baixa ou indisponibilidade do AI Engine resultam em `HANDOFF` decidido pelo backend. Desde a Fase 1.4 o backend manda a versão ativa do contexto da organização (`agent_config`, `OrganizationAgentConfig`) e grava o carimbo `prompt_meta` (`PromptRunMeta`) de cada execução em `ai.ai_runs` (FR-AI-006); o prompt universal só é usado com `PROMPT_TEMPLATE=universal` no AI Engine (padrão `legacy`).
 

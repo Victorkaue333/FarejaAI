@@ -219,6 +219,10 @@ components:
         embed_model_available: { type: boolean }
         models: { type: array, items: { type: string }, description: Modelos instalados no Ollama (lista real) }
         latency_ms: { type: integer }
+        prompt_template:
+          type: string
+          enum: [legacy, universal]
+          description: PROMPT_TEMPLATE em uso (só universal põe o contexto da organização no prompt)
     Message:
       type: object
       required: [role, text]

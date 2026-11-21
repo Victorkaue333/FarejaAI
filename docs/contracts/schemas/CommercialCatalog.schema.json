@@ -10,8 +10,7 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 9007199254740991,
-      "readOnly": true,
-      "description": "Revisão do conteúdo; o servidor incrementa a cada PUT e ignora o valor enviado."
+      "description": "Revisão do conteúdo; o servidor incrementa a cada PUT. No PUT é opcional: se enviada e diferente da atual, 409 CATALOG_REVISION_CONFLICT."
     },
     "services": {
       "maxItems": 50,

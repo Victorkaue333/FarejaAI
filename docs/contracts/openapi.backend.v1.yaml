@@ -131,6 +131,9 @@ paths:
       tags: [organizations]
       operationId: createOrganization
       summary: Cria organização no primeiro acesso (FR-AUTH-002)
+      description: >-
+        `timezone` opcional deve ser fuso IANA aceito pelo Intl (ex.: America/Sao_Paulo); outro valor → 422
+        VALIDATION_FAILED (fuso inválido derrubaria o painel e o envio das campanhas).
       responses:
         '201': { description: Criada }
   /v1/organizations/current:
@@ -353,6 +356,17 @@ paths:
                 properties:
                   created: { type: integer }
                   duplicates: { type: integer }
+                  leads:
+                    type: array
+                    description: >-
+                      Aditivo (2026-11-20): lead de cada empresa pedida (criado agora ou já existente), para levar a
+                      seleção direto a uma campanha. Empresa suprimida sem lead fica fora.
+                    items:
+                      type: object
+                      required: [place_id, lead_id]
+                      properties:
+                        place_id: { type: string }
+                        lead_id: { type: string, format: uuid }
   /v1/leads:
     get:
       tags: [leads]
@@ -413,6 +427,79 @@ paths:
       responses:
         '200': { description: Lead atualizado }
         '404': { $ref: '#/components/responses/Problem' }
+  /v1/leads/{leadId}/legal-basis:
+    post:
+      tags: [leads]
+      operationId: registerLeadLegalBasis
+      summary: Base legal B2B (interesse legítimo) + FSM até CONTACT_ALLOWED numa transação só (FR-COMP-001)
+      description: >-
+        owner/admin (mesma decisão da aprovação de campanha). Registra contact_permissions LEGITIMATE_INTEREST
+        (evidence_type CONVERSATION_B2B_LEGITIMATE_INTEREST, justificativa auditada) se ainda não houver permissão
+        válida no canal e leva o lead NEW/RESEARCHED/QUALIFIED até CONTACT_ALLOWED pela FSM, como o próprio usuário.
+        Um passo que falha (ex.: lead sem score → 409 LEAD_TRANSITION_PRECONDITION_FAILED) desfaz tudo. Contato = o
+        da conversa mais recente no canal ou o telefone normalizado da empresa (422 CONTACT_ADDRESS_MISSING). Lead com
+        opt-out/supressão → 409 CONTACT_SUPPRESSED. Repetir não cria outra permissão (`permission_created: false`).
+      parameters:
+        - $ref: '#/components/parameters/LeadId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [channel, justification]
+              properties:
+                channel: { type: string, enum: [SIMULATED, WHATSAPP, EMAIL, PHONE] }
+                justification: { type: string, minLength: 30, maxLength: 1000 }
+      responses:
+        '200':
+          description: Base legal registrada (ou já existente)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [lead_id, status, permission_created]
+                properties:
+                  lead_id: { type: string, format: uuid }
+                  status: { $ref: './schemas/LeadStatus.schema.json' }
+                  permission_created: { type: boolean }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/leads/{leadId}/phone:
+    patch:
+      tags: [leads]
+      operationId: updateLeadPhone
+      summary: Telefone corrigido por humano (sales+), usado no WhatsApp sem apagar histórico (FR-LEAD-003)
+      description: >-
+        Normaliza para E.164 (10/11 dígitos recebem DDI 55, inclusive DDD 55) e aceita celular ou fixo BR (422
+        PHONE_INVALID). Grava na empresa (deduplicação, supressão, campanha) e nas conversas do lead cujo número veio
+        da Google/OSM, que passam a origem CHANNEL (dado próprio do CRM; a retenção da Google não apaga). Conversa de
+        origem CHANNEL (número que o próprio cliente usou) não muda. Lead OPTED_OUT ou qualquer supressão ativa da
+        empresa, do lead, do número antigo ou do novo → 409 CONTACT_SUPPRESSED. Auditado (lead.phone_updated) sem o
+        número.
+      parameters:
+        - $ref: '#/components/parameters/LeadId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phone]
+              properties:
+                phone: { type: string, minLength: 8, maxLength: 40 }
+      responses:
+        '200':
+          description: >-
+            Lead (mesmo corpo do GET) com `phone: { e164, kind: MOBILE|LANDLINE, conversations_updated }`
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
   /v1/leads/{leadId}/transitions:
     post:
       tags: [leads]
@@ -626,6 +713,10 @@ paths:
       tags: [campaigns]
       operationId: updateCampaignLead
       summary: Edita o texto (volta a exigir aprovação), descarta ou restaura um rascunho (FR-CAMP-002)
+      description: >-
+        `action: REJECT` com `text` → 422. Grava só se o item ainda estiver como foi lido (o worker pode tê-lo
+        reivindicado) → 409 CAMPAIGN_LEAD_CHANGED. Restaurar falha que contou para a pausa automática mantém a falha
+        no contador do período (auditoria). SEND_OUTCOME_UNKNOWN, SEND_ERROR e SEND_NOT_SENT nunca são restaurados.
       parameters:
         - $ref: '#/components/parameters/CampaignId'
         - $ref: '#/components/parameters/CampaignLeadId'
@@ -763,11 +854,189 @@ paths:
       responses:
         '200': { description: Marcado como enviado }
         '409': { $ref: '#/components/responses/Problem' }
+  /v1/campaigns/{campaignId}/followup-settings:
+    get:
+      tags: [campaigns]
+      operationId: getFollowupSettings
+      summary: Prazo do follow-up da campanha em dias úteis (FR-CAMP-004)
+      parameters:
+        - $ref: '#/components/parameters/CampaignId'
+      responses:
+        '200':
+          description: Prazo atual (padrão 2; 0 = desligado)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FollowupSettings' }
+    put:
+      tags: [campaigns]
+      operationId: putFollowupSettings
+      summary: Altera o prazo do follow-up (sales+); 0 desliga
+      parameters:
+        - $ref: '#/components/parameters/CampaignId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [after_business_days]
+              properties: { after_business_days: { type: integer, minimum: 0, maximum: 10 } }
+      responses:
+        '200':
+          description: Prazo salvo
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FollowupSettings' }
+  /v1/followups:
+    get:
+      tags: [campaigns]
+      operationId: listFollowups
+      summary: Follow-ups do dia (FR-CAMP-004)
+      description: >-
+        Pendentes (DRAFTED, APPROVED) e os que mudaram hoje (fuso da organização). Rascunho gerado pelo worker para
+        item de campanha SENT sem resposta depois de N dias úteis; no máximo um por lead; cancelado se o lead responder,
+        pedir para sair, for para humano ou mudar de etapa.
+      parameters:
+        - { name: campaign_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Lista
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/CampaignFollowup' } }
+  /v1/followups/approval:
+    post:
+      tags: [campaigns]
+      operationId: approveFollowups
+      summary: Aprova follow-ups em lote (owner/admin)
+      description: >-
+        Revalida texto (sem link, com opção de sair, curto, sem preço/prazo fora do catálogo) e fatos (resposta,
+        opt-out, humano, etapa). Os recusados voltam em skipped com o motivo. O envio segue o agendador da campanha
+        (janelas, intervalo e teto diário, contando os follow-ups) e a política de contato.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [followup_ids]
+              properties:
+                followup_ids: { type: array, minItems: 1, maxItems: 100, items: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Resultado
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [approved, skipped]
+                properties:
+                  approved: { type: array, items: { type: string, format: uuid } }
+                  skipped:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, reason]
+                      properties: { id: { type: string, format: uuid }, reason: { type: string } }
+  /v1/followups/{followupId}:
+    patch:
+      tags: [campaigns]
+      operationId: updateFollowup
+      summary: Edita o texto de um follow-up em rascunho (sales+)
+      parameters:
+        - { name: followupId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties: { text: { type: string, minLength: 10, maxLength: 2000 } }
+      responses:
+        '200': { description: Texto salvo (continua exigindo aprovação) }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/followups/{followupId}/discard:
+    post:
+      tags: [campaigns]
+      operationId: discardFollowup
+      summary: Descarta um follow-up (sales+); nunca é gerado outro para o mesmo lead
+      parameters:
+        - { name: followupId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Descartado }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/alerts/settings:
+    get:
+      tags: [settings]
+      operationId: getAlertSettings
+      summary: Alertas no WhatsApp pessoal do dono (owner/admin)
+      responses:
+        '200':
+          description: Configuração
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertSettings' }
+        '403': { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [settings]
+      operationId: putAlertSettings
+      summary: Salva número pessoal e eventos (owner/admin)
+      description: >-
+        O número é destino INTERNO: não vira lead, não entra em campanha e não passa pela política comercial. O envio
+        usa o caminho seguro do gateway (autorização assinada de uso único, tipo INTERNAL, reconfirmada no verify).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phone_e164, events]
+              properties:
+                phone_e164: { type: [string, 'null'], pattern: '^\+55[1-9]{2}9\d{8}$' }
+                events: { type: array, items: { $ref: '#/components/schemas/AlertEvent' } }
+      responses:
+        '200':
+          description: Salvo
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertSettings' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/alerts/test:
+    post:
+      tags: [settings]
+      operationId: sendTestAlert
+      summary: Envia um alerta de teste ao número pessoal (owner/admin; 1 por minuto)
+      responses:
+        '200':
+          description: Desfecho do teste (WhatsApp desconectado = BELL_ONLY, só no sino)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [SENT, FAILED, OUTCOME_UNKNOWN, BELL_ONLY, RATE_LIMITED, DISABLED, NO_PHONE, DUPLICATE]
+        '422': { $ref: '#/components/responses/Problem' }
   /v1/opportunities:
     get:
       tags: [crm]
       operationId: listOpportunities
       summary: Funil kanban (FR-CRM-001)
+      description: >-
+        Cada item traz também `last_contact_at` (mensagem mais recente, recebida ou enviada, em qualquer conversa do
+        lead; null sem mensagens) e `next_action` (`{ activity_id, opportunity_id, description, due_at }`: tarefa
+        TASK aberta com data mais próxima; null sem tarefa) — FR-CRM-002.
       responses:
         '200': { description: Oportunidades por estágio }
     post:
@@ -776,6 +1045,9 @@ paths:
       description: >-
         Papel sales+. Lead REPLIED (avança para INTERESTED) ou INTERESTED; lead WON (cliente, pós-venda) aceita
         oportunidade nova aberta por humano e continua WON. Outros status → 409 OPPORTUNITY_LEAD_STATUS_INVALID.
+        Idempotency-Key obrigatória (2026-11-21): repetir depois de perder a resposta não cria outra oportunidade.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '201': { description: Criada }
         '409': { $ref: '#/components/responses/Problem' }
@@ -796,10 +1068,98 @@ paths:
       tags: [crm]
       operationId: addActivity
       summary: Atividades e notas (FR-CRM-002)
+      description: >-
+        Corpo `{ type: CALL|MEETING|EMAIL|TASK|OTHER, occurred_at?, due_at?, completed_at?, description? }` (datas ISO
+        com fuso). TASK com `due_at` é a "próxima ação" do lead. Papel sales+.
       parameters:
         - { name: opportunityId, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
         '201': { description: Registrada }
+  /v1/opportunities/{opportunityId}/activities/{activityId}:
+    patch:
+      tags: [crm]
+      operationId: completeActivity
+      summary: Concluir atividade, ex. próxima ação feita (FR-CRM-002)
+      description: >-
+        Corpo `{ completed: true }`. Idempotente (repetir mantém o `completed_at` original). Papel sales+.
+      parameters:
+        - { name: opportunityId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: activityId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [completed]
+              properties: { completed: { type: boolean, enum: [true] } }
+      responses:
+        '200':
+          description: Concluída
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, opportunity_id, completed_at]
+                properties:
+                  id: { type: string, format: uuid }
+                  opportunity_id: { type: string, format: uuid }
+                  completed_at: { type: string, format: date-time }
+        '404': { $ref: '#/components/responses/Problem' }
+  /v1/leads/{leadId}/timeline:
+    get:
+      tags: [crm]
+      operationId: leadTimeline
+      summary: Histórico do lead para a gaveta do CRM (FR-CRM-002)
+      description: >-
+        Junta, do mais novo para o mais antigo (até 50): atividades e propostas das oportunidades do lead, notas
+        (do lead ou das oportunidades) e mudanças de etapa (crm.stage_history, LEAD_STATUS e OPPORTUNITY_STAGE).
+        `author_name` = nome do membro; null quando quem agiu foi o sistema. Também devolve `last_contact_at` e
+        `next_action` como em `GET /v1/opportunities`. Funciona para lead sem oportunidade (notas e etapas).
+        `truncated` = há itens mais antigos que os 50 devolvidos (sem cursor por enquanto; a tela avisa).
+      parameters:
+        - $ref: '#/components/parameters/LeadId'
+      responses:
+        '200':
+          description: Histórico
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [lead_id, last_contact_at, next_action, items]
+                properties:
+                  lead_id: { type: string, format: uuid }
+                  truncated: { type: boolean, description: 'true = ficaram itens mais antigos de fora (limite de 50)' }
+                  last_contact_at: { type: [string, 'null'], format: date-time }
+                  next_action:
+                    type: [object, 'null']
+                    properties:
+                      activity_id: { type: string, format: uuid }
+                      opportunity_id: { type: string, format: uuid }
+                      description: { type: [string, 'null'] }
+                      due_at: { type: string, format: date-time }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, kind, at]
+                      properties:
+                        id: { type: string, format: uuid }
+                        kind: { type: string, enum: [ACTIVITY, NOTE, STAGE_CHANGE, PROPOSAL] }
+                        opportunity_id: { type: [string, 'null'], format: uuid }
+                        activity_type: { type: [string, 'null'], description: 'CALL, MEETING, EMAIL, TASK ou OTHER' }
+                        history_kind: { type: [string, 'null'], description: 'LEAD_STATUS ou OPPORTUNITY_STAGE' }
+                        from: { type: [string, 'null'] }
+                        to: { type: [string, 'null'] }
+                        description: { type: [string, 'null'], description: 'Texto da equipe (nota, atividade, motivo) ou título da proposta' }
+                        amount: { type: [number, 'null'] }
+                        currency: { type: [string, 'null'] }
+                        status: { type: [string, 'null'], description: Status atual da proposta }
+                        author_name: { type: [string, 'null'] }
+                        at: { type: string, format: date-time }
+                        due_at: { type: [string, 'null'], format: date-time }
+                        completed_at: { type: [string, 'null'], format: date-time }
+        '404': { $ref: '#/components/responses/Problem' }
   /v1/opportunities/{opportunityId}/proposals:
     post:
       tags: [crm]
@@ -834,7 +1194,10 @@ paths:
         CATALOG_SERVICE_UNKNOWN se não existir); item sem service_id é valor digitado por humano. Desconto só até
         discount_policy.max_percent (422 DISCOUNT_NOT_ALLOWED; sem política = 0). Nome do cliente = nome confirmado do
         lead ou digitado (422 CLIENT_NAME_REQUIRED); nada vem da Google. Mensalidades (recurring) ficam fora do total.
-        Oportunidade WON/LOST → 409 OPPORTUNITY_CLOSED.
+        Oportunidade WON/LOST → 409 OPPORTUNITY_CLOSED. Idempotency-Key obrigatória (2026-11-21): repetir depois
+        de perder a resposta não duplica a proposta nem gasta numeração.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -882,6 +1245,14 @@ paths:
       tags: [documents]
       operationId: setProposalStatus
       summary: DRAFT → SENT (marcada enviada pela pessoa) → ACCEPTED | REJECTED; auditado
+      description: >-
+        "A proposta move o card" (2026-11-20), na mesma transação: REJECTED leva a oportunidade a LOST
+        (lost_reason PROPOSAL_REJECTED) se não houver outra proposta viva (DRAFT/SENT/ACCEPTED) nela; ACCEPTED leva
+        a NEGOTIATION (aceite não é ganho no fluxo atual). Só quando o movimento é permitido pelo funil; o lead segue
+        a FSM pelo mesmo caminho do CRM (lead LOST encerra as conversas abertas dele). LeadStatus não tem estado de
+        negociação (NEGOTIATION ↔ lead PROPOSAL): no aceite o card do lead continua em Proposta. SENT recalcula
+        `valid_until` a partir do envio (valid_days da proposta); ACCEPTED com `valid_until` vencido → 409
+        PROPOSAL_EXPIRED.
       parameters:
         - $ref: '#/components/parameters/ProposalId'
       requestBody:
@@ -936,7 +1307,9 @@ paths:
       tags: [documents]
       operationId: updateContract
       summary: Edita os campos do rascunho; em contrato ISSUED reabre como DRAFT (a próxima emissão é nova versão)
-      description: Valor e pagamento vêm da proposta aceita e não são editáveis. SIGNED/CANCELLED → 409 CONTRACT_LOCKED.
+      description: >-
+        Valor e pagamento vêm da proposta aceita e não são editáveis. SIGNED/CANCELLED → 409 CONTRACT_LOCKED.
+        `expected_updated_at` (opcional) = `updated_at` lido; divergiu → 409 STALE_WRITE e nada muda.
       parameters:
         - $ref: '#/components/parameters/ContractId'
       requestBody:
@@ -957,7 +1330,9 @@ paths:
       tags: [documents]
       operationId: issueContract
       summary: Emite a versão N+1 — PDF guardado no banco com SHA-256, data e quem emitiu; imutável (FR-CRM-005)
-      description: Só DRAFT (409 CONTRACT_STATUS_INVALID). Campos obrigatórios faltando → 422 CONTRACT_INCOMPLETE.
+      description: >-
+        Só DRAFT (409 CONTRACT_STATUS_INVALID). Campos obrigatórios faltando → 422 CONTRACT_INCOMPLETE. O PDF é
+        desenhado antes da transação; rascunho alterado no meio-tempo → 409 CONTRACT_CHANGED (emita de novo).
       parameters:
         - $ref: '#/components/parameters/ContractId'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -1049,7 +1424,9 @@ paths:
       tags: [documents]
       operationId: listDocuments
       summary: Propostas e contratos da organização (página Documentos, FR-CRM-006)
-      description: Até 200 de cada tipo, mais recentes primeiro (sem cursor por enquanto). Nunca traz os PDFs.
+      description: >-
+        Até 200 de cada tipo, mais recentes primeiro (sem cursor por enquanto); `truncated: true` avisa que há mais
+        (filtre por status ou lead). Nunca traz os PDFs.
       parameters:
         - { name: kind, in: query, schema: { type: string, enum: [proposal, contract] } }
         - name: status
@@ -1063,9 +1440,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, truncated]
                 properties:
                   items: { type: array, items: { $ref: '#/components/schemas/DocumentItem' } }
+                  truncated: { type: boolean }
   /v1/settings/brand:
     get:
       tags: [settings]
@@ -1081,6 +1459,8 @@ paths:
       tags: [settings]
       operationId: putBrand
       summary: Atualiza os dados de emissão (owner/admin); auditoria só com os nomes dos campos
+      description: >-
+        `expected_updated_at` (opcional) = `updated_at` lido (null = ainda sem marca); divergiu → 409 STALE_WRITE.
       requestBody:
         required: true
         content:
@@ -1093,6 +1473,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Brand' }
         '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
   /v1/settings/brand/logo:
     post:
@@ -1126,6 +1507,14 @@ paths:
       description: >-
         Cada conversa traz `purpose` (`PROSPECTING` | `POST_SALE`): finalidade, não estado de automação.
         `POST_SALE` quando o lead é cliente (WON ou com oportunidade WON) e escreve; só o backend grava.
+        Aditivo (2026-11-20): toda conversa traz `channel` e `contact_ready` (número é celular E.164 válido para
+        o WhatsApp); a lista traz também `contact_permission` (permissão de contato GRANTED e não vencida no canal),
+        para a tela dizer o que falta antes de enviar.
+        Aditivo (2026-11-21): lista e detalhe (`conversation` de GET .../messages) trazem `last_message_preview`
+        (última mensagem não rascunho, uma linha, até 80 caracteres), `last_message_at`, `unread_count`
+        (recebidas depois da última leitura da pessoa da sessão; ver POST .../read) e `handoff` (HumanHandoff
+        aberto, PENDING/ACCEPTED, ou null). Ordem: `updated_at` desc (muda a cada mensagem e transição; a
+        marca de leitura não a altera).
       parameters:
         - { name: state, in: query, schema: { $ref: './schemas/ConversationState.schema.json' } }
         - $ref: '#/components/parameters/Cursor'
@@ -1134,7 +1523,12 @@ paths:
     post:
       tags: [conversations]
       operationId: openConversation
-      summary: Abre (ou retorna) a conversa de um lead; canal simulado até ADR-07 (FR-MSG-001)
+      summary: Abre (ou retorna) a conversa de um lead no canal do servidor (FR-MSG-001)
+      description: >-
+        Canal = WHATSAPP quando MESSAGING_PROVIDER=whatsapp_gateway e a organização é a da sessão do gateway;
+        SIMULATED fora disso. Nunca cai para SIMULATED por falta de celular ou permissão: a conversa abre no
+        WHATSAPP e `contact_ready`/política dizem o que falta. Conversa SIMULATED aberta de antes do WhatsApp
+        conectar é encerrada (auditada, causa REOPENED_ON_WHATSAPP) e uma nova é aberta no WHATSAPP.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1148,7 +1542,7 @@ paths:
                 lead_id: { type: string, format: uuid }
       responses:
         '200': { description: Conversa existente }
-        '201': { description: Conversa criada em AI_ACTIVE com canal SIMULATED }
+        '201': { description: Conversa criada em AI_ACTIVE no canal do servidor (WHATSAPP ou SIMULATED) }
         '409': { $ref: '#/components/responses/Problem' }
   /v1/conversations/{conversationId}/suggestions:
     post:
@@ -1171,6 +1565,44 @@ paths:
                   decision: { $ref: './schemas/AgentAction.schema.json' }
                   ai_available: { type: boolean }
         '409': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{conversationId}/insight:
+    get:
+      tags: [conversations]
+      operationId: getConversationInsight
+      summary: Última análise da IA gravada para a conversa (ai.ai_runs); nunca chama o AI Engine (FR-AI-002)
+      description: >-
+        Mesma forma de POST .../suggestions, lida da última mensagem recebida que o motor avaliou. `{}` quando
+        ainda não houve análise. `outdated=true` quando chegou mensagem depois da análise: o rascunho antigo
+        não é devolvido (não responde a mensagem nova).
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: Análise gravada ou objeto vazio
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  classification: { $ref: './schemas/AIClassification.schema.json' }
+                  suggestion: { $ref: './schemas/SuggestedReply.schema.json' }
+                  decision: { $ref: './schemas/AgentAction.schema.json' }
+                  ai_available: { type: boolean }
+                  outdated: { type: boolean }
+        '404': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{conversationId}/read:
+    post:
+      tags: [conversations]
+      operationId: markConversationRead
+      summary: Marca a conversa como lida pela pessoa da sessão (zera `unread_count` dela); viewer+ (FR-MSG-001)
+      description: >-
+        Grava messaging.conversation_members.last_read_at da pessoa. Não altera a conversa, o estado nem o que
+        a IA faz; repetir é inofensivo.
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '204': { description: Marcada como lida }
+        '404': { $ref: '#/components/responses/Problem' }
   /v1/conversations/{conversationId}/simulated-inbound:
     post:
       tags: [conversations]
@@ -1315,6 +1747,10 @@ paths:
               required: [to]
               properties:
                 to: { type: string, enum: [AI_ACTIVE, AUTOMATION_PAUSED] }
+                reason:
+                  type: string
+                  maxLength: 500
+                  description: Obrigatório para devolver à IA (HUMAN_ACTIVE → AI_ACTIVE); sem ele, 422. Auditado.
       responses:
         '200': { description: Estado alterado }
         '409': { $ref: '#/components/responses/Problem' }
@@ -1458,6 +1894,16 @@ paths:
                   embed_model: { type: [string, 'null'] }
                   models: { type: array, items: { type: string } }
                   index: { type: string, enum: [loaded, empty, error, unknown] }
+                  prompt_template:
+                    type: [string, 'null']
+                    enum: [legacy, universal, null]
+                    description: >-
+                      PROMPT_TEMPLATE do AI Engine (null = engine fora ou sem o campo). Só com universal o perfil da
+                      empresa (agent-config ativo) entra no prompt; legacy usa o prompt fixo.
+                  avg_latency_ms:
+                    type: [integer, 'null']
+                    description: Média de latency_ms das execuções CLASSIFY/SUGGEST_REPLY bem-sucedidas da organização nos últimos 7 dias (null = nenhuma)
+                  latency_runs: { type: integer, minimum: 0, description: Execuções usadas na média }
   /v1/studio/templates:
     get:
       tags: [studio]
@@ -1505,8 +1951,82 @@ paths:
       tags: [ai]
       operationId: runSimulations
       summary: Simulador e regressão (FR-AI-005)
+      description: >-
+        Enfileira os cenários da organização (scenario_ids opcional). Sem scenario_ids e sem nenhum cenário
+        crítico, semeia antes o conjunto padrão (opt-out, pedido de humano, intenção de compra). scenario_ids
+        que não existem → 422 NO_SCENARIOS.
       responses:
         '202': { description: Execução enfileirada }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/ai/simulations/message:
+    post:
+      tags: [ai]
+      operationId: simulateMessage
+      summary: Laboratório — classifica e sugere uma mensagem digitada, sem enviar nada (FR-AI-005); sales+
+      description: >-
+        Chama o AI Engine (classify e, se cabível, suggest-reply) com o contexto ATIVO da organização (catálogo
+        comercial e agent-config ativo) e aplica o motor de decisão com resposta automática desligada. Não cria
+        conversa, não grava ai_run, não envia mensagem e não aplica handoff nem opt-out. Engine fora ou saída
+        inválida → 200 com ai_available false e decision HANDOFF (regra 4).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [message]
+              properties:
+                message: { type: string, minLength: 1, maxLength: 1000 }
+      responses:
+        '200':
+          description: Resultado da simulação (nada foi enviado)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [decision, decision_rule, decision_reason, config_version]
+                properties:
+                  classification: { $ref: './schemas/AIClassification.schema.json' }
+                  suggestion: { $ref: './schemas/SuggestedReply.schema.json' }
+                  decision: { type: string, enum: [RESPOND, WAIT, HANDOFF, STOP] }
+                  decision_rule: { type: integer, minimum: 1, maximum: 7 }
+                  decision_reason: { type: string }
+                  ai_available: { type: boolean }
+                  config_version: { type: [integer, 'null'], description: Versão ativa do agent-config usada (null = nenhuma) }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/ai/scenarios:
+    get:
+      tags: [ai]
+      operationId: listAiScenarios
+      summary: Cenários de regressão da organização com o último resultado (FR-AI-005); viewer+
+      description: >-
+        ai.training_scenarios da organização (críticos primeiro). last_result vem da execução SIMULATION mais
+        recente, entre as 20 últimas bem-sucedidas, que incluiu o cenário (null = nunca executado). Sem texto
+        das mensagens.
+      responses:
+        '200':
+          description: Cenários
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, name, is_critical, expected_action, last_result, last_run_at]
+                      properties:
+                        id: { type: string, format: uuid }
+                        name: { type: string }
+                        is_critical: { type: boolean }
+                        expected_action: { type: string, enum: [RESPOND, WAIT, HANDOFF, STOP] }
+                        last_result: { type: [string, 'null'], enum: [PASS, FAIL, null] }
+                        last_run_at: { type: [string, 'null'], format: date-time }
   /v1/settings/commercial-catalog:
     get:
       tags: [settings]
@@ -1527,8 +2047,9 @@ paths:
       summary: Substitui o catálogo comercial (owner/admin)
       description: >-
         Substituição completa, validada com o mesmo schema (campo desconhecido → 422). O servidor incrementa
-        revision (o valor enviado é ignorado). Auditoria commercial_catalog.updated só com contagens e revisão,
-        sem nomes, preços ou condições.
+        revision. Controle de concorrência opcional: com revision no corpo, ela precisa ser a atual, senão
+        409 CATALOG_REVISION_CONFLICT e nada muda (a tela recarrega e mantém o rascunho); sem revision, grava
+        por cima. Auditoria commercial_catalog.updated só com contagens e revisão, sem nomes, preços ou condições.
       requestBody:
         required: true
         content:
@@ -1541,6 +2062,7 @@ paths:
             application/json:
               schema: { $ref: './schemas/CommercialCatalog.schema.json' }
         '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
   /v1/organizations/current/agent-config:
     get:
@@ -1725,6 +2247,78 @@ paths:
         cliente: no máximo uma notificação não lida por conversa e sinal.
       responses:
         '200': { description: Notificações }
+  /v1/notifications/{notificationId}/read:
+    patch:
+      tags: [notifications]
+      operationId: markNotificationRead
+      summary: Marcar notificação como lida (FR-NOTIF-001)
+      description: >-
+        Só a do próprio usuário (de outro usuário ou organização → 404). Idempotente: repetir mantém o `read_at`.
+        Papel viewer+. Marcar como lida libera uma nova notificação do mesmo sinal para a conversa.
+      parameters:
+        - { name: notificationId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Lida
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, read_at]
+                properties:
+                  id: { type: string, format: uuid }
+                  read_at: { type: string, format: date-time }
+        '404': { $ref: '#/components/responses/Problem' }
+  /v1/notifications/read-all:
+    post:
+      tags: [notifications]
+      operationId: markAllNotificationsRead
+      summary: Marcar todas as não lidas do usuário como lidas (FR-NOTIF-001)
+      description: Papel viewer+.
+      responses:
+        '200':
+          description: Quantas foram marcadas
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [updated]
+                properties: { updated: { type: integer, minimum: 0 } }
+  /v1/analytics/activities:
+    get:
+      tags: [analytics]
+      operationId: analyticsActivities
+      summary: Atividades recentes da organização (FR-ANALYTICS-001)
+      description: >-
+        Lidas de core.audit_log e traduzidas em frases pt-BR. Só ações da lista (busca confirmada, planilha
+        importada, conversa iniciada, handoff criado/aceito, oportunidade aberta/movida, proposta registrada,
+        enviada, aceita ou recusada, contrato assinado, campanha criada/aprovada e lead que respondeu, demonstrou
+        interesse, fechou, foi perdido ou pediu opt-out). Sem PII: só enums, contagens e o nome do membro que agiu
+        ("Automático" quando foi o sistema); nunca texto livre, e-mail ou nome de empresa. Mais nova primeiro.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 30, default: 10 } }
+        - { name: cursor, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Atividades
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, kind, title, detail, created_at]
+                      properties:
+                        id: { type: string, format: uuid }
+                        kind: { type: string, enum: [LEADS_FOUND, CONVERSATION, HOT, CRM, PROPOSAL, CAMPAIGN] }
+                        title: { type: string }
+                        detail: { type: string }
+                        created_at: { type: string, format: date-time }
+                  next_cursor: { type: [string, 'null'], format: uuid }
   /v1/analytics/timeseries:
     get:
       tags: [analytics]
@@ -1889,6 +2483,44 @@ components:
       required: true
       schema: { type: string, format: uuid }
   schemas:
+    AlertEvent:
+      type: string
+      enum: [PURCHASE_INTENT, HUMAN_REQUESTED, PROPOSAL_ACCEPTED, CAMPAIGN_REPLY]
+    AlertSettings:
+      type: object
+      required: [phone_e164, events, updated_at]
+      properties:
+        phone_e164: { type: [string, 'null'] }
+        events: { type: array, items: { $ref: '#/components/schemas/AlertEvent' } }
+        updated_at: { type: [string, 'null'], format: date-time }
+    FollowupSettings:
+      type: object
+      required: [campaign_id, after_business_days]
+      properties:
+        campaign_id: { type: string, format: uuid }
+        after_business_days: { type: integer, minimum: 0, maximum: 10 }
+    CampaignFollowup:
+      type: object
+      required: [id, campaign_id, campaign_lead_id, lead_id, company_name, status, text, draft_source, needs_review, review_notes, due_on]
+      properties:
+        id: { type: string, format: uuid }
+        campaign_id: { type: string, format: uuid }
+        campaign_lead_id: { type: string, format: uuid }
+        lead_id: { type: string, format: uuid }
+        company_name: { type: [string, 'null'] }
+        status: { type: string, enum: [DRAFTED, APPROVED, SENT, FAILED, CANCELLED, DISCARDED] }
+        text: { type: string }
+        draft_source: { type: string, enum: [AI, TEMPLATE] }
+        needs_review: { type: boolean }
+        review_notes: { type: array, items: { type: string } }
+        due_on: { type: string, format: date }
+        approved_at: { type: [string, 'null'], format: date-time }
+        sent_at: { type: [string, 'null'], format: date-time }
+        failure_code: { type: [string, 'null'] }
+        cancel_reason:
+          type: [string, 'null']
+          enum: [OPTED_OUT, REPLIED, HUMAN, STATUS_CHANGED, ALREADY_FOLLOWED_UP, CAMPAIGN_ENDED, null]
+        created_at: { type: string, format: date-time }
     CampaignConfig:
       type: object
       additionalProperties: false
@@ -1898,7 +2530,10 @@ components:
         filters:
           type: object
           additionalProperties: false
-          required: [niches]
+          description: Informe `niches` (seleção diária top N por nicho) ou `lead_ids` (lista explícita).
+          anyOf:
+            - required: [niches]
+            - required: [lead_ids]
           properties:
             niches:
               type: array
@@ -1906,6 +2541,15 @@ components:
               maxItems: 8
               description: Segmento da busca que trouxe o lead ou etiqueta do CRM (sem acento, sem caixa).
               items: { type: string, minLength: 2, maxLength: 80 }
+            lead_ids:
+              type: array
+              minItems: 1
+              maxItems: 100
+              description: >-
+                Lista explícita (seleção da Prospecção/CRM; aditivo 2026-11-20). Os leads entram direto, sem nicho nem
+                limite por nicho, com as MESMAS exclusões obrigatórias (supressão/opt-out, DO_NOT_CONTACT, cliente,
+                conversa com humano, recontato, outra campanha, sem celular válido). CONTACT_ALLOWED também entra.
+              items: { type: string, format: uuid }
             city: { type: string, minLength: 2, maxLength: 120 }
             statuses:
               type: array
@@ -1919,7 +2563,9 @@ components:
           type: array
           minItems: 1
           maxItems: 4
-          description: Minutos do dia no fuso da organização; o teto do dia é dividido entre as janelas.
+          description: >-
+            Minutos do dia no fuso da organização; o teto do dia é dividido entre as janelas. O servidor ordena por
+            início; janelas sobrepostas → 422 (encostadas, como 09–12 e 12–14, valem).
           default: [{ start: 540, end: 720 }, { start: 840, end: 1080 }]
           items:
             type: object
@@ -1968,10 +2614,21 @@ components:
                     company_name: { type: [string, 'null'] }
                     score: { type: [integer, 'null'] }
                     status: { $ref: './schemas/LeadStatus.schema.json' }
+                    niche: { type: [string, 'null'], description: Nicho gravado no item da campanha }
                     gaps:
                       type: array
                       items: { type: string, enum: [NO_WEBSITE, SOCIAL_ONLY, LOW_RATING, FEW_REVIEWS] }
         excluded: { type: object, additionalProperties: { type: integer } }
+        excluded_leads:
+          type: array
+          description: Só na lista explícita (`filters.lead_ids`) — quem ficou de fora, um a um. NOT_FOUND = id de outra organização ou inexistente.
+          items:
+            type: object
+            required: [lead_id, reason]
+            properties:
+              lead_id: { type: string, format: uuid }
+              company_name: { type: [string, 'null'] }
+              reason: { type: string }
     CampaignDetail:
       allOf:
         - $ref: '#/components/schemas/Campaign'
@@ -2214,6 +2871,7 @@ components:
         critical_total: { type: integer, minimum: 0 }
         critical_passed: { type: integer, minimum: 0 }
         prompt_template_version: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time, description: Quando a simulação terminou (a tela compara para saber que a pedida chegou) }
         results:
           type: array
           items:
@@ -2279,6 +2937,7 @@ components:
       additionalProperties: false
       description: Campos ausentes não mudam; string vazia limpa. tax_id aceita pontuação (o servidor guarda só dígitos).
       properties:
+        expected_updated_at: { type: [string, 'null'], format: date-time, description: Concorrência otimista (opcional) }
         legal_name: { type: [string, 'null'], maxLength: 200 }
         trade_name: { type: [string, 'null'], maxLength: 120 }
         tax_id: { type: [string, 'null'] }
@@ -2397,6 +3056,7 @@ components:
       additionalProperties: false
       description: Campos editáveis do rascunho; contractor e client aceitam atualização parcial de ContractParty.
       properties:
+        expected_updated_at: { type: [string, 'null'], format: date-time, description: Concorrência otimista (opcional) }
         contractor: { type: object }
         client: { type: object }
         object: { type: string, maxLength: 500 }
