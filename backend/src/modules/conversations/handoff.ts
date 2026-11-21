@@ -42,7 +42,8 @@ export async function createHandoff(deps: HandoffDeps, tx: Tx, h: HandoffInput):
     orderBy: { createdAt: 'desc' },
     take: 5,
   });
-  const lastInbound = last.find((m) => m.direction === 'INBOUND');
+  // Reação/apagamento (SYSTEM) não é "mensagem do contato" para o resumo.
+  const lastInbound = last.find((m) => m.direction === 'INBOUND' && m.authorKind !== 'SYSTEM');
   // Sem IA: resumo montado das últimas mensagens (SDD §10.3).
   const summary = (
     h.summary ?? (lastInbound ? `Última mensagem do contato: ${lastInbound.body}` : 'Handoff solicitado.')

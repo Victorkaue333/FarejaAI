@@ -15,7 +15,7 @@ export interface InboundMessage {
   leadId: string;
   conversationId: string;
   messageId: string;
-  /** Texto do contato; null = mídia sem texto (o placeholder "[image]" nunca é avaliado). */
+  /** Texto do contato; null = mídia sem texto (o corpo "[Imagem]" nunca é avaliado). */
   text: string | null;
 }
 

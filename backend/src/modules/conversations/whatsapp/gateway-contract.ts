@@ -56,9 +56,25 @@ export const GatewayEvent = z.discriminatedUnion('event_type', [
         .regex(/^[1-9]\d{7,14}$/)
         .nullable(),
       contact_name: z.string().max(256).nullable(),
-      message_type: z.enum(['text', 'image', 'video', 'audio', 'document', 'sticker', 'location', 'contact', 'other']),
+      message_type: z.enum([
+        'text',
+        'image',
+        'video',
+        'audio',
+        'document',
+        'sticker',
+        'location',
+        'contact',
+        'other',
+        'reaction',
+        'edit',
+        'revoke',
+      ]),
       text: z.string().nullable(),
       wa_timestamp: z.iso.datetime(),
+      /** Alvo de reação/edição/apagamento (aditivo no schema 1.0). */
+      target_external_message_id: z.string().min(1).optional(),
+      forwarded: z.literal(true).optional(),
     }),
   ),
   envelope(

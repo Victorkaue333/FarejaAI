@@ -46,7 +46,7 @@ const ServicesZ = z
 
 /**
  * Catálogo comercial v2: espelho exato de docs/contracts/schemas/CommercialCatalog.schema.json (o spec compara).
- * `revision` é do servidor (incrementa a cada PUT); no corpo do PUT é ignorada.
+ * `revision` é do servidor (incrementa a cada PUT); no corpo do PUT, se vier, precisa ser a atual (senão 409).
  */
 export const CommercialCatalogV2Z = z.strictObject({
   version: z.literal(2),

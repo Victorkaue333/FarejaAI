@@ -10,6 +10,7 @@ import { AppError } from '../../../common/errors';
 import { logger } from '../../../common/logger';
 import { APP_CONFIG, type AppConfig } from '../../../config/env';
 import { PRISMA, REDIS, type Db, type Tx } from '../../../infra/infra.module';
+import { internalAlertAllowed } from '../../alerts/internal-alert';
 import { AuditService, OutboxService } from '../../audit/audit.module';
 import { Public } from '../../auth/auth.decorators';
 import type { PolicyBlock } from '../../compliance/contact-policy';
@@ -22,6 +23,7 @@ import { sanitizeContactName } from '../../leads/lead-identity';
 import { LeadsService } from '../../leads/leads.service';
 import { NotificationsService } from '../../notifications/notifications.module';
 import { createHandoff } from '../handoff';
+import { inboundBody, isSignalOnly, needsHumanForMedia, phoneVariants } from '../inbound-scenarios';
 import { clientFacts, type PhoneMatch, POST_SALE_LABEL, postSaleCategory, resolveLeadByPhone } from '../post-sale';
 import {
   type BlockReason,
@@ -91,6 +93,12 @@ export class SendAuthorizationService {
       rec.text_sha256 === b.text_sha256 &&
       rec.expires_at === b.expires_at;
     if (!matches || new Date(rec.expires_at) <= new Date()) return this.finish(rec, blocked('NOT_AUTHORIZED'));
+    if (rec.kind === 'INTERNAL') {
+      if (!(await internalAlertAllowed(this.db, rec))) return this.finish(rec, blocked('NOT_AUTHORIZED'));
+      const won = await this.redis.set(authConsumedKey(authorizationId), '1', 'EX', 3600, 'NX');
+      return won === 'OK' ? this.finish(rec, { decision: 'ALLOWED' }) : blocked('AUTHORIZATION_CONSUMED');
+    }
+    const kind = rec.kind;
 
     return this.db.$transaction(async (tx) => {
       // Lock da conversa: handoff/pausa concorrente espera este commit ou é visto aqui.
@@ -105,7 +113,7 @@ export class SendAuthorizationService {
           leadId: conv.leadId,
           channel: conv.channel,
           contactAddress: `+${rec.recipient}`,
-          kind: rec.kind,
+          kind,
           conversationState: conv.state,
         },
         tx,
@@ -234,16 +242,26 @@ export class WhatsAppEventsService {
 
   private async received(tx: Tx, e: Extract<GatewayEvent, { event_type: 'whatsapp.message.received' }>) {
     const p = e.payload;
-    if (!p.phone_e164) {
-      // shortcut: JID @lid sem telefone não é resolvido para lead; mapear remote_jid quando houver cadastro de JID.
-      logger.event('warn', 'whatsapp_inbound_unresolved', { eventId: e.event_id, reason: 'no_phone' });
+    // shortcut: JID @lid sem telefone não é resolvido para lead; mapear remote_jid quando houver cadastro de JID.
+    // Critério determinístico (B3): ver resolveLeadByPhone; número de mais de um lead vai para humano. Tenta o
+    // número como veio e a forma com/sem nono dígito (o lead fica no formato em que foi cadastrado).
+    const received = p.phone_e164 ? `+${p.phone_e164}` : null;
+    let match: (PhoneMatch & { phone: string }) | null = null;
+    for (const v of received ? phoneVariants(received) : []) {
+      const m = await resolveLeadByPhone(tx, e.organization_id, v);
+      if (m) {
+        match = { ...m, phone: v };
+        break;
+      }
+    }
+    if (!match) {
+      await this.unknownContact(tx, e);
       return;
     }
-    const phone = `+${p.phone_e164}`;
-    // Critério determinístico (B3): ver resolveLeadByPhone; número de mais de um lead vai para humano.
-    const match = await resolveLeadByPhone(tx, e.organization_id, phone);
-    if (!match) {
-      logger.event('warn', 'whatsapp_inbound_unresolved', { eventId: e.event_id, reason: 'unknown_contact' });
+    const phone = match.phone;
+    // Reação/apagamento: só registro na conversa existente (nunca cria conversa, funil, opt-out, IA ou alerta).
+    if (isSignalOnly(p.message_type)) {
+      await this.signalOnly(tx, e, match.leadId, phone);
       return;
     }
     // Opt-out/supressão anterior (lead, empresa ou este número): a mensagem só é registrada (§5.8 do DESIGN-B).
@@ -258,7 +276,8 @@ export class WhatsAppEventsService {
         leadId: match.leadId,
         channel: 'WHATSAPP',
         contact: phone,
-      }));
+      })) ||
+      (phone !== received && (await isSuppressed(tx, e.organization_id, { channel: 'WHATSAPP', contact: received })));
     // Conversa aberta do lead neste número; senão a aberta cujo número (da Google, sem resposta) a retenção
     // apagou: o cliente respondeu, o histórico continua na mesma conversa (o número é regravado abaixo como
     // CHANNEL). Encerrada (ex.: venda ganha) nunca reabre: conversa nova, histórico preservado no lead.
@@ -295,7 +314,7 @@ export class WhatsAppEventsService {
           channel: 'WHATSAPP',
           direction: 'INBOUND',
           authorKind: 'CONTACT',
-          body: p.text ?? `[${p.message_type}]`,
+          body: inboundBody(p),
           externalMessageId: p.external_message_id,
           status: 'RECEIVED',
           sentAt: new Date(p.wa_timestamp),
@@ -370,6 +389,119 @@ export class WhatsAppEventsService {
     }
     if (blocked) return; // ninguém responde a quem pediu para não ser contatado
     await this.routeToHuman(tx, e.organization_id, conv.id, conv.leadId, match, p.text ?? null);
+    if (needsHumanForMedia(p.message_type, p.text))
+      await this.mediaToHuman(tx, e.organization_id, conv.id, p.message_type);
+  }
+
+  /** Áudio, imagem, documento… sem texto: a IA não entende (sem transcrição); com a IA ativa, vai para humano. */
+  private async mediaToHuman(tx: Tx, organizationId: string, conversationId: string, media: string) {
+    const { state } = await tx.conversation.findUniqueOrThrow({
+      where: { id: conversationId },
+      select: { state: true },
+    });
+    if (state !== 'AI_ACTIVE') return; // humano já está na conversa (ou pausada/encerrada): a mensagem fica visível
+    await createHandoff({ audit: this.audit, outbox: this.outbox, notifications: this.notifications }, tx, {
+      organizationId,
+      conversationId,
+      reason: 'LOW_CONFIDENCE',
+      userId: null,
+      summary:
+        media === 'audio'
+          ? 'O contato mandou um áudio. A IA não ouve áudio: ouça no WhatsApp e responda.'
+          : 'O contato mandou mídia sem texto. A IA não vê o conteúdo: confira no WhatsApp e responda.',
+      signal: { signal: 'MEDIA', media },
+    });
+  }
+
+  /** Reação ou apagamento: aviso do sistema na conversa mais recente do lead neste número. */
+  private async signalOnly(
+    tx: Tx,
+    e: Extract<GatewayEvent, { event_type: 'whatsapp.message.received' }>,
+    leadId: string,
+    phone: string,
+  ) {
+    const p = e.payload;
+    const conv = await tx.conversation.findFirst({
+      where: {
+        organizationId: e.organization_id,
+        leadId,
+        channel: 'WHATSAPP',
+        // mesma regra das mensagens: a do número, ou a aberta cujo número a retenção apagou
+        OR: [{ contactAddress: phone }, { contactAddress: null, state: { not: 'CLOSED' } }],
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true },
+    });
+    if (!conv) {
+      logger.event('info', 'whatsapp_inbound_signal_ignored', { eventId: e.event_id, type: p.message_type });
+      return;
+    }
+    await tx.message.createMany({
+      data: [
+        {
+          organizationId: e.organization_id,
+          conversationId: conv.id,
+          channel: 'WHATSAPP',
+          direction: 'INBOUND',
+          authorKind: 'SYSTEM',
+          body: inboundBody(p),
+          externalMessageId: p.external_message_id,
+          status: 'RECEIVED',
+          sentAt: new Date(p.wa_timestamp),
+        },
+      ],
+      skipDuplicates: true,
+    });
+  }
+
+  /**
+   * Número sem lead (formato diferente, @lid sem telefone, contato novo): nada de lead automático. Uma
+   * notificação não lida por remetente para o humano ver; pedido explícito de opt-out vira supressão do número.
+   */
+  private async unknownContact(tx: Tx, e: Extract<GatewayEvent, { event_type: 'whatsapp.message.received' }>) {
+    const p = e.payload;
+    const organizationId = e.organization_id;
+    logger.event('warn', 'whatsapp_inbound_unresolved', {
+      eventId: e.event_id,
+      reason: p.phone_e164 ? 'unknown_contact' : 'no_phone',
+    });
+    if (isSignalOnly(p.message_type)) return;
+    const phone = p.phone_e164 ? `+${p.phone_e164}` : null;
+    const optOut = phone !== null && p.text !== null && detectOptOut(p.text).verdict === 'OPT_OUT';
+    if (phone && optOut)
+      await tx.contactSuppression.createMany({
+        data: phoneVariants(phone).map((normalizedContact) => ({
+          organizationId,
+          channel: 'WHATSAPP' as const,
+          normalizedContact,
+          source: 'CONTACT_REQUEST' as const,
+          reason: 'opt-out pedido por número sem lead',
+        })),
+        skipDuplicates: true,
+      });
+    const pending = await tx.notification.findFirst({
+      where: {
+        organizationId,
+        type: 'UNKNOWN_CONTACT',
+        readAt: null,
+        payload: { path: ['remote_jid'], equals: p.remote_jid },
+      },
+      select: { id: true },
+    });
+    if (pending) return;
+    await this.notifications.notify(tx, {
+      organizationId,
+      type: 'UNKNOWN_CONTACT',
+      resourceType: 'whatsapp_contact',
+      payload: {
+        phone,
+        remote_jid: p.remote_jid,
+        contact_name: sanitizeContactName(p.contact_name),
+        preview: inboundBody(p).slice(0, 280),
+        opt_out: optOut,
+        received_at: p.wa_timestamp,
+      },
+    });
   }
 
   /**
@@ -447,7 +579,14 @@ export class WhatsAppEventsService {
       where: { organizationId: e.organization_id, channel: 'WHATSAPP', externalMessageId: p.external_message_id },
     });
     // Corrida entre o 202 e o ack: reprocessa depois (backoff da fila); a transação desfaz o registro do evento.
-    if (!msg) throw new RetryLaterError('mensagem ainda desconhecida');
+    if (!msg) {
+      // Alerta interno ao dono (sem linha em messages): status do gateway não interessa.
+      const alert = await tx.alertDelivery.count({
+        where: { organizationId: e.organization_id, externalMessageId: p.external_message_id },
+      });
+      if (alert > 0) return;
+      throw new RetryLaterError('mensagem ainda desconhecida');
+    }
     await tx.$queryRaw`SELECT id FROM messaging.messages WHERE id = ${msg.id}::uuid FOR UPDATE`;
     const previous = await tx.deliveryEvent.findMany({
       where: { messageId: msg.id, provider: 'whatsapp_gateway' },

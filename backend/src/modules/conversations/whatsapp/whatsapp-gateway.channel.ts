@@ -14,7 +14,8 @@ import { SendAccepted, SendOutcome, sha256Hex, signSendAuthorization, type Signe
 
 /** Registro de autorização de envio de uso único (Redis com TTL; tabela proposta: messaging.send_authorizations). */
 export interface SendAuthorizationRecord extends SignedFields {
-  kind: 'HUMAN' | 'AUTOMATIC';
+  /** INTERNAL = alerta ao número pessoal do dono (alerts/internal-alert.ts): não é lead, sem mensagem gravada. */
+  kind: 'HUMAN' | 'AUTOMATIC' | 'INTERNAL';
   message_id: string;
   issued_by_user_id: string | null;
 }
@@ -54,11 +55,13 @@ const gatewayUnavailable = () =>
     'GATEWAY_UNAVAILABLE',
     'Gateway WhatsApp indisponível: a mensagem não foi enviada. Tente novamente em instantes.',
   );
-const outcomeUnknown = () =>
+/** `message_id` em details: a campanha liga o item à mensagem para a reconciliação/revisão fechá-lo depois. */
+const outcomeUnknown = (messageId: string) =>
   new AppError(
     502,
     'SEND_OUTCOME_UNKNOWN',
     'Não foi possível confirmar o envio. Não reenvie agora: o envio fica em verificação e a equipe será avisada.',
+    [{ message_id: messageId }],
   );
 
 /** Estados da sessão do gateway (SessionState, gateways/whatsapp/contracts/events.ts) → contrato /v1/messaging/status. */
@@ -315,7 +318,7 @@ export class WhatsAppGatewayChannel implements MessagingChannel {
           externalMessageId: accepted.data.external_message_id,
           error: (err as Error).name,
         });
-        throw outcomeUnknown();
+        throw outcomeUnknown(message.id);
       }
     }
     const code = (json as { code?: string } | undefined)?.code ?? `HTTP_${res.status}`;
@@ -346,7 +349,7 @@ export class WhatsAppGatewayChannel implements MessagingChannel {
       throw gatewayUnavailable();
     }
     logger.event('warn', 'whatsapp_send_outcome_unknown', { messageId: message.id, stage, authorizationId });
-    throw outcomeUnknown();
+    throw outcomeUnknown(message.id);
   }
 
   /**

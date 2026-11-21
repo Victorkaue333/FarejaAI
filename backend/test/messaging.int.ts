@@ -250,13 +250,16 @@ describe('sugestão + motor de decisão com AI Engine falso (T-MSG-004)', () => 
       await inbound(conv.id, 'Olá');
       const res = await c.post(`/v1/conversations/${conv.id}/suggestions`);
       expect(res.body).toMatchObject({ decision: 'HANDOFF', handoff: { reason: 'AI_UNAVAILABLE' } });
-      expect((await c.get('/v1/ai/status')).body).toEqual({
+      // A latência média vem de ai_runs (independe do engine): não entra na comparação exata.
+      expect((await c.get('/v1/ai/status')).body).toMatchObject({
         engine: 'down',
         ollama: 'unknown',
         model: null,
         embed_model: null,
         models: [],
         index: 'unknown',
+        prompt_template: null,
+        latency_runs: expect.any(Number),
       });
     } finally {
       await down.app.close();

@@ -313,7 +313,7 @@ describe('consumidor whatsapp-events', () => {
           wa_timestamp: new Date().toISOString(),
         }) as never,
       );
-    await received(null, 'image'); // corpo "[image]" nunca é avaliado
+    await received(null, 'image'); // corpo "[Imagem]" nunca é avaliado (e vai para humano: a IA não vê imagem)
     expect((await db.lead.findUniqueOrThrow({ where: { id: lead.id } })).status).toBe('REPLIED');
     await received('SAIR');
     expect((await db.lead.findUniqueOrThrow({ where: { id: lead.id } })).status).toBe('OPTED_OUT');
