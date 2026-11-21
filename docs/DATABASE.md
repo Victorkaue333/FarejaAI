@@ -120,6 +120,9 @@ Catálogo completo das entidades canônicas. Em relação às versões anteriore
 | prospecting | `leads` | empresa importada no funil, com `LeadStatus` | FR-LEAD-001, FR-LEAD-003, FR-LEAD-004 | MVP |
 | crm | `campaigns` | campanha, aprovação e agenda | FR-CAMP-001, FR-CAMP-003 | MVP |
 | crm | `campaign_leads` | lead participante e rascunho | FR-CAMP-001, FR-CAMP-002 | MVP |
+| crm | `campaign_followups` | follow-up de campanha: no máximo um por lead (único `(organization_id, lead_id)` e `campaign_lead_id`), rascunho, aprovação, envio e motivo de cancelamento; `crm.campaigns.followup_after_business_days` (0–10, padrão 2) — migration `20261121100600_alerts_followups` | FR-CAMP-004 | MVP |
+| core | `alert_settings` | alertas ao dono: celular E.164 BR (CHECK) e eventos ligados, um por organização | FR-NOTIF-003 | MVP |
+| messaging | `alert_deliveries` | tentativa de alerta sem texto (evento, conversa, desfecho, id externo); único `(organization_id, source_key)` = um alerta por evento de domínio | FR-NOTIF-003 | MVP |
 | crm | `opportunities` | funil comercial | FR-CRM-001 | MVP |
 | crm | `stage_history` | histórico de transições de lead e de estágio | FR-LEAD-004, FR-CRM-001 | MVP |
 | crm | `activities` | atividades por oportunidade | FR-CRM-002 | MVP |
@@ -128,7 +131,7 @@ Catálogo completo das entidades canônicas. Em relação às versões anteriore
 | crm | `lead_qualifications` | diagnóstico de qualificação | FR-LEAD-002 | MVP |
 | crm | `proposals` | proposta com valor humano | FR-CRM-003 | MVP |
 | messaging | `conversations` | conversa e `ConversationState` | FR-MSG-001, FR-MSG-003 | MVP |
-| messaging | `conversation_members` | participantes internos da conversa | sem requisito na matriz | MVP (a confirmar) |
+| messaging | `conversation_members` | participantes internos da conversa; `last_read_at` = última leitura da pessoa (não lidas da lista, migration `20261121100300_conversation_reads`) | FR-MSG-001 | MVP |
 | messaging | `messages` | mensagens enviadas e recebidas | FR-MSG-002, FR-MSG-004 | MVP |
 | messaging | `notifications` | alertas in-app | FR-NOTIF-001 | MVP |
 | messaging | `push_subscriptions` | inscrições de push | FR-NOTIF-002 | Pós-MVP |

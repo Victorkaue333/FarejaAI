@@ -400,6 +400,11 @@ enum NotificationType {
   NAME_REVIEW
   /// Envio WhatsApp não confirmado ou não enviado: humano confere no aparelho e resolve (Fase 1.4, B2).
   SEND_REVIEW
+  /// Alerta ao dono (cliente quer fechar, pediu pessoa, aceitou proposta, lead de campanha respondeu) quando o
+  /// WhatsApp não pôde levar o alerta ao número pessoal (alerts module, 2026-11-21).
+  OWNER_ALERT
+  /// Mensagem WhatsApp de número sem lead (formato diferente, @lid sem telefone): humano vê; nenhum lead é criado (Fase 1.4, cenários de entrada).
+  UNKNOWN_CONTACT
 
   @@map("notification_type")
   @@schema("core")
@@ -518,6 +523,9 @@ model Organization {
   documentSequences   DocumentSequence[]
   contracts           Contract[]
   contractVersions    ContractVersion[]
+  alertSettings       AlertSettings?
+  alertDeliveries     AlertDelivery[]
+  campaignFollowups   CampaignFollowup[]
 
   @@map("organizations")
   @@schema("core")
@@ -1233,6 +1241,8 @@ model Campaign {
   pauseReason        String?        @map("pause_reason")
   /// Última retomada: falhas contam a partir daqui (ou da meia-noite local, o que for mais recente).
   resumedAt          DateTime?      @map("resumed_at") @db.Timestamptz(6)
+  /// Follow-up após N dias úteis sem resposta (0 = desligado); módulo followups.
+  followupAfterBusinessDays Int     @default(2) @map("followup_after_business_days")
   createdAt          DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -1278,6 +1288,7 @@ model CampaignLead {
   aiRun        AiRun?       @relation(fields: [aiRunId], references: [id], onDelete: Restrict)
   approvedBy   User?        @relation("CampaignLeadApprovedBy", fields: [approvedByUserId], references: [id], onDelete: Restrict)
   message      Message?     @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  followup     CampaignFollowup?
 
   @@unique([campaignId, leadId])
   @@index([leadId])
@@ -1341,6 +1352,8 @@ model ConversationMember {
   userId         String                 @map("user_id") @db.Uuid
   role           ConversationMemberRole @default(OBSERVER)
   joinedAt       DateTime               @default(now()) @map("joined_at") @db.Timestamptz(6)
+  /// Última vez que a pessoa abriu a conversa; recebidas depois disso contam como não lidas (FR-MSG-001).
+  lastReadAt     DateTime?              @map("last_read_at") @db.Timestamptz(6)
   createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -1739,5 +1752,92 @@ model ContractVersion {
 
   @@unique([contractId, version])
   @@map("contract_versions")
+  @@schema("crm")
+}
+
+// ===========================================================================
+// alertas ao dono e follow-up de campanha (2026-11-21)
+// ===========================================================================
+
+/// Alertas no WhatsApp pessoal do dono. O número é destino INTERNO: não é lead, não entra em campanha.
+model AlertSettings {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String   @unique @map("organization_id") @db.Uuid
+  /// E.164 BR (+55DD9XXXXXXXX); nulo = alertas só no sino.
+  phoneE164       String?  @map("phone_e164")
+  /// Eventos ligados: PURCHASE_INTENT, HUMAN_REQUESTED, PROPOSAL_ACCEPTED, CAMPAIGN_REPLY.
+  events          String[] @default(["PURCHASE_INTENT", "HUMAN_REQUESTED", "PROPOSAL_ACCEPTED", "CAMPAIGN_REPLY"])
+  /// Sem FK: o autor também fica no audit_log.
+  updatedByUserId String?  @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@map("alert_settings")
+  @@schema("core")
+}
+
+/// Uma tentativa de alerta (limite por conversa/evento e por dia, idempotência pelo evento de origem). Sem texto.
+model AlertDelivery {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  event             String
+  /// Sem FK: só para o limite por conversa e o link.
+  conversationId    String?  @map("conversation_id") @db.Uuid
+  /// Id do evento de domínio (ou do pedido de teste): um alerta por evento.
+  sourceKey         String   @map("source_key")
+  /// SENDING, SENT, FAILED, OUTCOME_UNKNOWN, BELL_ONLY, RATE_LIMITED.
+  status            String
+  externalMessageId String?  @map("external_message_id")
+  failureCode       String?  @map("failure_code")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, sourceKey])
+  @@index([organizationId, createdAt])
+  @@index([organizationId, conversationId, event, createdAt])
+  @@index([externalMessageId])
+  @@map("alert_deliveries")
+  @@schema("messaging")
+}
+
+/// No máximo um follow-up por lead (nunca mais de 2 mensagens sem resposta). Aprovação humana obrigatória.
+model CampaignFollowup {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId   String    @map("organization_id") @db.Uuid
+  campaignId       String    @map("campaign_id") @db.Uuid
+  campaignLeadId   String    @unique @map("campaign_lead_id") @db.Uuid
+  leadId           String    @map("lead_id") @db.Uuid
+  /// DRAFTED, APPROVED, SENT, FAILED, CANCELLED (automático), DISCARDED (humano).
+  status           String    @default("DRAFTED")
+  draftText        String    @map("draft_text")
+  editedText       String?   @map("edited_text")
+  /// AI = IA local; TEMPLATE = modelo com variação (sempre para revisão).
+  draftSource      String    @map("draft_source")
+  needsReview      Boolean   @default(true) @map("needs_review")
+  reviewNotes      String[]  @default([]) @map("review_notes")
+  /// Dia local (fuso da organização) em que o follow-up venceu.
+  dueOn            String    @map("due_on")
+  /// Sem FK: o autor também fica no audit_log.
+  approvedByUserId String?   @map("approved_by_user_id") @db.Uuid
+  approvedAt       DateTime? @map("approved_at") @db.Timestamptz(6)
+  /// Sem FK (mensagem do envio; auditoria guarda o vínculo).
+  messageId        String?   @map("message_id") @db.Uuid
+  sentAt           DateTime? @map("sent_at") @db.Timestamptz(6)
+  failureCode      String?   @map("failure_code")
+  cancelReason     String?   @map("cancel_reason")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  campaignLead CampaignLead @relation(fields: [campaignLeadId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, leadId])
+  @@index([organizationId, status, sentAt])
+  @@index([campaignId, status])
+  @@map("campaign_followups")
   @@schema("crm")
 }
