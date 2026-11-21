@@ -76,6 +76,12 @@ _PORTFOLIO = re.compile(
 )
 # A fonte citada precisa falar de portfólio/clientes para sustentar a afirmação (citar qualquer coisa não basta).
 _PORTFOLIO_SOURCE = re.compile(r"portf[oó]lio|clientes|\bcases?\b|trabalhos|projetos", re.I)
+# Link e endereço só com o conhecimento da organização citado: o modelo inventa portfólio e endereço plausíveis.
+_LINK = re.compile(r"https?://\S+|\bwww\.\S+|\b[\w-]+\.(?:com\.br|com|net|org|app|site)\b(?:/\S*)?", re.I)
+_ADDRESS = re.compile(
+    r"\b(rua|avenida|av\.|travessa|alameda|rodovia|estrada|pra[çc]a)\s+[^\n,.;]{2,40}?,?\s*(n[º°o]\.?\s*)?\d{1,5}\b",
+    re.I,
+)
 _PERSONAL = [
     re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b"),  # CPF
     re.compile(r"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b"),  # CNPJ
@@ -164,6 +170,11 @@ def check(
         any(_unsupported(m.group(0), fact_ok) for p in _NUMERIC_CLAIM for m in p.finditer(text))
         or any(p.search(text) for p in _ABSOLUTE)
         or (_PORTFOLIO.search(text) and not _PORTFOLIO_SOURCE.search(knowledge_text))
+        or any(
+            _fold(m.group(0)) not in _fold(knowledge_text)
+            for p in (_LINK, _ADDRESS)
+            for m in p.finditer(text)
+        )
     ):
         flags.add(GuardrailFlag.UNSUPPORTED_CLAIM)
 

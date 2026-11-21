@@ -139,14 +139,22 @@ _OPT_OUT = re.compile(
     r"\b(nao (quero|desejo) (mais )?(receber |ser )?(mais )?(mensage(m|ns)|contato|contatad[oa])"
     r"|(pare|para|parem) de (me )?(mandar|enviar|chamar)|me (tire|tira|remova|exclua) da (sua )?(lista|base)"
     r"|descadastr\w*|nao me (mande|envie|chame|procure|ligue) mais|sair da lista)"
+    # comando sozinho na mensagem ("SAIR", "pare"), como o detector determinístico do backend
+    r"|^\W*(sair|stop|parar|pare|parem|cancelar|descadastrar)\W*$"
 )
 _HUMAN = re.compile(
-    r"\b(falar|conversar) com (um |uma |o |a )?(humano|pessoa|atendente|responsavel|vendedor|gerente|dono|alguem)"
-    r"|\b(quero|prefiro) (um |uma )?(humano|atendente|pessoa de verdade)"
+    r"\b(falar|fala|conversar) (com|c|c/) (um |uma |o |a )?"
+    r"(humano|umano|pessoa|atendente|responsavel|vendedor|gerente|dono|alguem)"
+    r"|\b(quero|qro|prefiro) (um |uma )?(humano|atendente|pessoa de verdade)"
+    # ligação só uma pessoa faz: pedido de ligar = pedido de humano
+    r"|\b(pode|podem|poderia|consegue|da pra|da para) (me )?(ligar|telefonar)\b|\bme (liga|ligue|telefona)\b"
+    r"|\bliga (pra|para) (mim|gente)\b|\b(prefiro|melhor) (por )?(telefone|ligacao)\b"
 )
 _PURCHASE = re.compile(
-    r"\b(quero|vou|gostaria de|queremos|vamos) (contratar|fechar|comprar|assinar)\b"
+    r"\b(quero|qro|kero|vou|gostaria de|queremos|vamos|bora|vamo) (contratar|contrata|fechar|fecha|comprar|assinar)\b"
     r"|\bpode (mandar|enviar) o contrato\b|\bcomo (eu )?(faco|faço) para contratar\b"
+    # pedir a proposta/contrato: só o humano emite (Documentos), nunca a IA
+    r"|\b(mand|envi|pass)(a|e|ar|em) (a |o |uma )?(proposta|contrato)\b"
     # pagar para começar = compra; só liga HANDOFF (conservador), nunca desliga
     r"|\bcomo (eu )?faco (o |para )?pag|\b(mand|envi|pass)[ae] (o )?(pix|boleto|link de pagamento)\b"
 )

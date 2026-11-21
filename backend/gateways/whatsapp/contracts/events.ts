@@ -32,6 +32,10 @@ export const MessageType = z.enum([
   'location',
   'contact',
   'other',
+  // Sinais sobre outra mensagem (target_external_message_id): não são mensagem comercial nova.
+  'reaction', // text = emoji; '' = reação removida
+  'edit', // text = novo texto da mensagem editada
+  'revoke', // contato apagou a mensagem para todos (text nulo)
 ]);
 export type MessageType = z.infer<typeof MessageType>;
 
@@ -52,6 +56,9 @@ export const MessageReceivedPayload = z.object({
   message_type: MessageType,
   text: z.string().nullable(),
   wa_timestamp: z.iso.datetime(),
+  // Aditivos (schema 1.0): presentes só quando se aplicam. Mídia nunca é baixada nem viaja no evento.
+  target_external_message_id: z.string().min(1).optional(),
+  forwarded: z.literal(true).optional(),
 });
 
 export const MessageStatusUpdatedPayload = z.object({
