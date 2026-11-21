@@ -15,7 +15,10 @@ export interface SendWindow {
 export interface CampaignConfig {
   name: string;
   filters: {
-    niches: string[];
+    /** Nichos (seleção diária "top N por nicho"); ausente na lista explícita. */
+    niches?: string[];
+    /** Lista explícita de leads (seleção da Prospecção/CRM): entram direto, com as exclusões obrigatórias. */
+    lead_ids?: string[];
     city?: string;
     statuses: SelectableStatus[];
     website: WebsiteFilter;
@@ -91,10 +94,13 @@ export interface CampaignSelection {
       company_name: string | null;
       score: number | null;
       status: LeadStatus;
+      niche?: string | null;
       gaps: Gap[];
     }[];
   }[];
   excluded: Partial<Record<string, number>>;
+  /** Lista explícita: quem ficou de fora e por quê (um a um). */
+  excluded_leads?: { lead_id: string; company_name: string | null; reason: string }[];
 }
 export interface LegalBasis {
   basis: 'LEGITIMATE_INTEREST';
@@ -108,7 +114,7 @@ const needsBackend = () =>
     409,
     'MOCK_UNSUPPORTED',
     'Indisponível na demonstração',
-    'Campanhas exigem o backend real (NEXT_PUBLIC_DATA_SOURCE=api).',
+    'Campanhas só funcionam com o servidor real, fora do modo de demonstração.',
   );
 
 export async function listCampaigns(): Promise<{ items: Campaign[] }> {
@@ -129,12 +135,14 @@ export async function createCampaign(body: CampaignConfig): Promise<Campaign> {
 }
 export async function requestDrafts(id: string) {
   if (isMock()) return needsBackend();
-  return apiFetch<{ status: 'DRAFTS_QUEUED'; selected: number; pending: number }>(
-    `/v1/campaigns/${id}/drafts`,
-    {
-      method: 'POST',
-    },
-  );
+  return apiFetch<{
+    status: 'DRAFTS_QUEUED';
+    selected: number;
+    pending: number;
+    excluded_leads?: CampaignSelection['excluded_leads'];
+  }>(`/v1/campaigns/${id}/drafts`, {
+    method: 'POST',
+  });
 }
 export async function updateCampaignLead(
   id: string,

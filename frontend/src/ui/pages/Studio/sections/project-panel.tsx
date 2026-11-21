@@ -202,7 +202,7 @@ function ProjectForm({
       <div className="flex items-start gap-2 rounded-lg border border-dashed border-border-strong bg-subtle p-3 text-sm">
         <Construction className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
         <div>
-          <p className="font-medium">Editor e exportação chegam depois (FR-STUDIO-001, Pós-MVP)</p>
+          <p className="font-medium">Editor e exportação chegam numa próxima versão</p>
           <p className="text-muted-foreground">
             Agora o Studio só associa a oportunidade ao template e cria o projeto.
           </p>

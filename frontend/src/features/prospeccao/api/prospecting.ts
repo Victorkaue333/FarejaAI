@@ -259,12 +259,19 @@ export async function fetchCandidateDetails(
   return mockDelay(c, 600);
 }
 
+export interface ImportResult {
+  created: number;
+  duplicates: number;
+  /** Lead de cada empresa importada ou já existente (ausente em servidor antigo). */
+  leads?: { place_id: string; lead_id: string }[];
+}
+
 /** POST /v1/prospecting/searches/{runId}/import — deduplica por place_id (FR-LEAD-001). */
 export async function importCandidates(
   runId: string,
   placeIds: string[],
   idempotencyKey: string,
-): Promise<{ created: number; duplicates: number }> {
+): Promise<ImportResult> {
   if (!isMock()) {
     return apiFetch(`/v1/prospecting/searches/${runId}/import`, {
       method: 'POST',
@@ -276,6 +283,7 @@ export async function importCandidates(
   if (previous) return mockDelay(previous);
   let created = 0;
   let duplicates = 0;
+  const leads: { place_id: string; lead_id: string }[] = [];
   for (const placeId of placeIds) {
     const c = store.candidates.find((x) => x.place_id === placeId);
     if (!c) continue;
@@ -289,6 +297,7 @@ export async function importCandidates(
     }
     if (c.duplicate_of_lead_id && mockLeads.some((l) => l.id === c.duplicate_of_lead_id)) {
       duplicates += 1;
+      leads.push({ place_id: placeId, lead_id: c.duplicate_of_lead_id });
       continue;
     }
     const id = crypto.randomUUID();
@@ -313,8 +322,9 @@ export async function importCandidates(
     });
     c.duplicate_of_lead_id = id;
     created += 1;
+    leads.push({ place_id: placeId, lead_id: id });
   }
-  const result = { created, duplicates };
+  const result = { created, duplicates, leads };
   store.importKeys.set(idempotencyKey, result);
   return mockDelay(result, 400);
 }

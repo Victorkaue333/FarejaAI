@@ -279,7 +279,7 @@ export function CompanyPanel({
                 ? 'OpenStreetMap: a consulta de detalhes (telefone, site) é sem custo e não conta no teto diário.'
                 : simulated
                   ? 'Places simulada: a consulta de detalhes gera dados fictícios, sem chamar o Google e sem custo.'
-                  : 'Place Details é uma chamada paga por empresa e só é feita para empresas selecionadas (FR-PROS-005).'}
+                  : 'Place Details é uma chamada paga por empresa e só é feita para empresas selecionadas.'}
             </p>
             <Button
               size="sm"

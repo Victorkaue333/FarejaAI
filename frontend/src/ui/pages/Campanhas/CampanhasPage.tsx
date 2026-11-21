@@ -83,9 +83,14 @@ import {
   parseWindows,
   pauseLabel,
   waLink,
+  campaignScope,
+  loadLeadSelection,
+  parseLeadIds,
+  type LeadSelection,
 } from '@/features/campanhas/lib/campanhas-lib';
 import { describeError } from '@/lib/api/errors';
 import { leadStatusLabel } from '@/lib/labels';
+import { FollowupsSection } from './FollowupsSection';
 
 const keys = { list: ['campaigns'] as const, detail: (id: string) => ['campaigns', id] as const };
 
@@ -141,17 +146,29 @@ function CampanhasRouter() {
   const router = useRouter();
   const pathname = usePathname() ?? '/campanhas';
   const id = params?.get('id');
+  // ?leads=a,b,c (Prospecção, CRM ou conversa): abre "Nova campanha" já com essa lista.
+  const leadIds = parseLeadIds(params?.get('leads'));
   const open = (next: string | null) =>
     router.push(next ? `${pathname}?id=${next}` : pathname, { scroll: false });
-  return id ? <CampaignView id={id} onBack={() => open(null)} /> : <CampaignList onOpen={open} />;
+  return id ? (
+    <CampaignView id={id} onBack={() => open(null)} />
+  ) : (
+    <CampaignList key={leadIds.join(',')} onOpen={open} initialLeadIds={leadIds} />
+  );
 }
 
 // --- lista ---
 
-function CampaignList({ onOpen }: { onOpen: (id: string) => void }) {
+function CampaignList({
+  onOpen,
+  initialLeadIds = [],
+}: {
+  onOpen: (id: string) => void;
+  initialLeadIds?: string[];
+}) {
   const query = useQuery({ queryKey: keys.list, queryFn: listCampaigns });
   const { canEdit } = useRole();
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(initialLeadIds.length > 0);
   return (
     <SectionCard
       title="Suas campanhas"
@@ -182,7 +199,7 @@ function CampaignList({ onOpen }: { onOpen: (id: string) => void }) {
                 <div className="min-w-0">
                   <p className="font-medium">{c.name}</p>
                   <p className="text-sm text-muted-foreground">
-                    {c.filters.niches.join(', ')} · {c.daily_cap}/dia · {fmtWindows(c.send_windows)}
+                    {campaignScope(c.filters)} · {c.daily_cap}/dia · {fmtWindows(c.send_windows)}
                     {c.send_mode === 'MANUAL' ? ' · envio manual' : ''}
                   </p>
                 </div>
@@ -197,7 +214,13 @@ function CampaignList({ onOpen }: { onOpen: (id: string) => void }) {
           </ul>
         )}
       </QueryState>
-      {creating && <CreateDialog onClose={() => setCreating(false)} onCreated={onOpen} />}
+      {creating && (
+        <CreateDialog
+          onClose={() => setCreating(false)}
+          onCreated={onOpen}
+          initialLeadIds={initialLeadIds}
+        />
+      )}
     </SectionCard>
   );
 }
@@ -224,12 +247,23 @@ function CampaignPills({ c }: { c: Campaign }) {
 function CreateDialog({
   onClose,
   onCreated,
+  initialLeadIds = [],
 }: {
   onClose: () => void;
   onCreated: (id: string) => void;
+  initialLeadIds?: string[];
 }) {
   const client = useQueryClient();
-  const [name, setName] = useState('');
+  // Lista explícita (seleção da Prospecção/CRM) ou filtros por nicho.
+  const [leadIds, setLeadIds] = useState<string[]>(initialLeadIds);
+  // Diálogo só existe no cliente (aberto por clique ou por ?leads=): lê o armazenamento direto.
+  const [stored] = useState<LeadSelection | null>(loadLeadSelection);
+  const listMode = leadIds.length > 0;
+  const [name, setName] = useState(
+    initialLeadIds.length
+      ? `Seleção da Prospecção — ${new Date().toLocaleDateString('pt-BR')}`
+      : '',
+  );
   const [niches, setNiches] = useState('');
   const [city, setCity] = useState('');
   const [statuses, setStatuses] = useState<SelectableStatus[]>(DEFAULT_CONFIG.filters.statuses);
@@ -246,7 +280,8 @@ function CreateDialog({
   const build = (): CampaignConfig | null => {
     const parsed = FormSchema.safeParse({
       name,
-      niches: parseNiches(niches),
+      // lista explícita não usa nichos (o schema só exige um valor para validar o resto)
+      niches: listMode ? ['lista'] : parseNiches(niches),
       windows: parseWindows(windows),
       per_niche_limit: Number(perNiche),
       daily_cap: Number(cap),
@@ -267,8 +302,8 @@ function CreateDialog({
       ...DEFAULT_CONFIG,
       name: p.name,
       filters: {
-        niches: p.niches,
-        ...(city.trim() ? { city: city.trim() } : {}),
+        ...(listMode ? { lead_ids: leadIds } : { niches: p.niches }),
+        ...(city.trim() && !listMode ? { city: city.trim() } : {}),
         statuses,
         website,
         min_score: p.min_score,
@@ -342,24 +377,36 @@ function CreateDialog({
               placeholder="Sites — Campinas"
             />
           </div>
-          <div className="flex flex-col gap-2 sm:col-span-2">
-            <Label htmlFor="cmp-niches">Nichos</Label>
-            <Textarea
-              id="cmp-niches"
-              value={niches}
-              onChange={(e) => setNiches(e.target.value)}
-              aria-describedby="cmp-niches-hint"
-              placeholder="Padarias, Barbearias, Pet shops, Oficinas, Clínicas"
-            />
-            <p id="cmp-niches-hint" className="text-xs text-muted-foreground">
-              Separados por vírgula. Vale o segmento da busca que trouxe o lead ou uma etiqueta do
-              CRM.
-            </p>
-          </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="cmp-city">Cidade (opcional)</Label>
-            <Input id="cmp-city" value={city} onChange={(e) => setCity(e.target.value)} />
-          </div>
+          <LeadListOrigin
+            leadIds={leadIds}
+            stored={stored}
+            onUse={(ids) => {
+              setLeadIds(ids);
+              setPreview(null);
+            }}
+          />
+          {!listMode && (
+            <div className="flex flex-col gap-2 sm:col-span-2">
+              <Label htmlFor="cmp-niches">Nichos</Label>
+              <Textarea
+                id="cmp-niches"
+                value={niches}
+                onChange={(e) => setNiches(e.target.value)}
+                aria-describedby="cmp-niches-hint"
+                placeholder="Padarias, Barbearias, Pet shops, Oficinas, Clínicas"
+              />
+              <p id="cmp-niches-hint" className="text-xs text-muted-foreground">
+                Separados por vírgula. Vale o segmento da busca que trouxe o lead ou uma etiqueta do
+                CRM.
+              </p>
+            </div>
+          )}
+          {!listMode && (
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="cmp-city">Cidade (opcional)</Label>
+              <Input id="cmp-city" value={city} onChange={(e) => setCity(e.target.value)} />
+            </div>
+          )}
           <div className="flex flex-col gap-2">
             <Label htmlFor="cmp-website">Presença digital</Label>
             <Select value={website} onValueChange={(v) => setWebsite(v as WebsiteFilter)}>
@@ -391,13 +438,14 @@ function CreateDialog({
               ))}
             </div>
           </fieldset>
-          {num(
-            'cmp-per-niche',
-            'Leads por nicho',
-            perNiche,
-            setPerNiche,
-            'Os melhores pelo score.',
-          )}
+          {!listMode &&
+            num(
+              'cmp-per-niche',
+              'Leads por nicho',
+              perNiche,
+              setPerNiche,
+              'Os melhores pelo score.',
+            )}
           {num('cmp-score', 'Score mínimo', minScore, setMinScore)}
           {num('cmp-cap', 'Teto por dia', cap, setCap, 'Dividido entre as janelas.')}
           {num('cmp-interval', 'Intervalo entre envios (min)', interval, setIntervalMin)}
@@ -440,7 +488,7 @@ function CreateDialog({
               ) : (
                 <Eye aria-hidden="true" />
               )}
-              Ver lista do dia
+              {listMode ? 'Conferir quem entra' : 'Ver lista do dia'}
             </Button>
             <Button type="submit" disabled={createM.isPending}>
               {createM.isPending ? (
@@ -454,6 +502,47 @@ function CreateDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Origem da lista: seleção trazida (Prospecção/CRM) ou atalho para a última seleção guardada. */
+function LeadListOrigin({
+  leadIds,
+  stored,
+  onUse,
+}: {
+  leadIds: string[];
+  stored: LeadSelection | null;
+  onUse: (ids: string[]) => void;
+}) {
+  if (leadIds.length > 0)
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-tint-primary p-3 text-sm sm:col-span-2">
+        <p>
+          <span className="font-medium">
+            {leadIds.length} {leadIds.length === 1 ? 'lead escolhido' : 'leads escolhidos'}
+          </span>{' '}
+          entram direto, menos quem não pode receber contato (opt-out, não contatar, cliente,
+          conversa com humano, sem celular válido). Confira em “Conferir quem entra”.
+        </p>
+        <Button type="button" size="sm" variant="ghost" onClick={() => onUse([])}>
+          Usar filtros por nicho
+        </Button>
+      </div>
+    );
+  if (!stored) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border p-3 text-sm sm:col-span-2">
+      <p>
+        Última seleção da Prospecção:{' '}
+        <span className="font-medium">
+          {stored.lead_ids.length} {stored.lead_ids.length === 1 ? 'empresa' : 'empresas'}
+        </span>
+      </p>
+      <Button type="button" size="sm" variant="outline" onClick={() => onUse(stored.lead_ids)}>
+        Usar a última seleção da Prospecção
+      </Button>
+    </div>
   );
 }
 
@@ -481,11 +570,32 @@ function PreviewList({ preview }: { preview: CampaignSelection }) {
           )}
         </div>
       ))}
-      {excluded.length > 0 && (
-        <p className="text-xs text-muted-foreground">
-          Fora da lista: {excluded.map(([k, n]) => `${n} ${exclusionLabel[k] ?? k}`).join(' · ')}
-        </p>
+      {preview.excluded_leads ? (
+        <ExcludedLeads items={preview.excluded_leads} />
+      ) : (
+        excluded.length > 0 && (
+          <p className="text-xs text-muted-foreground">
+            Fora da lista: {excluded.map(([k, n]) => `${n} ${exclusionLabel[k] ?? k}`).join(' · ')}
+          </p>
+        )
       )}
+    </div>
+  );
+}
+
+/** Lista explícita: quem ficou de fora, um a um, com o motivo. */
+function ExcludedLeads({ items }: { items: NonNullable<CampaignSelection['excluded_leads']> }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="text-sm">
+      <p className="font-medium">Ficaram de fora ({items.length})</p>
+      <ul className="text-muted-foreground">
+        {items.map((x) => (
+          <li key={x.lead_id}>
+            {x.company_name ?? 'Lead sem nome'} — {exclusionLabel[x.reason] ?? x.reason}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -542,7 +652,7 @@ function CampaignBody({ c }: { c: CampaignDetail }) {
     <>
       <SectionCard
         title={c.name}
-        description={`${c.filters.niches.join(', ')} · ${c.per_niche_limit} por nicho · ${c.daily_cap}/dia · ${fmtWindows(c.send_windows)} · intervalo ${Math.round(c.min_interval_seconds / 60)} min`}
+        description={`${campaignScope(c.filters)}${c.filters.lead_ids?.length ? '' : ` · ${c.per_niche_limit} por nicho`} · ${c.daily_cap}/dia · ${fmtWindows(c.send_windows)} · intervalo ${Math.round(c.min_interval_seconds / 60)} min`}
         icon={Megaphone}
         action={
           <div className="flex flex-wrap justify-end gap-2">
@@ -600,7 +710,7 @@ function CampaignBody({ c }: { c: CampaignDetail }) {
                 ) : (
                   <Sparkles aria-hidden="true" />
                 )}
-                Gerar lote do dia
+                {c.filters.lead_ids?.length ? 'Gerar rascunhos' : 'Gerar lote do dia'}
               </Button>
             )}
             {canAdmin && !scheduled && (
@@ -626,6 +736,7 @@ function CampaignBody({ c }: { c: CampaignDetail }) {
           <p role="status" aria-live="polite" className="min-h-5 text-sm font-medium text-danger">
             {failure ? describeError(failure) : null}
           </p>
+          {drafts.data?.excluded_leads && <ExcludedLeads items={drafts.data.excluded_leads} />}
         </div>
       </SectionCard>
 
@@ -645,7 +756,11 @@ function CampaignBody({ c }: { c: CampaignDetail }) {
         {c.leads.length === 0 ? (
           <EmptyState
             title="Nenhum lead no lote"
-            description="Clique em “Gerar lote do dia” para escolher os melhores de cada nicho"
+            description={
+              c.filters.lead_ids?.length
+                ? 'Clique em “Gerar rascunhos” para a IA local escrever uma mensagem para cada lead escolhido'
+                : 'Clique em “Gerar lote do dia” para escolher os melhores de cada nicho'
+            }
           />
         ) : (
           <ul className="flex flex-col gap-3">
@@ -665,6 +780,9 @@ function CampaignBody({ c }: { c: CampaignDetail }) {
           </ul>
         )}
       </SectionCard>
+      {c.send_mode === 'AUTO' && (
+        <FollowupsSection campaignId={c.id} canEdit={canEdit} canAdmin={canAdmin} />
+      )}
       {approving && (
         <ApproveDialog
           campaignId={c.id}

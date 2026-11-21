@@ -27,7 +27,7 @@ export const fmtMinute = (m: number) =>
 export const fmtWindows = (ws: SendWindow[]) =>
   ws.map((w) => `${fmtMinute(w.start)}–${fmtMinute(w.end)}`).join(' e ');
 
-/** "09:00-12:00, 14:00-18:00" → janelas em minutos; null se inválido. */
+/** "09:00-12:00, 14:00-18:00" → janelas em minutos, em ordem; null se inválido ou sobreposto (como o backend). */
 export function parseWindows(text: string): SendWindow[] | null {
   const parts = text
     .split(/[,;]|\be\b/)
@@ -43,7 +43,62 @@ export function parseWindows(text: string): SendWindow[] | null {
     if (m1 > 59 || m2 > 59 || start >= end || end > 1440) return null;
     out.push({ start, end });
   }
+  out.sort((a, b) => a.start - b.start);
+  if (out.some((w, i) => i > 0 && out[i - 1]!.end > w.start)) return null;
   return out.length >= 1 && out.length <= 4 ? out : null;
+}
+
+/** O que a campanha seleciona: nichos ou a lista explícita de leads. */
+export const campaignScope = (f: CampaignConfig['filters']) =>
+  f.lead_ids?.length
+    ? `${f.lead_ids.length} ${f.lead_ids.length === 1 ? 'lead escolhido' : 'leads escolhidos'}`
+    : (f.niches ?? []).join(', ');
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Máximo do contrato para lista explícita (filters.lead_ids). */
+export const MAX_LEAD_LIST = 100;
+
+/** `?leads=a,b,c` → ids válidos, sem repetição, até 100. */
+export const parseLeadIds = (raw: string | null | undefined) =>
+  [
+    ...new Set(
+      (raw ?? '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s) => UUID.test(s)),
+    ),
+  ].slice(0, MAX_LEAD_LIST);
+
+export const campaignFromLeadsHref = (ids: string[]) => `/campanhas?leads=${ids.join(',')}`;
+
+/** Última seleção levada para campanha (Prospecção/CRM). Só conveniência deste navegador. */
+export interface LeadSelection {
+  lead_ids: string[];
+  label: string;
+  at: string;
+}
+const SELECTION_KEY = 'fareja:campaign-lead-selection';
+
+export function saveLeadSelection(sel: LeadSelection) {
+  try {
+    localStorage.setItem(SELECTION_KEY, JSON.stringify(sel));
+  } catch {
+    // armazenamento bloqueado: a URL ainda leva a lista
+  }
+}
+
+export function loadLeadSelection(): LeadSelection | null {
+  try {
+    const v = JSON.parse(
+      localStorage.getItem(SELECTION_KEY) ?? 'null',
+    ) as Partial<LeadSelection> | null;
+    const ids = parseLeadIds(Array.isArray(v?.lead_ids) ? v.lead_ids.join(',') : '');
+    return ids.length
+      ? { lead_ids: ids, label: String(v?.label ?? ''), at: String(v?.at ?? '') }
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Nichos digitados separados por vírgula ou linha, sem repetição. */
@@ -83,6 +138,7 @@ export const gapLabel: Record<Gap, string> = {
 };
 
 export const exclusionLabel: Record<string, string> = {
+  NOT_FOUND: 'lead não encontrado',
   SUPPRESSED: 'opt-out ou supressão',
   NO_NICHE: 'sem nicho registrado (busca ou etiqueta)',
   DO_NOT_CONTACT: 'não contatar',
@@ -95,6 +151,7 @@ export const exclusionLabel: Record<string, string> = {
   NO_SCORE: 'sem score',
   BELOW_MIN_SCORE: 'abaixo do score mínimo',
   WEBSITE_FILTER: 'fora do filtro de site',
+  CONTACT_PERMISSION_MISSING: 'sem base legal registrada',
 };
 
 export const noteLabel: Record<string, string> = {
@@ -132,12 +189,15 @@ export const failureLabel = (code: string) =>
     ? `Pulado: ${exclusionLabel[code.slice(8)] ?? code.slice(8)}`
     : code === 'SEND_OUTCOME_UNKNOWN'
       ? 'Envio sem confirmação: confira no celular, não reenvie'
-      : `Falha no envio (${code})`;
+      : code === 'SEND_NOT_SENT'
+        ? 'Conferido como não enviado (revisão do envio)'
+        : `Falha no envio (${code})`;
 
 /** Falha que certamente não saiu: pode voltar para revisão. Resultado desconhecido nunca volta. */
 export const isRestorable = (l: Pick<CampaignLead, 'status' | 'failure_code'>) =>
   l.status === 'REJECTED' ||
-  (l.status === 'FAILED' && !['SEND_OUTCOME_UNKNOWN', 'SEND_ERROR'].includes(l.failure_code ?? ''));
+  (l.status === 'FAILED' &&
+    !['SEND_OUTCOME_UNKNOWN', 'SEND_ERROR', 'SEND_NOT_SENT'].includes(l.failure_code ?? ''));
 
 /** Link do WhatsApp com o texto pronto (modo manual). */
 export const waLink = (phone: string, text: string) =>

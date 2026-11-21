@@ -202,3 +202,61 @@ describe('Campanhas', () => {
     expect(screen.getByRole('button', { name: /Retomar/ })).toBeInTheDocument();
   });
 });
+
+describe('Campanhas — lista explícita (seleção da Prospecção)', () => {
+  // jsdom não implementa ResizeObserver (Checkbox do Radix no diálogo)
+  window.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  const A = '11111111-1111-4111-8111-111111111111';
+  const B = '22222222-2222-4222-8222-222222222222';
+
+  it('?leads= abre "Nova campanha" com a lista, mostra quem fica de fora e cria com lead_ids', async () => {
+    nav.search = new URLSearchParams(`leads=${A},${B},nao-e-uuid`);
+    api.listCampaigns.mockResolvedValue({ items: [] });
+    api.previewCampaign.mockResolvedValue({
+      niches: [
+        {
+          niche: 'Dentistas',
+          leads: [
+            { lead_id: A, company_name: 'Clínica Sorriso', score: 93, status: 'NEW', gaps: [] },
+          ],
+        },
+      ],
+      excluded: { NO_VALID_PHONE: 1 },
+      excluded_leads: [{ lead_id: B, company_name: 'Clínica Fixa', reason: 'NO_VALID_PHONE' }],
+    });
+    api.createCampaign.mockResolvedValue({ ...base, id: 'novo' });
+    renderPage();
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('2 leads escolhidos')).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('Nichos')).toBeNull();
+    await userEvent.click(within(dialog).getByRole('button', { name: /Conferir quem entra/ }));
+    expect(
+      await within(dialog).findByText(/Clínica Fixa — sem celular válido/),
+    ).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: /Criar campanha/ }));
+    expect(api.createCampaign).toHaveBeenCalledTimes(1);
+    const body = api.createCampaign.mock.calls[0]![0];
+    expect(body.filters.lead_ids).toEqual([A, B]);
+    expect(body.filters.niches).toBeUndefined();
+  });
+
+  it('"Usar a última seleção da Prospecção" preenche a lista guardada', async () => {
+    localStorage.setItem(
+      'fareja:campaign-lead-selection',
+      JSON.stringify({ lead_ids: [A], label: '1 empresa', at: '2026-11-20T00:00:00Z' }),
+    );
+    api.listCampaigns.mockResolvedValue({ items: [] });
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: /Nova campanha/ }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Usar a última seleção da Prospecção' }),
+    );
+    expect(within(dialog).getByText('1 lead escolhido')).toBeInTheDocument();
+    localStorage.clear();
+  });
+});

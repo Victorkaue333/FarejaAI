@@ -5,7 +5,16 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { motion } from 'motion/react';
 import { useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, FlaskConical, Flame, Globe, Layers, MapPinned, Users } from 'lucide-react';
+import {
+  CheckCircle2,
+  FlaskConical,
+  Flame,
+  Globe,
+  Layers,
+  MapPinned,
+  Megaphone,
+  Users,
+} from 'lucide-react';
 import { DataTable } from '@/components/app/data-table';
 import { InitialsAvatar } from '@/components/app/initials-avatar';
 import { KpiCard } from '@/components/app/kpi-card';
@@ -29,6 +38,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
+import { campaignFromLeadsHref, saveLeadSelection } from '@/features/campanhas/lib/campanhas-lib';
 import { listCandidates } from '@/features/prospeccao/api/prospecting';
 import { CompanyPanel } from '@/features/prospeccao/components/company-panel';
 import { DedupBanner, DedupTabs } from '@/features/prospeccao/components/dedup';
@@ -219,6 +229,44 @@ export function ProspeccaoPage() {
         text: `${result.created} lead(s) criado(s) no CRM${result.duplicates ? `, ${result.duplicates} já existiam` : ''}.`,
         crm: true,
       });
+    } catch (error) {
+      setNotice({ kind: 'error', text: describeError(error) });
+    }
+  };
+
+  /**
+   * "Criar campanha com N selecionados": importa as que ainda não são leads (mesmo import, com dedup) e abre
+   * Campanhas → Nova campanha com essa lista. Nada é enviado aqui.
+   */
+  const toCampaign = async (placeIds: string[]) => {
+    setNotice(null);
+    try {
+      const result = await importMutation.mutateAsync({ placeIds, key: newId() });
+      if (!result.leads) {
+        // servidor de versão anterior: o import funcionou, só não devolve os leads
+        setSelected(new Set());
+        setNotice({
+          kind: 'error',
+          text: 'Empresas movidas para o CRM, mas o servidor em execução é de uma versão anterior e não devolveu a lista para a campanha. Reinicie o servidor e tente de novo.',
+          crm: true,
+        });
+        return;
+      }
+      const ids = [...new Set(result.leads.map((l) => l.lead_id))].slice(0, 100);
+      if (ids.length === 0) {
+        setNotice({
+          kind: 'error',
+          text: 'Nenhuma das empresas selecionadas pode virar lead (marcadas como não contatar ou já descartadas).',
+        });
+        return;
+      }
+      setSelected(new Set());
+      saveLeadSelection({
+        lead_ids: ids,
+        label: `${ids.length} empresa(s) da Prospecção`,
+        at: new Date().toISOString(),
+      });
+      router.push(campaignFromLeadsHref(ids));
     } catch (error) {
       setNotice({ kind: 'error', text: describeError(error) });
     }
@@ -570,14 +618,24 @@ export function ProspeccaoPage() {
               </>
             )}
             {view === 'new' && (
-              <Button
-                className="w-full sm:ml-auto sm:w-auto"
-                disabled={selected.size === 0 || importMutation.isPending}
-                onClick={() => void doImport([...selected])}
-              >
-                <ActionIcon icon={Layers} busy={importMutation.isPending} /> Mover{' '}
-                {selected.size || ''} para o CRM
-              </Button>
+              <div className="flex w-full flex-col gap-2 sm:ml-auto sm:w-auto sm:flex-row">
+                <Button
+                  variant="outline"
+                  disabled={selected.size === 0 || importMutation.isPending}
+                  onClick={() => void doImport([...selected])}
+                >
+                  <ActionIcon icon={Layers} busy={importMutation.isPending} /> Mover{' '}
+                  {selected.size || ''} para o CRM
+                </Button>
+                <Button
+                  disabled={selected.size === 0 || selected.size > 100 || importMutation.isPending}
+                  title={selected.size > 100 ? 'No máximo 100 empresas por campanha' : undefined}
+                  onClick={() => void toCampaign([...selected])}
+                >
+                  <ActionIcon icon={Megaphone} busy={importMutation.isPending} /> Criar campanha com{' '}
+                  {selected.size || ''} selecionados
+                </Button>
+              </div>
             )}
           </div>
           <div aria-live="polite">
