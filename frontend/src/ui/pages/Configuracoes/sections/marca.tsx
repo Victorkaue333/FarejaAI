@@ -15,7 +15,7 @@ import {
   uploadLogo,
 } from '@/features/documentos/api/documentos';
 import { docKeys, useBrand } from '@/features/documentos/hooks/use-documentos';
-import { describeError } from '@/lib/api/errors';
+import { describeError, isApiError } from '@/lib/api/errors';
 import { useDraft } from '@/lib/hooks/use-draft';
 import {
   canAdmin,
@@ -59,6 +59,8 @@ function MarcaBody({ brand, editable }: { brand: Brand; editable: boolean }) {
     [...FIELDS.map((f) => f.key), 'primary_color' as const].map((k) => [k, brand[k] ?? '']),
   );
   const [form, setForm, draft] = useDraft('marca', initial);
+  // Versão do servidor em que a edição começou (sobrevive à recarga junto do rascunho): vai no PUT.
+  const [baseAt, setBaseAt] = useDraft<string | null>('marca:base', brand.updated_at);
   return (
     <SettingsLayout
       aside={
@@ -99,9 +101,12 @@ function MarcaBody({ brand, editable }: { brand: Brand; editable: boolean }) {
         form={form}
         setForm={setForm}
         draft={draft}
+        baseAt={baseAt}
+        setBaseAt={setBaseAt}
         onDiscard={() => {
           draft.clear();
           setForm(initial);
+          setBaseAt(brand.updated_at);
         }}
       />
     </SettingsLayout>
@@ -221,7 +226,7 @@ function LogoCard({ brand, editable }: { brand: Brand; editable: boolean }) {
 }
 
 const FIELDS: {
-  key: keyof BrandInput;
+  key: Exclude<keyof BrandInput, 'expected_updated_at'>;
   label: string;
   hint?: string;
   type?: string;
@@ -252,6 +257,8 @@ function BrandForm({
   form,
   setForm,
   draft,
+  baseAt,
+  setBaseAt,
   onDiscard,
 }: {
   brand: Brand;
@@ -259,6 +266,8 @@ function BrandForm({
   form: BrandDraft;
   setForm: (next: BrandDraft) => void;
   draft: { restored: boolean; clear: () => void };
+  baseAt: string | null;
+  setBaseAt: (next: string | null) => void;
   onDiscard: () => void;
 }) {
   const client = useQueryClient();
@@ -266,8 +275,23 @@ function BrandForm({
   const markSaved = useUnsaved('marca', form, draft.restored);
   const save = useMutation({
     mutationFn: (input: BrandInput) => putBrand(input),
-    onSuccess: (b) => client.setQueryData(docKeys.brand, b),
+    onSuccess: (b) => {
+      client.setQueryData(docKeys.brand, b);
+      setBaseAt(b.updated_at);
+    },
+    // Outra aba salvou antes: busca a versão atual para as duas saídas do aviso.
+    onError: (e) => {
+      if (isStale(e)) void client.invalidateQueries({ queryKey: docKeys.brand });
+    },
   });
+  const stale = isStale(save.error);
+  const send = (expected: string | null) =>
+    save.mutate({ ...form, expected_updated_at: expected } as BrandInput, {
+      onSuccess: () => {
+        draft.clear();
+        markSaved();
+      },
+    });
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const digits = form.tax_id!.replace(/\D/g, '');
@@ -282,13 +306,7 @@ function BrandForm({
               ? 'Cor no formato #RRGGBB.'
               : null;
     setError(problem);
-    if (!problem)
-      save.mutate(form as BrandInput, {
-        onSuccess: () => {
-          draft.clear();
-          markSaved();
-        },
-      });
+    if (!problem) send(baseAt);
   };
   return (
     <SectionCard
@@ -349,11 +367,40 @@ function BrandForm({
             </Button>
             <SaveStatus
               ok={save.isSuccess ? 'Dados de emissão salvos.' : null}
-              error={error ?? (save.isError ? describeError(save.error) : null)}
+              error={error ?? (save.isError && !stale ? describeError(save.error) : null)}
             />
+          </div>
+        )}
+        {editable && stale && (
+          <div role="alert" className="grid gap-3 rounded-md border border-border p-3 text-sm">
+            <p>
+              Os dados de emissão foram salvos em outra aba ou por outra pessoa depois que você
+              começou a editar. O que você digitou continua aqui.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  save.reset();
+                  onDiscard();
+                }}
+              >
+                Carregar a versão salva
+              </Button>
+              <Button
+                type="button"
+                disabled={save.isPending}
+                onClick={() => send(brand.updated_at)}
+              >
+                Manter o meu e salvar por cima
+              </Button>
+            </div>
           </div>
         )}
       </form>
     </SectionCard>
   );
 }
+
+const isStale = (e: unknown) => isApiError(e) && e.code === 'STALE_WRITE';

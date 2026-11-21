@@ -32,7 +32,10 @@ export interface Brand {
   logo_data_url: string | null;
   updated_at: string | null;
 }
-export type BrandInput = Partial<Omit<Brand, 'logo_data_url' | 'updated_at'>>;
+export type BrandInput = Partial<Omit<Brand, 'logo_data_url' | 'updated_at'>> & {
+  /** Versão em que a edição começou: o servidor recusa (409 STALE_WRITE) se outra aba salvou antes. */
+  expected_updated_at?: string | null;
+};
 
 export interface CatalogOption {
   service_id: string;
@@ -179,8 +182,13 @@ export async function getBrand(): Promise<Brand> {
   return apiFetch<Brand>('/v1/settings/brand');
 }
 export async function putBrand(input: BrandInput): Promise<Brand> {
-  if (isMock())
-    return mockDelay(() => (store.brand = { ...store.brand, ...input, updated_at: now() }));
+  if (isMock()) {
+    const { expected_updated_at: expected, ...fields } = input;
+    // Mesmo contrato do servidor: outra aba salvou depois da versão aberta → 409.
+    if (expected !== undefined && expected !== store.brand.updated_at)
+      mockProblem(409, 'STALE_WRITE', 'Outra pessoa salvou antes de você');
+    return mockDelay(() => (store.brand = { ...store.brand, ...fields, updated_at: now() }));
+  }
   return apiFetch<Brand>('/v1/settings/brand', { method: 'PUT', body: input });
 }
 export async function uploadLogo(file: File): Promise<Brand> {
@@ -435,6 +443,8 @@ const mockContract = (id: string) =>
 export type ContractPatch = Partial<Omit<ContractEditable, 'contractor' | 'client'>> & {
   contractor?: Partial<Party>;
   client?: Partial<Party>;
+  /** Versão aberta na tela: o servidor recusa (409 STALE_WRITE) se outra aba salvou antes. */
+  expected_updated_at?: string;
 };
 export async function updateContract(id: string, patch: ContractPatch): Promise<Contract> {
   if (!isMock()) return apiFetch<Contract>(`/v1/contracts/${id}`, { method: 'PATCH', body: patch });

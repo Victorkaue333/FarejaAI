@@ -81,4 +81,20 @@ describe('Configurações → Marca e documentos (SCR-072)', () => {
     expect(screen.getByLabelText('Site')).toHaveValue(saved);
     expect(sessionStorage.length).toBe(0);
   });
+
+  it('outra aba salvou antes: avisa, mantém o digitado e deixa salvar por cima', async () => {
+    session.role = 'owner';
+    const user = userEvent.setup();
+    wrap();
+    const site = await screen.findByLabelText('Site');
+    await user.clear(site);
+    await user.type(site, 'https://minha.versao');
+    mockDocs.brand.updated_at = '2026-11-21T12:00:00.000Z'; // a outra aba salvou
+    await user.click(screen.getByRole('button', { name: 'Salvar dados de emissão' }));
+    expect(await screen.findByText(/salvos em outra aba/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Site')).toHaveValue('https://minha.versao');
+    await user.click(screen.getByRole('button', { name: 'Manter o meu e salvar por cima' }));
+    expect(await screen.findByText('Dados de emissão salvos.')).toBeInTheDocument();
+    expect(mockDocs.brand.website).toBe('https://minha.versao');
+  });
 });

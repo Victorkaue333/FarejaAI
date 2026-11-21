@@ -113,6 +113,7 @@ function ContractBody({ contract: c }: { contract: Contract }) {
     forum_city: form.forum_city.trim(),
     forum_state: form.forum_state.trim().toUpperCase(),
     extra_clauses: orNull(form.extra_clauses),
+    expected_updated_at: c.updated_at,
   });
 
   const done = () => {
