@@ -80,7 +80,7 @@ export default function OsmMap({
     <MapContainer
       center={[center.lat, center.lng]}
       zoom={located.length ? 13 : 4}
-      scrollWheelZoom={false}
+      scrollWheelZoom
       className="h-full w-full"
     >
       <TileLayer

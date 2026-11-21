@@ -40,6 +40,7 @@ import {
   ScraperOptions,
   type ScraperOptionsValue,
 } from './scraper-options';
+import { CityCombobox } from './city-combobox';
 import { SegmentCombobox } from './segment-combobox';
 
 const RADII = [1, 3, 5, 10, 20, 50];
@@ -252,12 +253,24 @@ export function SearchPanel({
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="city">Cidade</Label>
-          <Input
-            id="city"
-            aria-invalid={!!errors.city}
-            aria-describedby="city-error"
-            {...register('city')}
+          <Controller
+            control={control}
+            name="city"
+            render={({ field }) => (
+              <CityCombobox
+                id="city"
+                inputRef={field.ref}
+                value={field.value}
+                onChange={field.onChange}
+                onBlur={field.onBlur}
+                invalid={!!errors.city}
+                describedBy="city-hint city-error"
+              />
+            )}
           />
+          <p id="city-hint" className="text-xs text-muted-foreground">
+            Escolha uma cidade sugerida ou digite outro lugar (bairro, distrito)
+          </p>
           <FieldError id="city-error" message={errors.city?.message} />
         </div>
 

@@ -37,7 +37,7 @@ export default function ProspectMap({
         mapId={GOOGLE_MAPS_MAP_ID || undefined}
         defaultCenter={center}
         defaultZoom={12}
-        gestureHandling="cooperative"
+        gestureHandling="greedy"
         className="h-full w-full"
         reuseMaps
       >
