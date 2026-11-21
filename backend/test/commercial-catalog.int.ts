@@ -58,9 +58,13 @@ describe('catálogo comercial (settings)', () => {
     );
   });
 
-  it('PUT grava normalizado, incrementa revision (ignora a enviada) e audita sem conteúdo livre', async () => {
+  it('PUT grava normalizado, incrementa revision (a enviada precisa ser a atual) e audita sem conteúdo livre', async () => {
     const admin = await login(server, A.users.admin.email);
-    const first = await admin.put(URL, { ...CATALOG, revision: 99 });
+    const stale = await admin.put(URL, { ...CATALOG, revision: 99 });
+    expect(stale.status).toBe(409);
+    expect(stale.body.code).toBe('CATALOG_REVISION_CONFLICT');
+    expect((await admin.get(URL)).body.revision).toBe(0);
+    const first = await admin.put(URL, { ...CATALOG, revision: 0 });
     expect(first.status).toBe(200);
     expect(first.body).toMatchObject({ version: 2, revision: 1, services: [{ name: 'Site institucional' }] });
     const owner = await login(server, A.users.owner.email);

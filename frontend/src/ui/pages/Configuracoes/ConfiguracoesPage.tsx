@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
+  BellRing,
   Bot,
   Building2,
   FileText,
@@ -16,6 +17,8 @@ import { PageHeader } from '@/components/app/page-header';
 import { LoadingSkeleton } from '@/components/app/states';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { clearDrafts } from '@/lib/hooks/use-draft';
+import { AlertasSection } from './sections/alertas';
 import { CatalogoSection } from './sections/catalogo';
 import { EmpresaSection } from './sections/empresa';
 import { MarcaSection } from './sections/marca';
@@ -23,7 +26,7 @@ import { PerfilSection } from './sections/perfil';
 import { UnsavedContext } from './sections/shared';
 import { WhatsAppSection } from './sections/whatsapp';
 
-export type SettingsTab = 'perfil' | 'empresa' | 'catalogo' | 'marca' | 'whatsapp';
+export type SettingsTab = 'perfil' | 'empresa' | 'catalogo' | 'marca' | 'whatsapp' | 'alertas';
 
 const tabs: { value: SettingsTab; label: string; icon: LucideIcon }[] = [
   { value: 'perfil', label: 'Perfil', icon: UserRound },
@@ -31,6 +34,7 @@ const tabs: { value: SettingsTab; label: string; icon: LucideIcon }[] = [
   { value: 'catalogo', label: 'Catálogo comercial', icon: Tags },
   { value: 'marca', label: 'Marca e documentos', icon: FileText },
   { value: 'whatsapp', label: 'WhatsApp', icon: Smartphone },
+  { value: 'alertas', label: 'Alertas', icon: BellRing },
 ];
 
 /** `?tab=` inválido ou ausente → Perfil. */
@@ -84,6 +88,8 @@ function SettingsTabs() {
   };
   const discard = () => {
     if (!pending) return;
+    // "Descartar" vale também para o rascunho guardado (useDraft usa a mesma chave do useUnsaved).
+    for (const key of dirty.current) clearDrafts(`:${key}`);
     dirty.current.clear();
     setPending(null);
     focusTab.current = true;
@@ -147,6 +153,7 @@ function SettingsTabs() {
         <TabsContent value="catalogo">{tab === 'catalogo' && <CatalogoSection />}</TabsContent>
         <TabsContent value="marca">{tab === 'marca' && <MarcaSection />}</TabsContent>
         <TabsContent value="whatsapp">{tab === 'whatsapp' && <WhatsAppSection />}</TabsContent>
+        <TabsContent value="alertas">{tab === 'alertas' && <AlertasSection />}</TabsContent>
       </UnsavedContext>
     </Tabs>
   );

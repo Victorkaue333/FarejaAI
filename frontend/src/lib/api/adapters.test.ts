@@ -56,6 +56,11 @@ describe('adaptadores × respostas reais do backend', () => {
     expectSameShape(session.user, mockSession.user);
   });
 
+  it('sessão sem organização (AllowNoOrg) não derruba o cabeçalho', () => {
+    const raw = { ...(live('session.json') as object), organization: null };
+    expect(toSession(parseWire(wire.session, raw, 'sessão')).organization.id).toBe('');
+  });
+
   it('leads: nome, telefone e site vêm de company', () => {
     expect(leads).toHaveLength(3);
     const won = byId.get('21a2bb48-09e0-4329-81ba-09180bd67054')!;
@@ -299,6 +304,35 @@ describe('identidade v2 (ADR-04, complemento 2): nome confirmado e "nome a confi
       title: 'Confirme o nome do lead',
       body: 'Nome do contato no canal: frase genérica, não um nome; X.',
       href: '/crm?lead=lead-1',
+    });
+  });
+
+  it('notificação UNKNOWN_CONTACT: quem mandou, começo da mensagem e opt-out já aplicado, sem link', () => {
+    const n = toNotification(
+      parseWire(
+        wire.notification,
+        {
+          id: 'n-2',
+          type: 'UNKNOWN_CONTACT',
+          resource_type: 'whatsapp_contact',
+          resource_id: null,
+          payload: {
+            phone: '+557988887777',
+            contact_name: 'Maria',
+            preview: 'SAIR',
+            opt_out: true,
+          },
+          read_at: null,
+          created_at: '2026-11-21T12:00:00Z',
+        },
+        'notificação',
+      ),
+    );
+    expect(n).toMatchObject({
+      kind: 'UNKNOWN_CONTACT',
+      title: 'Mensagem de número desconhecido',
+      body: 'Maria · +557988887777 — "SAIR". Pediu para não receber mensagens: o número já foi bloqueado.',
+      href: null,
     });
   });
 });

@@ -44,17 +44,32 @@ export const mockSettings: {
       config_version: 1,
       status: 'ACTIVE',
       revision: 1,
+      config_hash: 'a'.repeat(64),
+      completed_steps: ['organization', 'services', 'ideal_customer', 'offer', 'agent_identity'],
+      created_at: '2026-11-10T12:00:00.000Z',
+      activated_at: '2026-11-10T12:05:00.000Z',
       config: {
         profile: {
           company_name: 'Agência Exemplo (fictícia)',
           company_presentation:
             'Criamos sites rápidos para comércios de bairro, com foco em aparecer no Google e receber pedidos pelo WhatsApp.',
+          services: [{ service_id: 'site', description: 'Site institucional para comércio local' }],
           target_audience: 'Comércios locais sem site',
           service_regions: ['Zona Sul de São Paulo', 'Santo André'],
+          differentials: ['Atendimento pelo WhatsApp'],
         },
+        agent: { agent_name: 'Ana', tone: 'CORDIAL', reply_length: 'SHORT' },
       },
     },
     draft: null,
+    versions: [
+      {
+        config_version: 1,
+        status: 'ACTIVE',
+        created_at: '2026-11-10T12:00:00.000Z',
+        activated_at: '2026-11-10T12:05:00.000Z',
+      },
+    ],
   },
   catalog: {
     version: 2,

@@ -16,9 +16,11 @@ import {
 } from '@/features/documentos/api/documentos';
 import { docKeys, useBrand } from '@/features/documentos/hooks/use-documentos';
 import { describeError } from '@/lib/api/errors';
+import { useDraft } from '@/lib/hooks/use-draft';
 import {
   canAdmin,
   describedBy,
+  DraftNotice,
   Example,
   Field,
   ReadOnlyNote,
@@ -53,11 +55,10 @@ type BrandDraft = Record<string, string>;
 
 /** O estado do formulário fica aqui para a prévia do cabeçalho acompanhar o que é digitado. */
 function MarcaBody({ brand, editable }: { brand: Brand; editable: boolean }) {
-  const [form, setForm] = useState<BrandDraft>(() =>
-    Object.fromEntries(
-      [...FIELDS.map((f) => f.key), 'primary_color' as const].map((k) => [k, brand[k] ?? '']),
-    ),
+  const initial: BrandDraft = Object.fromEntries(
+    [...FIELDS.map((f) => f.key), 'primary_color' as const].map((k) => [k, brand[k] ?? '']),
   );
+  const [form, setForm, draft] = useDraft('marca', initial);
   return (
     <SettingsLayout
       aside={
@@ -92,7 +93,17 @@ function MarcaBody({ brand, editable }: { brand: Brand; editable: boolean }) {
       }
     >
       <LogoCard brand={brand} editable={editable} />
-      <BrandForm brand={brand} editable={editable} form={form} setForm={setForm} />
+      <BrandForm
+        brand={brand}
+        editable={editable}
+        form={form}
+        setForm={setForm}
+        draft={draft}
+        onDiscard={() => {
+          draft.clear();
+          setForm(initial);
+        }}
+      />
     </SettingsLayout>
   );
 }
@@ -240,15 +251,19 @@ function BrandForm({
   editable,
   form,
   setForm,
+  draft,
+  onDiscard,
 }: {
   brand: Brand;
   editable: boolean;
   form: BrandDraft;
   setForm: (next: BrandDraft) => void;
+  draft: { restored: boolean; clear: () => void };
+  onDiscard: () => void;
 }) {
   const client = useQueryClient();
   const [error, setError] = useState<string | null>(null);
-  const markSaved = useUnsaved('marca', form);
+  const markSaved = useUnsaved('marca', form, draft.restored);
   const save = useMutation({
     mutationFn: (input: BrandInput) => putBrand(input),
     onSuccess: (b) => client.setQueryData(docKeys.brand, b),
@@ -267,7 +282,13 @@ function BrandForm({
               ? 'Cor no formato #RRGGBB.'
               : null;
     setError(problem);
-    if (!problem) save.mutate(form as BrandInput, { onSuccess: markSaved });
+    if (!problem)
+      save.mutate(form as BrandInput, {
+        onSuccess: () => {
+          draft.clear();
+          markSaved();
+        },
+      });
   };
   return (
     <SectionCard
@@ -275,6 +296,7 @@ function BrandForm({
       description="Saem no cabeçalho das propostas e na qualificação do contratado no contrato"
     >
       <form onSubmit={submit} noValidate className="grid gap-4">
+        {draft.restored && editable && <DraftNotice onDiscard={onDiscard} />}
         <div className="grid gap-4 sm:grid-cols-2">
           {FIELDS.map((f) => {
             const id = `brand-${f.key}`;

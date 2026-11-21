@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Inject, Injectable, Module, Put } from '@nestjs/common';
 import type { Prisma } from '@fareja/database';
 
-import { notFound } from '../../common/errors';
+import { conflict, notFound } from '../../common/errors';
 import { zp } from '../../common/http';
 import { logger } from '../../common/logger';
 import { PRISMA, type Db } from '../../infra/infra.module';
@@ -16,7 +16,8 @@ import {
 /**
  * Catálogo comercial da organização (FR-ADMIN-001, Fase 1.4): serviços, preços, prazos e condições autorizadas
  * que a IA e o validador comercial usam. Formato único: docs/contracts/schemas/CommercialCatalog.schema.json.
- * Fica em core.app_settings.service_catalog (Json existente); `revision` sobe a cada PUT.
+ * Fica em core.app_settings.service_catalog (Json existente); `revision` sobe a cada PUT e, se enviada, precisa
+ * ser a atual (CATALOG_REVISION_CONFLICT).
  */
 const view = (raw: unknown): CommercialCatalogV2 & { revision: number } => {
   const r = CommercialCatalogZ.safeParse(raw ?? []);
@@ -47,7 +48,13 @@ export class CommercialCatalogService {
       const before = view(s.serviceCatalog);
       if (!CommercialCatalogZ.safeParse(s.serviceCatalog ?? []).success)
         logger.event('warn', 'commercial_catalog_invalid_replaced', { organizationId: actor.organizationId });
-      const { revision: _ignored, ...rest } = body;
+      const { revision: expected, ...rest } = body;
+      // Sem `revision` (seed, assistente do Agente IA) grava por cima; com ela, outra aba que salvou antes → 409.
+      if (expected !== undefined && expected !== before.revision)
+        throw conflict(
+          'CATALOG_REVISION_CONFLICT',
+          `O catálogo está na revisão ${before.revision}; recarregue antes de salvar.`,
+        );
       const stored = { ...rest, version: 2 as const, revision: before.revision + 1 };
       await tx.appSettings.update({
         where: { organizationId: actor.organizationId },

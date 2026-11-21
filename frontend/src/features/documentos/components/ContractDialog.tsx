@@ -17,6 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { describeError } from '@/lib/api/errors';
+import { useDraft } from '@/lib/hooks/use-draft';
 import { formatDateTime } from '@/lib/format';
 import {
   cancelContract,
@@ -71,7 +72,7 @@ function ContractBody({ contract: c }: { contract: Contract }) {
   const refresh = useRefreshDocs();
   const f = c.fields;
   const editable = c.status === 'DRAFT' || c.status === 'ISSUED';
-  const [form, setForm] = useState({
+  const initialForm = {
     client_name: f.client.name,
     client_tax_id: f.client.tax_id ?? '',
     client_address: f.client.address ?? '',
@@ -86,7 +87,9 @@ function ContractBody({ contract: c }: { contract: Contract }) {
     forum_city: f.forum_city,
     forum_state: f.forum_state,
     extra_clauses: f.extra_clauses ?? '',
-  });
+  };
+  // Rascunho preso à versão do servidor (updated_at): se o contrato mudar em outra aba, não sobrescreve.
+  const [form, setForm, draft] = useDraft(`contrato:${c.id}:${c.updated_at}`, initialForm);
   const [reason, setReason] = useState('');
   const [signed, setSigned] = useState<File | null>(null);
   const set = (k: keyof typeof form) => (v: string | number) => setForm({ ...form, [k]: v });
@@ -112,7 +115,10 @@ function ContractBody({ contract: c }: { contract: Contract }) {
     extra_clauses: orNull(form.extra_clauses),
   });
 
-  const done = () => void refresh();
+  const done = () => {
+    draft.clear();
+    void refresh();
+  };
   const save = useMutation({ mutationFn: () => updateContract(c.id, patch()), onSuccess: done });
   const issue = useMutation({
     mutationFn: async () => {
@@ -149,6 +155,23 @@ function ContractBody({ contract: c }: { contract: Contract }) {
           {f.proposal_number && ` · proposta ${f.proposal_number}`}
         </span>
       </div>
+
+      {draft.restored && editable && (
+        <p className="flex flex-wrap items-center gap-2 rounded-md bg-subtle px-3 py-2 text-sm">
+          Rascunho recuperado: estas alterações ainda não foram salvas.
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              draft.clear();
+              setForm(initialForm);
+            }}
+          >
+            Descartar alterações
+          </Button>
+        </p>
+      )}
 
       <fieldset disabled={!editable} className="grid gap-3 sm:grid-cols-2">
         <legend className="mb-2 text-sm font-semibold">Partes</legend>

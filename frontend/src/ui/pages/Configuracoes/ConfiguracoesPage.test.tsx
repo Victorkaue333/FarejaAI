@@ -101,7 +101,7 @@ describe('Alterações não salvas', () => {
     const name = await screen.findByLabelText('Nome de exibição');
     await user.clear(name);
     await user.type(name, 'Ana Souza');
-    expect(screen.getByText('Olá, tudo bem? Aqui é Ana. …')).toBeInTheDocument();
+    expect(screen.getByText('Oi, tudo bem? Prazer, meu nome é Ana. …')).toBeInTheDocument();
 
     await user.click(screen.getByRole('tab', { name: 'Empresa' }));
     expect(nav.pushed).toEqual([]);

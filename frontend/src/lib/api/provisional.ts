@@ -74,7 +74,7 @@ export interface Opportunity {
 
 export interface Activity {
   id: string;
-  kind: 'NOTE' | 'CALL' | 'MESSAGE' | 'STAGE_CHANGE' | 'PROPOSAL' | 'AI_EVENT';
+  kind: 'NOTE' | 'CALL' | 'MEETING' | 'MESSAGE' | 'TASK' | 'STAGE_CHANGE' | 'PROPOSAL' | 'AI_EVENT';
   summary: string;
   author_name: string;
   created_at: string;
@@ -88,7 +88,14 @@ export interface Conversation {
   identity_source: IdentitySource;
   contact_name: string | null;
   state: ConversationState;
-  channel: 'SIMULATED';
+  /** Canal gravado pelo backend na abertura (WHATSAPP com o gateway real da organização). */
+  channel: 'SIMULATED' | 'WHATSAPP' | 'EMAIL' | 'PHONE';
+  /** Celular válido para o WhatsApp (ausente = não informado). */
+  contact_ready?: boolean;
+  /** Base legal/permissão de contato registrada para o canal (ausente = não informado). */
+  contact_permission?: boolean;
+  /** Telefone do lead (para registrar a base legal no canal). */
+  lead_phone?: string | null;
   last_message_preview: string;
   last_message_at: string;
   unread_count: number;
@@ -113,8 +120,8 @@ export interface Message {
 export type MessageStatus =
   'RECEIVED' | 'DRAFT' | 'QUEUED' | 'SENT' | 'DELIVERED' | 'FAILED' | 'OUTCOME_UNKNOWN';
 
-/** Último resultado de IA guardado para a conversa (ai.ai_runs) — rota PENDENTE;
- * hoje o frontend obtém isso chamando POST /suggestions sob demanda. */
+/** Último resultado de IA guardado para a conversa (ai.ai_runs) no mock; no modo api vem de
+ * GET /v1/conversations/{id}/insight. */
 export interface ConversationInsight {
   classification: AIClassification | null;
   suggestion: SuggestedReply | null;
@@ -138,7 +145,14 @@ export interface AnalyticsSummary {
 /** GET /v1/notifications */
 export interface AppNotification {
   id: string;
-  kind: 'HANDOFF' | 'AI_UNAVAILABLE' | 'QUEUE_FAILURE' | 'NAME_REVIEW' | 'SEND_REVIEW' | 'INFO';
+  kind:
+    | 'HANDOFF'
+    | 'AI_UNAVAILABLE'
+    | 'QUEUE_FAILURE'
+    | 'NAME_REVIEW'
+    | 'SEND_REVIEW'
+    | 'UNKNOWN_CONTACT'
+    | 'INFO';
   title: string;
   body: string;
   created_at: string;
@@ -146,10 +160,10 @@ export interface AppNotification {
   href: string | null;
 }
 
-/** Atividade recente do dashboard — rota PENDENTE (derivada de core.audit_log). */
+/** GET /v1/analytics/activities (derivada de core.audit_log). */
 export interface RecentActivity {
   id: string;
-  kind: 'PROPOSAL' | 'CONVERSATION' | 'LEADS_FOUND' | 'HOT' | 'GOAL';
+  kind: 'PROPOSAL' | 'CONVERSATION' | 'LEADS_FOUND' | 'HOT' | 'GOAL' | 'CRM' | 'CAMPAIGN';
   title: string;
   detail: string;
   created_at: string;

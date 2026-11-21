@@ -5,7 +5,7 @@ import { mockDelay, mockProblem } from '@/lib/api/mock';
 import type { Lead } from '@/lib/api/provisional';
 import { API_URL, isMock } from '@/lib/env';
 import { defaultOpportunityTitle, listOpportunities } from '@/features/crm/api/crm';
-import { mockOpportunities } from '@/features/crm/mocks/leads';
+import { mockLeads, mockOpportunities } from '@/features/crm/mocks/leads';
 import {
   type ContractStatus,
   installments,
@@ -226,6 +226,7 @@ async function ensureOpportunity(lead: Lead): Promise<string> {
     const created = await apiFetch<unknown>('/v1/opportunities', {
       method: 'POST',
       body: { lead_id: lead.id, title: defaultOpportunityTitle(confirmed) },
+      idempotencyKey: newId(),
     });
     return toOpportunity(parseWire(wire.opportunity, created, 'A oportunidade criada'), lead).id;
   }
@@ -272,6 +273,7 @@ export async function buildProposal(lead: Lead, input: ProposalInput): Promise<P
     return apiFetch<Proposal>('/v1/proposals', {
       method: 'POST',
       body: { ...input, opportunity_id },
+      idempotencyKey: newId(),
     });
 
   await mockDelay(null, 300);
@@ -342,6 +344,10 @@ export async function setProposalStatus(id: string, to: 'SENT' | 'ACCEPTED' | 'R
   if (!PROPOSAL_MOVES[p.status]?.includes(to))
     return mockProblem(409, 'PROPOSAL_STATUS_INVALID', 'Transição inválida');
   Object.assign(p, { status: to, updated_at: now(), ...(to === 'SENT' && { sent_at: now() }) });
+  // Como o backend: recusada leva o card para Perdido (aceita fica em Proposta: NEGOTIATION → PROPOSAL).
+  const lead = mockLeads.find((l) => l.id === p.lead_id);
+  if (to === 'REJECTED' && lead && !['WON', 'LOST', 'OPTED_OUT'].includes(lead.status))
+    Object.assign(lead, { status: 'LOST', updated_at: now() });
   return structuredClone(p);
 }
 
@@ -513,6 +519,13 @@ export async function cancelContract(id: string, reason: string): Promise<Contra
 }
 
 // --- Documentos (FR-CRM-006) ---
+
+/** Teto do backend por tipo (documents.service.ts `list`, sem cursor): a lista pode estar cortada. */
+export const DOCUMENTS_CAP_PER_KIND = 200;
+export const documentsTruncated = (items: DocumentItem[]) =>
+  (['proposal', 'contract'] as const).filter(
+    (kind) => items.filter((i) => i.kind === kind).length >= DOCUMENTS_CAP_PER_KIND,
+  );
 
 export async function listDocuments(filters: DocumentFilters = {}): Promise<DocumentItem[]> {
   if (!isMock())

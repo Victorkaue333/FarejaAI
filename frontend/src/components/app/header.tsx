@@ -23,7 +23,9 @@ import {
 } from '@/components/ui/sheet';
 import { logout } from '@/features/auth/api/session';
 import { useSession } from '@/features/auth/hooks/use-session';
+import { forgetReturnPath } from '@/lib/api/client';
 import { isApiError } from '@/lib/api/errors';
+import { clearDrafts } from '@/lib/hooks/use-draft';
 import { isMock } from '@/lib/env';
 import { InitialsAvatar } from './initials-avatar';
 import { NotificationsButton } from './notifications';
@@ -54,6 +56,8 @@ function UserMenu() {
       await logout();
     } finally {
       queryClient.clear();
+      clearDrafts();
+      forgetReturnPath();
       router.push('/login');
     }
   };

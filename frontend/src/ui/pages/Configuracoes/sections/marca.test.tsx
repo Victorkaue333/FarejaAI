@@ -10,7 +10,7 @@ import { MarcaSection } from './marca';
 const session = vi.hoisted(() => ({ role: 'owner' as Role }));
 vi.mock('@/features/auth/hooks/use-session', () => ({
   sessionKey: ['session'],
-  useSession: () => ({ data: { role: session.role }, isError: false }),
+  useSession: () => ({ data: { user: { id: 'u1' }, role: session.role }, isError: false }),
 }));
 
 const wrap = () =>
@@ -63,5 +63,22 @@ describe('Configurações → Marca e documentos (SCR-072)', () => {
       screen.queryByRole('button', { name: 'Salvar dados de emissão' }),
     ).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Enviar logotipo')).not.toBeInTheDocument();
+  });
+
+  it('recarregar recupera o digitado com aviso; Descartar volta ao salvo', async () => {
+    session.role = 'owner';
+    const user = userEvent.setup();
+    const first = wrap();
+    const site = await screen.findByLabelText('Site');
+    const saved = (site as HTMLInputElement).value;
+    await user.clear(site);
+    await user.type(site, 'https://novo.exemplo');
+    first.unmount();
+
+    wrap();
+    expect(await screen.findByLabelText('Site')).toHaveValue('https://novo.exemplo');
+    await user.click(screen.getByRole('button', { name: 'Descartar' }));
+    expect(screen.getByLabelText('Site')).toHaveValue(saved);
+    expect(sessionStorage.length).toBe(0);
   });
 });

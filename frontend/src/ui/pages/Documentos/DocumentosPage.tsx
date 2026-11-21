@@ -15,7 +15,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import type { DocumentFilters } from '@/features/documentos/api/documentos';
+import {
+  type DocumentFilters,
+  DOCUMENTS_CAP_PER_KIND,
+  documentsTruncated,
+} from '@/features/documentos/api/documentos';
 import { ContractDialog } from '@/features/documentos/components/ContractDialog';
 import { DocumentActions } from '@/features/documentos/components/DocumentActions';
 import { useDocuments } from '@/features/documentos/hooks/use-documentos';
@@ -154,63 +158,74 @@ export function DocumentosPage() {
       >
         {(items) => {
           const withContract = proposalsWithContract(all.data ?? items);
+          const cut = documentsTruncated(items);
           return (
-            <div className="overflow-x-auto rounded-lg border border-border bg-card">
-              <table className="w-full min-w-[860px] text-sm">
-                <caption className="sr-only">Propostas e contratos</caption>
-                <thead className="bg-subtle text-left text-xs text-muted-foreground">
-                  <tr>
-                    <th scope="col" className="px-3 py-2 font-medium">
-                      Número
-                    </th>
-                    <th scope="col" className="px-3 py-2 font-medium">
-                      Cliente
-                    </th>
-                    <th scope="col" className="px-3 py-2 font-medium">
-                      Status
-                    </th>
-                    <th scope="col" className="px-3 py-2 text-right font-medium">
-                      Valor
-                    </th>
-                    <th scope="col" className="px-3 py-2 font-medium">
-                      Atualizado
-                    </th>
-                    <th scope="col" className="px-3 py-2 font-medium">
-                      Ações
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((i) => (
-                    <tr key={i.id} className="border-t border-border align-top">
-                      <td className="px-3 py-2">
-                        <span className="font-medium">{i.number ?? 'Proposta (só valor)'}</span>
-                        <span className="block text-xs text-muted-foreground">
-                          {i.kind === 'proposal'
-                            ? 'Proposta'
-                            : `Contrato${i.version ? ` · v${i.version}` : ''}`}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2">{i.client_name ?? '—'}</td>
-                      <td className="px-3 py-2">
-                        <Pill tone={statusTone(i.status)}>{statusLabel(i.kind, i.status)}</Pill>
-                      </td>
-                      <td className="tabular px-3 py-2 text-right">{brl(i.amount_cents)}</td>
-                      <td className="px-3 py-2 text-muted-foreground">
-                        {formatDateTime(i.updated_at)}
-                      </td>
-                      <td className="px-3 py-2">
-                        <DocumentActions
-                          item={i}
-                          onOpenContract={setContractId}
-                          hasContract={withContract.has(i.id)}
-                        />
-                      </td>
+            <>
+              {cut.length > 0 && (
+                <p role="note" className="mb-2 text-sm text-muted-foreground">
+                  Mostrando só {cut.length === 2 ? 'as' : 'os'} {DOCUMENTS_CAP_PER_KIND} mais
+                  recentes de{' '}
+                  {cut.map((k) => (k === 'proposal' ? 'propostas' : 'contratos')).join(' e ')}. Use
+                  os filtros para encontrar documentos mais antigos.
+                </p>
+              )}
+              <div className="overflow-x-auto rounded-lg border border-border bg-card">
+                <table className="w-full min-w-[860px] text-sm">
+                  <caption className="sr-only">Propostas e contratos</caption>
+                  <thead className="bg-subtle text-left text-xs text-muted-foreground">
+                    <tr>
+                      <th scope="col" className="px-3 py-2 font-medium">
+                        Número
+                      </th>
+                      <th scope="col" className="px-3 py-2 font-medium">
+                        Cliente
+                      </th>
+                      <th scope="col" className="px-3 py-2 font-medium">
+                        Status
+                      </th>
+                      <th scope="col" className="px-3 py-2 text-right font-medium">
+                        Valor
+                      </th>
+                      <th scope="col" className="px-3 py-2 font-medium">
+                        Atualizado
+                      </th>
+                      <th scope="col" className="px-3 py-2 font-medium">
+                        Ações
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {items.map((i) => (
+                      <tr key={i.id} className="border-t border-border align-top">
+                        <td className="px-3 py-2">
+                          <span className="font-medium">{i.number ?? 'Proposta (só valor)'}</span>
+                          <span className="block text-xs text-muted-foreground">
+                            {i.kind === 'proposal'
+                              ? 'Proposta'
+                              : `Contrato${i.version ? ` · v${i.version}` : ''}`}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2">{i.client_name ?? '—'}</td>
+                        <td className="px-3 py-2">
+                          <Pill tone={statusTone(i.status)}>{statusLabel(i.kind, i.status)}</Pill>
+                        </td>
+                        <td className="tabular px-3 py-2 text-right">{brl(i.amount_cents)}</td>
+                        <td className="px-3 py-2 text-muted-foreground">
+                          {formatDateTime(i.updated_at)}
+                        </td>
+                        <td className="px-3 py-2">
+                          <DocumentActions
+                            item={i}
+                            onOpenContract={setContractId}
+                            hasContract={withContract.has(i.id)}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           );
         }}
       </QueryState>

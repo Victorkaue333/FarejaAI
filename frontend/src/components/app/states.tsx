@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { AlertTriangle, Clock, Inbox, RotateCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { isTruncated } from '@/lib/api/adapters';
 import { describeError, isApiError } from '@/lib/api/errors';
 import { cn } from '@/lib/utils';
 
@@ -80,6 +81,16 @@ export function ErrorState({
         </Button>
       )}
     </div>
+  );
+}
+
+/** Aviso discreto de lista que parou no teto de páginas (adapters.markTruncated): nada some calado. */
+export function TruncatedNote({ list, className }: { list: unknown; className?: string }) {
+  if (!isTruncated(list)) return null;
+  return (
+    <p role="status" className={cn('text-xs text-muted-foreground', className)}>
+      Lista incompleta: há mais registros no servidor do que esta tela carrega (limite de 2.000).
+    </p>
   );
 }
 

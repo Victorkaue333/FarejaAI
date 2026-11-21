@@ -3,6 +3,7 @@
 import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
 import { CheckCircle2, Lock } from 'lucide-react';
 import { SectionCard } from '@/components/app/section-card';
+import { Button } from '@/components/ui/button';
 import { atLeast, roleLabel } from '@/features/agente/lib/permissions';
 import { useSession } from '@/features/auth/hooks/use-session';
 import type { Role } from '@/lib/api/provisional';
@@ -78,6 +79,18 @@ export function ReadOnlyNote({ role, min = 'admin' }: { role: Role | undefined; 
   );
 }
 
+/** Aviso de rascunho recuperado (useDraft): o que está na tela ainda não foi salvo. */
+export function DraftNotice({ onDiscard }: { onDiscard: () => void }) {
+  return (
+    <p className="flex flex-wrap items-center gap-2 rounded-md bg-subtle px-3 py-2 text-sm">
+      Rascunho recuperado: estas alterações ainda não foram salvas.
+      <Button type="button" size="sm" variant="ghost" onClick={onDiscard}>
+        Descartar
+      </Button>
+    </p>
+  );
+}
+
 /** A página registra aqui quais formulários têm alteração não salva; fora dela (testes da seção), nada. */
 export const UnsavedContext = createContext<(key: string, dirty: boolean) => void>(() => {});
 
@@ -85,11 +98,12 @@ export const UnsavedContext = createContext<(key: string, dirty: boolean) => voi
  * Compara `value` com o último estado salvo e avisa a página. Devolve `markSaved`, para chamar no sucesso
  * do salvar (o snapshot é o do momento do envio; editar durante o envio continua contando como pendente).
  */
-export function useUnsaved(key: string, value: unknown) {
+export function useUnsaved(key: string, value: unknown, restored = false) {
   const snap = JSON.stringify(value);
   const [saved, setSaved] = useState(snap);
   const report = useContext(UnsavedContext);
-  const dirty = snap !== saved;
+  // Rascunho recuperado (useDraft) também é alteração não salva, mesmo igual ao valor da montagem.
+  const dirty = restored || snap !== saved;
   useEffect(() => report(key, dirty), [report, key, dirty]);
   useEffect(() => () => report(key, false), [report, key]);
   return () => setSaved(snap);

@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { devLogin, login } from '@/features/auth/api/session';
 import { loginSchema, type LoginInput } from '@/features/auth/schemas/login';
+import { takeReturnPath } from '@/lib/api/client';
 import { describeError, isApiError } from '@/lib/api/errors';
 import { DEV_AUTOLOGIN, isMock } from '@/lib/env';
 
@@ -32,10 +33,10 @@ export function LoginPage() {
     setServerError(null);
     try {
       await devLogin();
-      router.replace('/dashboard');
+      router.replace(takeReturnPath());
     } catch {
       setServerError(
-        'Login automático indisponível: o backend precisa estar em modo desenvolvimento.',
+        'Login automático indisponível: o servidor precisa estar em modo desenvolvimento.',
       );
     }
   }, [router]);
@@ -44,10 +45,10 @@ export function LoginPage() {
   useEffect(() => {
     if (!DEV_AUTOLOGIN) return;
     devLogin()
-      .then(() => router.replace('/dashboard'))
+      .then(() => router.replace(takeReturnPath()))
       .catch(() =>
         setServerError(
-          'Login automático indisponível: o backend precisa estar em modo desenvolvimento.',
+          'Login automático indisponível: o servidor precisa estar em modo desenvolvimento.',
         ),
       );
   }, [router]);
@@ -56,7 +57,7 @@ export function LoginPage() {
     setServerError(null);
     try {
       await login(values);
-      router.push('/dashboard');
+      router.push(takeReturnPath());
     } catch (error) {
       // no login, 401 é credencial errada, não "sessão expirada" (mensagem padrão de describeError)
       setServerError(

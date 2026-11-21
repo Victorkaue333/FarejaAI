@@ -13,8 +13,10 @@ import { updateMyName } from '@/features/configuracoes/api/configuracoes';
 import { NameSchema } from '@/features/configuracoes/lib/settings-lib';
 import type { Session } from '@/lib/api/provisional';
 import { describeError } from '@/lib/api/errors';
+import { useDraft } from '@/lib/hooks/use-draft';
 import {
   describedBy,
+  DraftNotice,
   Example,
   Field,
   SaveStatus,
@@ -33,9 +35,9 @@ export function PerfilSection() {
 
 function PerfilForm({ session }: { session: Session }) {
   const client = useQueryClient();
-  const [name, setName] = useState(session.user.name);
+  const [name, setName, draft] = useDraft('perfil', session.user.name);
   const [error, setError] = useState<string | null>(null);
-  const markSaved = useUnsaved('perfil', name);
+  const markSaved = useUnsaved('perfil', name, draft.restored);
   const save = useMutation({
     mutationFn: updateMyName,
     onSuccess: (r) =>
@@ -47,7 +49,13 @@ function PerfilForm({ session }: { session: Session }) {
     e.preventDefault();
     const parsed = NameSchema.safeParse(name);
     setError(parsed.success ? null : parsed.error.issues[0]!.message);
-    if (parsed.success) save.mutate(parsed.data, { onSuccess: markSaved });
+    if (parsed.success)
+      save.mutate(parsed.data, {
+        onSuccess: () => {
+          draft.clear();
+          markSaved();
+        },
+      });
   };
   // Campanhas assinam com o primeiro nome do Perfil (backend: campaigns.service, firstName).
   const first = name.trim().split(/\s+/)[0] || 'seu nome';
@@ -61,7 +69,7 @@ function PerfilForm({ session }: { session: Session }) {
             </p>
             <Example label="Exemplo de abertura">
               <p className="rounded-lg border border-border bg-subtle px-3 py-2 text-sm">
-                Olá, tudo bem? Aqui é {first}. …
+                Oi, tudo bem? Prazer, meu nome é {first}. …
               </p>
             </Example>
           </WhereItem>
@@ -80,6 +88,14 @@ function PerfilForm({ session }: { session: Session }) {
     >
       <SectionCard title="Seu perfil" description="Como você aparece para a equipe">
         <form onSubmit={submit} noValidate className="grid gap-4">
+          {draft.restored && (
+            <DraftNotice
+              onDiscard={() => {
+                draft.clear();
+                setName(session.user.name);
+              }}
+            />
+          )}
           <Field
             id="profile-name"
             label="Nome de exibição"

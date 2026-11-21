@@ -66,6 +66,8 @@ describe('api de Documentos (modo api)', () => {
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ url: '/v1/proposals', method: 'POST' });
+    // Repetir depois de perder a resposta não duplica a proposta (POST idempotente no backend).
+    expect(calls[0]!.headers['Idempotency-Key']).toMatch(/^[0-9a-f-]{36}$/);
     expect(calls[0]!.body).toMatchObject({
       opportunity_id: 'opp-1',
       payment: { method: 'A_VISTA' },

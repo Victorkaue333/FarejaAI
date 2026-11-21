@@ -30,10 +30,27 @@ const counts = z
   .nullish()
   .transform((v) => v ?? {});
 
+/** HumanHandoff.schema.json (handoff aberto da conversa). */
+const handoffWire = z.object({
+  id: text,
+  organization_id: text,
+  conversation_id: text,
+  lead_id: text,
+  reason: z.enum(Object.keys(handoffReasonLabel) as [HandoffReason, ...HandoffReason[]]),
+  triggered_by: z.object({ kind: z.enum(['SYSTEM', 'USER']), user_id: opt(text) }),
+  summary: text,
+  assignee_user_id: opt(text),
+  state: z.enum(['PENDING', 'ACCEPTED', 'RETURNED_TO_AI', 'CANCELLED']),
+  created_at: text,
+  accepted_at: opt(text),
+  closed_at: opt(text),
+});
+
 export const wire = {
   session: z.object({
     user: z.object({ id: text, email: text, display_name: opt(text) }),
-    organization: z.object({ id: text, name: text }),
+    /** null para conta ainda sem organização (rota com AllowNoOrg); antes isso derrubava a sessão. */
+    organization: z.object({ id: text, name: text }).nullable(),
     role: z.enum(['owner', 'admin', 'sales', 'viewer']),
   }),
   lead: z.object({
@@ -52,6 +69,7 @@ export const wire = {
     contact: opt(
       z.object({
         is_simulated: z.boolean().nullish(),
+        address: opt(text),
         address_source: z.enum(['GOOGLE_PLACES', 'CHANNEL', 'OPENSTREETMAP']).nullish(),
       }),
     ),
@@ -67,6 +85,7 @@ export const wire = {
       website_uri: opt(text),
       national_phone_number: opt(text),
     }),
+    owner_user_id: opt(text),
     updated_at: text,
   }),
   opportunity: z.object({
@@ -76,14 +95,27 @@ export const wire = {
     stage: text,
     expected_value: opt(z.number()),
     currency: text,
+    /** Mensagem mais recente (entrada ou saída) do lead; ausente em backend antigo. */
+    last_contact_at: opt(text),
+    /** Tarefa aberta com data mais próxima (FR-CRM-002). */
+    next_action: opt(z.object({ description: opt(text), due_at: text })),
   }),
   conversation: z.object({
     id: text,
     lead_id: text,
     state: z.enum(CONVERSATION_STATES),
+    channel: z.enum(['SIMULATED', 'WHATSAPP', 'EMAIL', 'PHONE']).nullish(),
+    contact_ready: z.boolean().nullish(),
+    contact_permission: z.boolean().nullish(),
     contact_name: opt(text),
     last_inbound_at: opt(text),
     last_outbound_at: opt(text),
+    /** Lista e detalhe (FR-MSG-001); ausentes em POST /v1/conversations. */
+    last_message_preview: opt(text),
+    last_message_at: opt(text),
+    unread_count: z.number().nullish(),
+    // motivo desconhecido não derruba a lista: só some o aviso de handoff
+    handoff: handoffWire.nullish().catch(null),
     created_at: text,
     updated_at: text,
   }),
@@ -165,23 +197,42 @@ export async function fetchAll<S extends z.ZodType>(
   what: string,
   query: Record<string, string | undefined> = {},
 ): Promise<z.output<S>[]> {
+  return (await fetchAllPages(path, item, what, query)).items;
+}
+
+/** Como fetchAll, dizendo se parou no teto com páginas sobrando (`truncated`): a tela avisa em vez de cortar calada. */
+export async function fetchAllPages<S extends z.ZodType>(
+  path: string,
+  item: S,
+  what: string,
+  query: Record<string, string | undefined> = {},
+): Promise<{ items: z.output<S>[]; truncated: boolean }> {
   const items: z.output<S>[] = [];
   let cursor: string | undefined;
   for (let i = 0; i < MAX_PAGES; i++) {
     const raw = await apiFetch<unknown>(path, { query: { ...query, limit: 100, cursor } });
     const page = parseWire(pageOf(item), raw, what);
     items.push(...page.items);
-    if (!page.next_cursor) break;
+    if (!page.next_cursor) return { items, truncated: false };
     cursor = page.next_cursor;
   }
-  return items;
+  return { items, truncated: true };
 }
+
+/**
+ * Lista (ou índice) que veio incompleta: a marca fica no próprio valor, então o tipo das telas continua
+ * `T[]`. Só é posta quando true (array com chave extra perde o structural sharing do React Query só aí).
+ */
+export const markTruncated = <T extends object>(value: T, truncated: boolean): T =>
+  truncated ? Object.assign(value, { truncated: true as const }) : value;
+export const isTruncated = (value: unknown) =>
+  (value as { truncated?: unknown } | null | undefined)?.truncated === true;
 
 type Wire<K extends keyof typeof wire> = z.output<(typeof wire)[K]>;
 
 export const toSession = (w: Wire<'session'>): Session => ({
   user: { id: w.user.id, name: w.user.display_name ?? w.user.email, email: w.user.email },
-  organization: { id: w.organization.id, name: w.organization.name },
+  organization: w.organization ?? { id: '', name: 'Sem organização' },
   role: w.role,
 });
 
@@ -199,10 +250,14 @@ export const toLead = (w: Wire<'lead'>): Lead => ({
   score_breakdown: w.score_breakdown ?? [],
   rules_version: w.rules_version,
   tags: w.tags ?? [],
-  // O backend só devolve owner_user_id; nome do responsável exigiria a lista de membros.
+  // Nome do responsável vem da lista de membros (withOwner em features/crm/api/crm.ts).
   owner_name: null,
   website_uri: w.company.website_uri,
-  phone: w.company.national_phone_number,
+  // Número próprio do CRM (o cliente usou no canal ou uma pessoa corrigiu) vence o da Google.
+  phone:
+    w.contact?.address_source === 'CHANNEL' && w.contact.address
+      ? w.contact.address
+      : w.company.national_phone_number,
   place_id: w.company.place_id,
   // A conversa mais recente pode estar CLOSED; o drawer segue com "Iniciar conversa" (POST devolve a aberta).
   conversation_id: null,
@@ -224,8 +279,11 @@ export const toOpportunity = (w: Wire<'opportunity'>, lead: Lead): Opportunity =
   title: w.title,
   value_amount: w.expected_value,
   currency: 'BRL',
-  next_action: null,
-  last_contact_at: null,
+  next_action: w.next_action
+    ? { label: w.next_action.description ?? 'Próxima ação', due_at: w.next_action.due_at }
+    : null,
+  last_contact_at: w.last_contact_at,
+  // O histórico vem sob demanda (GET /v1/leads/{id}/timeline; useLeadTimeline).
   activities: [],
   studio_project_id: null,
 });
@@ -240,13 +298,17 @@ export const toConversation = (w: Wire<'conversation'>, lead: Lead): Conversatio
   identity_source: lead.identity_source,
   contact_name: w.contact_name,
   state: w.state,
-  channel: 'SIMULATED',
-  // A lista do backend não traz a última mensagem; a conversa aberta carrega o histórico.
-  last_message_preview: '',
-  last_message_at: latest(w.last_inbound_at, w.last_outbound_at) ?? w.updated_at,
-  unread_count: 0,
+  channel: w.channel ?? 'SIMULATED',
+  // só quando o backend informa (ausente = não sabido; a tela não bloqueia por suposição)
+  ...(w.contact_ready != null && { contact_ready: w.contact_ready }),
+  ...(w.contact_permission != null && { contact_permission: w.contact_permission }),
+  lead_phone: lead.phone,
+  last_message_preview: w.last_message_preview ?? '',
+  last_message_at:
+    w.last_message_at ?? latest(w.last_inbound_at, w.last_outbound_at) ?? w.updated_at,
+  unread_count: w.unread_count ?? 0,
   lead_status: lead.status,
-  handoff: null,
+  handoff: w.handoff ?? null,
 });
 
 const AUTHOR = { CONTACT: 'CONTACT', AGENT: 'AI', HUMAN: 'HUMAN', SYSTEM: 'SYSTEM' } as const;
@@ -273,6 +335,7 @@ const NOTIFICATION_TITLE: Record<AppNotification['kind'], string> = {
   QUEUE_FAILURE: 'Falha no processamento em segundo plano',
   NAME_REVIEW: 'Confirme o nome do lead',
   SEND_REVIEW: 'Envio WhatsApp para revisar',
+  UNKNOWN_CONTACT: 'Mensagem de número desconhecido',
   INFO: 'Aviso',
 };
 
@@ -301,6 +364,19 @@ function sendReviewBody(payload: Record<string, unknown> | null | undefined) {
     : 'Não foi possível confirmar um envio. Confira no WhatsApp e registre o resultado na conversa.';
 }
 
+/** Número sem lead no CRM (nenhum lead é criado sozinho): quem mandou e o começo da mensagem. */
+function unknownContactBody(payload: Record<string, unknown> | null | undefined) {
+  const from = [payload?.contact_name, payload?.phone]
+    .filter((v) => typeof v === 'string' && v)
+    .join(' · ');
+  const preview = typeof payload?.preview === 'string' ? ` — "${payload.preview}"` : '';
+  const optOut =
+    payload?.opt_out === true
+      ? ' Pediu para não receber mensagens: o número já foi bloqueado.'
+      : '';
+  return `${from || 'Contato sem número visível'}${preview}.${optOut}`;
+}
+
 export function toNotification(w: Wire<'notification'>): AppNotification {
   const kind = (w.type in NOTIFICATION_TITLE ? w.type : 'INFO') as AppNotification['kind'];
   const reason = w.payload?.reason;
@@ -313,9 +389,11 @@ export function toNotification(w: Wire<'notification'>): AppNotification {
         ? nameReviewBody(w.payload)
         : kind === 'SEND_REVIEW'
           ? sendReviewBody(w.payload)
-          : typeof reason === 'string'
-            ? (handoffReasonLabel[reason as HandoffReason] ?? reason)
-            : '',
+          : kind === 'UNKNOWN_CONTACT'
+            ? unknownContactBody(w.payload)
+            : typeof reason === 'string'
+              ? (handoffReasonLabel[reason as HandoffReason] ?? reason)
+              : '',
     created_at: w.created_at,
     read: w.read_at !== null,
     href:

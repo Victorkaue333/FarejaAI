@@ -14,22 +14,48 @@ export interface OrganizationProfile {
   timezone: string;
 }
 
-/** Dados da empresa que o agente usa (agent-config: etapas organization e ideal_customer). */
+/** Dados da empresa que o agente usa (agent-config, OrganizationAgentConfig). */
 export interface AgentProfile {
   company_name?: string;
   company_presentation?: string;
   target_audience?: string | null;
   service_regions?: string[];
+  services?: { service_id: string; description: string }[];
+  differentials?: string[];
 }
-interface AgentConfigVersion {
+export interface AgentIdentity {
+  agent_name?: string;
+  tone?: 'FORMAL' | 'CORDIAL' | 'DIRECT' | 'CASUAL';
+  reply_length?: 'SHORT' | 'MEDIUM';
+}
+/** Etapas 1–5 do onboarding (PUT .../agent-config/draft/{step}). */
+export const AGENT_STEPS = [
+  'organization',
+  'services',
+  'ideal_customer',
+  'offer',
+  'agent_identity',
+] as const;
+export type AgentStep = (typeof AGENT_STEPS)[number];
+export interface AgentConfigVersion {
   config_version: number;
   status: 'DRAFT' | 'ACTIVE' | 'ARCHIVED';
   revision: number;
-  config: { profile?: AgentProfile };
+  config_hash?: string;
+  completed_steps?: string[];
+  created_at?: string;
+  activated_at?: string | null;
+  config: { profile?: AgentProfile; agent?: AgentIdentity };
 }
 export interface AgentConfigOverview {
   active: AgentConfigVersion | null;
   draft: AgentConfigVersion | null;
+  versions?: {
+    config_version: number;
+    status: AgentConfigVersion['status'];
+    created_at: string;
+    activated_at: string | null;
+  }[];
 }
 
 /** docs/contracts/schemas/CommercialCatalog.schema.json */
@@ -94,24 +120,44 @@ export async function getAgentConfig(): Promise<AgentConfigOverview> {
  * só passa a valer para a IA depois de simulado e ativado.
  */
 export async function saveAgentStep(
-  step: 'organization' | 'ideal_customer',
+  step: AgentStep,
   body: Record<string, unknown>,
   draftRevision: number | undefined,
 ) {
   if (isMock()) {
     return mockDelay(() => {
       const base = mockSettings.agent.draft ?? mockSettings.agent.active;
-      const profile = { ...base?.config.profile, ...body };
+      const config = { ...base?.config };
+      if (step === 'agent_identity') config.agent = body as AgentIdentity;
+      else config.profile = { ...config.profile, ...body };
+      const draft: AgentConfigVersion = {
+        config_version:
+          mockSettings.agent.draft?.config_version ??
+          Math.max(0, ...(mockSettings.agent.versions ?? []).map((v) => v.config_version)) + 1,
+        status: 'DRAFT',
+        revision: (mockSettings.agent.draft?.revision ?? 0) + 1,
+        // Hash fictício: muda a cada gravação (o real só muda quando o conteúdo muda).
+        config_hash: crypto.randomUUID().replace(/-/g, '').padEnd(64, '0'),
+        completed_steps: [...new Set([...(base?.completed_steps ?? []), step])],
+        created_at: mockSettings.agent.draft?.created_at ?? new Date().toISOString(),
+        activated_at: null,
+        config,
+      };
+      const versions = (mockSettings.agent.versions ?? []).filter((v) => v.status !== 'DRAFT');
       mockSettings.agent = {
         ...mockSettings.agent,
-        draft: {
-          config_version: (mockSettings.agent.active?.config_version ?? 0) + 1,
-          status: 'DRAFT',
-          revision: (mockSettings.agent.draft?.revision ?? 0) + 1,
-          config: { profile },
-        },
+        draft,
+        versions: [
+          {
+            config_version: draft.config_version,
+            status: 'DRAFT',
+            created_at: draft.created_at!,
+            activated_at: null,
+          },
+          ...versions,
+        ],
       };
-      return mockSettings.agent.draft!;
+      return draft;
     });
   }
   return apiFetch<AgentConfigVersion>(`/v1/organizations/current/agent-config/draft/${step}`, {

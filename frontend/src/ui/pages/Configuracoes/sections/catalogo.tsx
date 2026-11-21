@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Plus, Save, Trash2 } from 'lucide-react';
 import { SectionCard } from '@/components/app/section-card';
 import { QueryState } from '@/components/app/states';
@@ -15,9 +15,11 @@ import {
   slugify,
   toCatalogBody,
 } from '@/features/configuracoes/lib/settings-lib';
-import { describeError } from '@/lib/api/errors';
+import { describeError, isApiError } from '@/lib/api/errors';
+import { clearDrafts, useDraft } from '@/lib/hooks/use-draft';
 import {
   canAdmin,
+  DraftNotice,
   Field,
   ReadOnlyNote,
   SaveStatus,
@@ -32,11 +34,33 @@ import {
 export function CatalogoSection() {
   const role = useRole();
   const query = useCatalog();
+  const client = useQueryClient();
+  // Fica aqui, fora do formulário que remonta a cada revisão: o "Catálogo salvo" continua na tela.
+  const save = useMutation({
+    mutationFn: putCatalog,
+    onSuccess: (saved) => {
+      // Antes do setQueryData: a revisão nova remonta o formulário e ele não pode achar o rascunho.
+      clearDrafts(':catalogo');
+      client.setQueryData(settingsKeys.catalog, saved);
+    },
+    onError: (e) => {
+      if (isRevisionConflict(e)) void client.invalidateQueries({ queryKey: settingsKeys.catalog });
+    },
+  });
   return (
     <div className="grid gap-4">
       <ReadOnlyNote role={role} />
       <QueryState query={query}>
-        {(catalog) => <CatalogForm catalog={catalog} editable={canAdmin(role)} />}
+        {/* Revisão nova (salvou aqui, em outra aba ou o 409 recarregou) remonta o formulário: sem rascunho
+            guardado ele mostra o servidor; com rascunho, o recupera e avisa da diferença. */}
+        {(catalog) => (
+          <CatalogForm
+            key={catalog.revision ?? 0}
+            catalog={catalog}
+            editable={canAdmin(role)}
+            save={save}
+          />
+        )}
       </QueryState>
     </div>
   );
@@ -51,6 +75,8 @@ interface ServiceDraft {
 }
 
 const toDraft = (c: CommercialCatalog) => ({
+  /** Revisão em que a edição começou; vai no PUT para o servidor recusar (409) se outra aba salvou antes. */
+  rev: c.revision ?? 0,
   services: c.services.map<ServiceDraft>((s) => ({
     service_id: s.service_id,
     name: s.name,
@@ -64,15 +90,24 @@ const toDraft = (c: CommercialCatalog) => ({
   freeOffers: (c.free_offers ?? []).map((f) => f.description),
 });
 
-function CatalogForm({ catalog, editable }: { catalog: CommercialCatalog; editable: boolean }) {
-  const client = useQueryClient();
-  const [d, setD] = useState(() => toDraft(catalog));
+function CatalogForm({
+  catalog,
+  editable,
+  save,
+}: {
+  catalog: CommercialCatalog;
+  editable: boolean;
+  save: UseMutationResult<CommercialCatalog, Error, CommercialCatalog>;
+}) {
+  const initial = toDraft(catalog);
+  const current = initial.rev;
+  const [d, setD, draft] = useDraft('catalogo', initial);
   const [error, setError] = useState<string | null>(null);
-  const markSaved = useUnsaved('catalogo', d);
-  const save = useMutation({
-    mutationFn: putCatalog,
-    onSuccess: (saved) => client.setQueryData(settingsKeys.catalog, saved),
-  });
+  const markSaved = useUnsaved('catalogo', d, draft.restored);
+  const discard = () => {
+    draft.clear();
+    setD(initial);
+  };
   const setService = (i: number, patch: Partial<ServiceDraft>) =>
     setD((x) => ({ ...x, services: x.services.map((s, j) => (j === i ? { ...s, ...patch } : s)) }));
 
@@ -99,13 +134,43 @@ function CatalogForm({ catalog, editable }: { catalog: CommercialCatalog; editab
       free_offers: d.freeOffers.map((description) => ({ description })),
     });
     setError(parsed.success ? null : firstIssue(parsed.error));
-    if (parsed.success) save.mutate(toCatalogBody(parsed.data), { onSuccess: markSaved });
+    if (parsed.success)
+      save.mutate({ ...toCatalogBody(parsed.data), revision: d.rev }, { onSuccess: markSaved });
   };
 
   const ro = !editable;
   return (
     <SettingsLayout aside={<CatalogPanel services={d.services} />}>
       <form onSubmit={submit} noValidate className="grid gap-4">
+        {editable && d.rev !== current ? (
+          <div
+            role="status"
+            className="grid gap-2 rounded-md border border-border bg-tint-attention px-3 py-2 text-sm"
+          >
+            <p>
+              O catálogo foi salvo em outra aba ou por outra pessoa (agora está na revisão {current}
+              ; este formulário partiu da revisão {d.rev}). O que está aqui foi mantido.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={discard}>
+                Carregar a revisão {current}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  save.reset();
+                  setD((x) => ({ ...x, rev: current }));
+                }}
+              >
+                Manter o meu e salvar por cima
+              </Button>
+            </div>
+          </div>
+        ) : (
+          draft.restored && editable && <DraftNotice onDiscard={discard} />
+        )}
         <SectionCard
           title="Serviços"
           description={`O que a IA pode oferecer, com preço e prazo escritos por vocês${catalog.revision ? ` · revisão ${catalog.revision}` : ''}`}
@@ -337,7 +402,11 @@ function CatalogForm({ catalog, editable }: { catalog: CommercialCatalog; editab
             </Button>
             <SaveStatus
               ok={save.isSuccess ? `Catálogo salvo (revisão ${save.data.revision ?? '—'}).` : null}
-              error={error ?? (save.isError ? describeError(save.error) : null)}
+              error={
+                error ??
+                // O conflito já tem o aviso acima, com as duas saídas.
+                (save.isError && !isRevisionConflict(save.error) ? describeError(save.error) : null)
+              }
             />
           </div>
         )}
@@ -345,6 +414,8 @@ function CatalogForm({ catalog, editable }: { catalog: CommercialCatalog; editab
     </SettingsLayout>
   );
 }
+
+const isRevisionConflict = (e: unknown) => isApiError(e) && e.code === 'CATALOG_REVISION_CONFLICT';
 
 /** Como a IA enxerga o catálogo: os serviços (com o que estiver digitado agora) e a regra de falha fechada. */
 function CatalogPanel({ services }: { services: ServiceDraft[] }) {

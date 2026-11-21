@@ -336,6 +336,8 @@ export interface SuggestionResult {
   suggestion?: SuggestedReply;
   decision: AgentAction;
   ai_available?: boolean;
+  /** Motivo da decisão do backend (regra 1–7). */
+  decision_reason?: string;
 }
 
 /** Resposta de GET /v1/ai/status (inline no OpenAPI). */
@@ -346,6 +348,11 @@ export interface AiStatus {
   embed_model?: string | null;
   models?: string[];
   index?: 'loaded' | 'empty' | 'error' | 'unknown';
+  /** PROMPT_TEMPLATE do AI Engine; só `universal` põe o perfil da empresa no prompt. null = desconhecido. */
+  prompt_template?: 'legacy' | 'universal' | null;
+  /** Média das execuções reais (classify/suggest) da organização nos últimos 7 dias; null = nenhuma. */
+  avg_latency_ms?: number | null;
+  latency_runs?: number;
 }
 
 /** Resposta de GET /v1/messaging/status (inline no OpenAPI, FR-INT-001). Somente leitura. */

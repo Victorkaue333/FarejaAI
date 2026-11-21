@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { describeError } from '@/lib/api/errors';
+import { clearDrafts, useDraft } from '@/lib/hooks/use-draft';
 import type { Lead } from '@/lib/api/provisional';
 import {
   buildProposal,
@@ -63,6 +64,7 @@ export function ProposalBuilder({
   onOpenChange: (open: boolean) => void;
 }) {
   const options = useCatalogOptions(open);
+  const [formKey, setFormKey] = useState(0);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
@@ -75,7 +77,18 @@ export function ProposalBuilder({
         </DialogHeader>
         {open && (
           <QueryState query={options}>
-            {(o) => <BuilderForm lead={lead} options={o} onClose={() => onOpenChange(false)} />}
+            {(o) => (
+              <BuilderForm
+                key={formKey}
+                lead={lead}
+                options={o}
+                onClose={() => onOpenChange(false)}
+                onDiscard={() => {
+                  clearDrafts(draftScope(lead.id));
+                  setFormKey((k) => k + 1);
+                }}
+              />
+            )}
           </QueryState>
         )}
       </DialogContent>
@@ -83,33 +96,50 @@ export function ProposalBuilder({
   );
 }
 
+/** Rascunho da proposta por lead: fechar a janela, recarregar ou a sessão expirar não perde o que foi montado. */
+const draftScope = (leadId: string) => `proposta:${leadId}:`;
+
 function BuilderForm({
   lead,
   options,
   onClose,
+  onDiscard,
 }: {
   lead: Lead;
   options: CatalogOptions;
   onClose: () => void;
+  onDiscard: () => void;
 }) {
+  const k = (field: string) => draftScope(lead.id) + field;
   const refresh = useRefreshDocs();
   const confirmed = lead.identity_source === 'confirmed' ? (lead.confirmed_name ?? '') : '';
   // ADR-04 (compl. 2): número copiado da Google não vira dado permanente do documento.
   const ownPhone = lead.contact_address_source && lead.contact_address_source !== 'GOOGLE_PLACES';
-  const [client, setClient] = useState({
+  const [client, setClient, clientDraft] = useDraft(k('client'), {
     name: confirmed,
     contact_name: '',
     phone: ownPhone ? (lead.phone ?? '') : '',
     email: '',
   });
-  const [picked, setPicked] = useState<Record<string, Picked>>({});
-  const [free, setFree] = useState<FreeItem[]>([]);
-  const [method, setMethod] = useState<Method>('ENTRADA_SALDO');
-  const [entry, setEntry] = useState(50);
-  const [parts, setParts] = useState(3);
-  const [discount, setDiscount] = useState(0);
-  const [validDays, setValidDays] = useState(15);
-  const [notes, setNotes] = useState('');
+  const [picked, setPicked, pickedDraft] = useDraft<Record<string, Picked>>(k('picked'), {});
+  const [free, setFree, freeDraft] = useDraft<FreeItem[]>(k('free'), []);
+  const [method, setMethod, methodDraft] = useDraft<Method>(k('method'), 'ENTRADA_SALDO');
+  const [entry, setEntry, entryDraft] = useDraft(k('entry'), 50);
+  const [parts, setParts, partsDraft] = useDraft(k('parts'), 3);
+  const [discount, setDiscount, discountDraft] = useDraft(k('discount'), 0);
+  const [validDays, setValidDays, validDraft] = useDraft(k('valid'), 15);
+  const [notes, setNotes, notesDraft] = useDraft(k('notes'), '');
+  const restored = [
+    clientDraft,
+    pickedDraft,
+    freeDraft,
+    methodDraft,
+    entryDraft,
+    partsDraft,
+    discountDraft,
+    validDraft,
+    notesDraft,
+  ].some((d) => d.restored);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Proposal | null>(null);
 
@@ -175,6 +205,7 @@ function BuilderForm({
         notes: notes.trim() || null,
       }),
     onSuccess: (p) => {
+      clearDrafts(draftScope(lead.id));
       setResult(p);
       void refresh();
     },
@@ -213,6 +244,14 @@ function BuilderForm({
 
   return (
     <form onSubmit={submit} noValidate className="grid gap-5">
+      {restored && (
+        <p className="flex flex-wrap items-center gap-2 rounded-md bg-subtle px-3 py-2 text-sm">
+          Rascunho recuperado: esta proposta ainda não foi gerada.
+          <Button type="button" size="sm" variant="ghost" onClick={onDiscard}>
+            Descartar rascunho
+          </Button>
+        </p>
+      )}
       <fieldset className="grid gap-3 sm:grid-cols-2">
         <legend className="mb-2 text-sm font-semibold">Cliente</legend>
         <TextField

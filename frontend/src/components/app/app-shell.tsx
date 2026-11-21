@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
+import { MockModeBanner } from './data-source-badge';
 import { Header } from './header';
+import { NetworkStatus } from './network-status';
 import { Sidebar, SidebarInitScript } from './sidebar';
 
 /**
@@ -19,7 +21,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       </a>
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
+        <MockModeBanner />
         <Header />
+        <NetworkStatus />
         <main
           id="conteudo"
           tabIndex={-1}
