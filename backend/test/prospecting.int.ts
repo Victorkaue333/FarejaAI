@@ -94,7 +94,9 @@ const find = (page: { items: any[] }, placeId: string) => page.items.find((i) =>
 async function importPlaces(c: Client, runId: string, placeIds: string[]) {
   const res = await c.post(`/v1/prospecting/searches/${runId}/import`, { place_ids: placeIds }, key());
   expect(res.status).toBe(200);
-  return res.body as { created: number; duplicates: number };
+  // `leads` (lead de cada empresa) é conferido no teste de dedup; aqui só as contagens.
+  const { created, duplicates } = res.body as { created: number; duplicates: number };
+  return { created, duplicates };
 }
 const leadOf = (organizationId: string, placeId: string) =>
   db.lead.findFirstOrThrow({ where: { organizationId, company: { placeId } } });
@@ -330,7 +332,17 @@ describe('deduplicação global (FR-LEAD-005, T-LEAD-005)', () => {
       prospecting_status: 'LEAD_SAVED',
       duplicate_of_lead_id: (await leadOf(o.org.id, BOA_MASSA)).id,
     });
-    expect(await importPlaces(o.sales, r2, [BOA_MASSA, PAO_QUENTE])).toEqual({ created: 1, duplicates: 1 });
+    const both = await o.sales.post(
+      `/v1/prospecting/searches/${r2}/import`,
+      { place_ids: [BOA_MASSA, PAO_QUENTE] },
+      key(),
+    );
+    expect(both.body).toMatchObject({ created: 1, duplicates: 1 });
+    // Lead de cada empresa (novo ou já existente): a seleção vai direto para uma campanha.
+    expect(Object.fromEntries(both.body.leads.map((l: any) => [l.place_id, l.lead_id]))).toEqual({
+      [BOA_MASSA]: (await leadOf(o.org.id, BOA_MASSA)).id,
+      [PAO_QUENTE]: (await leadOf(o.org.id, PAO_QUENTE)).id,
+    });
     expect(await db.company.count({ where: { organizationId: o.org.id, placeId: BOA_MASSA } })).toBe(1);
     expect(await db.lead.count({ where: { organizationId: o.org.id } })).toBe(2);
     expect(

@@ -1,12 +1,22 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { Company, Conversation, Lead, LeadStatus, LostReason, Prisma, SuppressionSource } from '@fareja/database';
+import type {
+  Channel,
+  Company,
+  Conversation,
+  Lead,
+  LeadStatus,
+  LostReason,
+  Prisma,
+  SuppressionSource,
+} from '@fareja/database';
 
 import { AppError, notFound } from '../../common/errors';
 import { PRISMA, type Db, type Tx } from '../../infra/infra.module';
 import { AuditService, OutboxService } from '../audit/audit.module';
 import type { Actor } from '../auth/auth.decorators';
-import { hasValidPermission, isSuppressed } from '../compliance/suppression';
+import { hasValidPermission, isSuppressed, normalizeContact } from '../compliance/suppression';
 import { NotificationsService } from '../notifications/notifications.module';
+import { normalizePhone, phoneKind } from '../prospecting/prospecting.rules';
 import { reviewContactName } from './contact-name-review';
 import { isOsmPlace } from '../../infra/osm/osm-places.client';
 import { resolveLeadIdentity, sanitizeContactName } from './lead-identity';
@@ -306,6 +316,82 @@ export class LeadsService {
     return true;
   }
 
+  /**
+   * Base legal B2B (interesse legítimo, FR-COMP-001) decidida por quem aprova: registra a permissão no canal se ainda
+   * não houver uma válida (auditada) e leva o lead NEW/RESEARCHED/QUALIFIED até CONTACT_ALLOWED pela FSM, como o
+   * próprio usuário. Tudo em `t`: um passo que falha (ex.: lead sem score) desfaz os outros. Opt-out/supressão: 409
+   * antes de gravar. Lead já em CONTACT_ALLOWED ou adiante, com permissão válida: nada muda (idempotente).
+   */
+  async grantLegitimateInterest(
+    t: Tx,
+    actor: Actor,
+    p: {
+      leadId: string;
+      channel: Channel;
+      contact: string;
+      evidence: string;
+      evidenceType: string;
+      reason: string;
+      auditPayload?: Prisma.InputJsonObject;
+    },
+  ) {
+    await t.$queryRaw`SELECT id FROM prospecting.leads WHERE id = ${p.leadId}::uuid AND organization_id = ${actor.organizationId}::uuid FOR UPDATE`;
+    const lead = await t.lead.findFirst({ where: { id: p.leadId, organizationId: actor.organizationId } });
+    if (!lead) throw notFound('Lead');
+    const target = { companyId: lead.companyId, leadId: lead.id, channel: p.channel, contact: p.contact };
+    if (lead.status === 'OPTED_OUT' || (await isSuppressed(t, actor.organizationId, target)))
+      throw new AppError(
+        409,
+        'CONTACT_SUPPRESSED',
+        'Contato com opt-out/supressão: base legal não pode ser registrada.',
+      );
+    let permissionId: string | null = null;
+    if (!(await hasValidPermission(t, actor.organizationId, lead.id, p.channel))) {
+      const perm = await t.contactPermission.create({
+        data: {
+          organizationId: actor.organizationId,
+          leadId: lead.id,
+          channel: p.channel,
+          normalizedContact: normalizeContact(p.channel, p.contact),
+          legalBasis: 'LEGITIMATE_INTEREST',
+          evidence: p.evidence.slice(0, 2000),
+          evidenceType: p.evidenceType,
+          recordedByUserId: actor.userId,
+        },
+      });
+      permissionId = perm.id;
+      await this.audit.record(t, {
+        organizationId: actor.organizationId,
+        actorUserId: actor.userId,
+        action: 'contact_permission.granted',
+        targetType: 'contact_permission',
+        targetId: perm.id,
+        payload: { lead_id: lead.id, channel: p.channel, legal_basis: 'LEGITIMATE_INTEREST', ...p.auditPayload },
+      });
+    }
+    // FSM: NEW → RESEARCHED → QUALIFIED (exige score) → CONTACT_ALLOWED (exige permissão).
+    const path: LeadStatus[] = ['NEW', 'RESEARCHED', 'QUALIFIED', 'CONTACT_ALLOWED'];
+    const from = path.indexOf(lead.status);
+    let status: LeadStatus = lead.status;
+    if (from >= 0) {
+      for (const to of path.slice(from + 1)) {
+        status = (
+          await this.transition(
+            {
+              organizationId: actor.organizationId,
+              leadId: lead.id,
+              to,
+              actor: { kind: 'USER', role: actor.role, userId: actor.userId },
+              reason: p.reason,
+            },
+            t,
+          )
+        ).status;
+      }
+    }
+    return { permissionId, status };
+  }
+
   /** "qualquer → CLOSED" (WON/LOST/opt-out) e handoffs abertos cancelados, na mesma transação. */
   private async closeConversations(
     t: Tx,
@@ -529,6 +615,97 @@ export class LeadsService {
         created_at: n.createdAt.toISOString(),
       })),
       opportunities,
+    };
+  }
+
+  /**
+   * POST /leads/{id}/legal-basis: base legal (interesse legítimo B2B) registrada na conversa numa ação só — permissão
+   * + FSM até CONTACT_ALLOWED na mesma transação (antes o frontend fazia várias chamadas e podia parar no meio).
+   * Contato: o da conversa mais recente no canal; sem ela, o telefone normalizado da empresa.
+   */
+  async registerLegalBasis(actor: Actor, leadId: string, b: { channel: Channel; justification: string }) {
+    const r = await this.db.$transaction(async (t) => {
+      const lead = await t.lead.findFirst({
+        where: { id: leadId, organizationId: actor.organizationId },
+        include: { company: true },
+      });
+      if (!lead) throw notFound('Lead');
+      const conv = await t.conversation.findFirst({
+        where: { organizationId: actor.organizationId, leadId, channel: b.channel, contactAddress: { not: null } },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: { contactAddress: true },
+      });
+      const contact = conv?.contactAddress ?? lead.company.normalizedPhone;
+      if (!contact) throw new AppError(422, 'CONTACT_ADDRESS_MISSING', 'Lead sem telefone: corrija o telefone antes.');
+      return this.grantLegitimateInterest(t, actor, {
+        leadId,
+        channel: b.channel,
+        contact,
+        evidence: `${b.justification.trim()} (registrado na conversa)`,
+        evidenceType: 'CONVERSATION_B2B_LEGITIMATE_INTEREST',
+        reason: 'base legal registrada na conversa',
+      });
+    });
+    return { lead_id: leadId, status: r.status, permission_created: r.permissionId !== null };
+  }
+
+  /**
+   * PATCH /leads/{id}/phone: telefone corrigido por humano (ex.: lead só com fixo). Normaliza (DDD 55 incluso), aceita
+   * celular ou fixo BR e grava como dado próprio do CRM: empresa (deduplicação, supressão, campanha) e conversas cujo
+   * número veio da Google/OSM (origem CHANNEL fica: é o número que o próprio cliente usou). Histórico intacto. Lead
+   * com opt-out ou qualquer supressão ativa (empresa, lead, número antigo ou novo) → 409: nunca reabre contato.
+   */
+  async updatePhone(actor: Actor, leadId: string, raw: string) {
+    const phone = normalizePhone(raw);
+    const kind = phoneKind(phone);
+    if (!phone || !kind)
+      throw new AppError(422, 'PHONE_INVALID', 'Informe um celular ou fixo brasileiro com DDD, ex.: (55) 99123-4567.');
+    const changed = await this.db.$transaction(async (t) => {
+      await t.$queryRaw`SELECT id FROM prospecting.leads WHERE id = ${leadId}::uuid AND organization_id = ${actor.organizationId}::uuid FOR UPDATE`;
+      const lead = await t.lead.findFirst({
+        where: { id: leadId, organizationId: actor.organizationId },
+        include: { company: true, conversations: { where: { channel: { in: ['WHATSAPP', 'SIMULATED', 'PHONE'] } } } },
+      });
+      if (!lead) throw notFound('Lead');
+      const known = [phone, lead.company.normalizedPhone, ...lead.conversations.map((c) => c.contactAddress)].filter(
+        (x): x is string => Boolean(x),
+      );
+      const suppressed = await t.contactSuppression.findFirst({
+        where: {
+          organizationId: actor.organizationId,
+          revokedAt: null,
+          OR: [{ companyId: lead.companyId }, { leadId: lead.id }, { normalizedContact: { in: known } }],
+        },
+        select: { id: true },
+      });
+      if (lead.status === 'OPTED_OUT' || suppressed)
+        throw new AppError(
+          409,
+          'CONTACT_SUPPRESSED',
+          'Contato com opt-out/supressão: o telefone não pode ser trocado.',
+        );
+      await t.company.update({ where: { id: lead.companyId }, data: { normalizedPhone: phone, hasPhone: true } });
+      // CHANNEL = dado próprio do CRM (ADR-04, complemento 2): a retenção da Google não apaga o número digitado.
+      const conversations = await t.conversation.updateMany({
+        where: {
+          id: { in: lead.conversations.filter((c) => c.contactAddressSource !== 'CHANNEL').map((c) => c.id) },
+        },
+        data: { contactAddress: phone, contactAddressSource: 'CHANNEL' },
+      });
+      // Sem o número no payload (dado pessoal).
+      await this.audit.record(t, {
+        organizationId: actor.organizationId,
+        actorUserId: actor.userId,
+        action: 'lead.phone_updated',
+        targetType: 'lead',
+        targetId: lead.id,
+        payload: { kind, conversations_updated: conversations.count, had_phone: lead.company.normalizedPhone !== null },
+      });
+      return conversations.count;
+    });
+    return {
+      ...(await this.detail(actor.organizationId, leadId)),
+      phone: { e164: phone, kind, conversations_updated: changed },
     };
   }
 

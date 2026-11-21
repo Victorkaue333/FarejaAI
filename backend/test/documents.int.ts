@@ -42,7 +42,7 @@ async function openOpportunity(org: typeof A, confirmedName: string | null = 'Of
   const { lead } = await seedLead(db, org.org.id, { status: 'REPLIED' });
   if (confirmedName) await db.lead.update({ where: { id: lead.id }, data: { confirmedName } });
   const sales = await login(server, org.users.sales.email);
-  const o = await sales.post('/v1/opportunities', { lead_id: lead.id });
+  const o = await sales.post('/v1/opportunities', { lead_id: lead.id }, key());
   expect(o.status).toBe(201);
   return { lead, opportunityId: o.body.id as string, sales };
 }
@@ -176,7 +176,7 @@ describe('proposta montada do catálogo (PDF)', () => {
 
   it('gera número sequencial, move oportunidade/lead para PROPOSAL e entrega PDF', async () => {
     const { lead, opportunityId, sales } = await openOpportunity(A);
-    const res = await sales.post('/v1/proposals', proposalBody(opportunityId));
+    const res = await sales.post('/v1/proposals', proposalBody(opportunityId), key());
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({ number: `PROP-${new Date().getFullYear()}-0001`, status: 'DRAFT', amount: 1497 });
     expect(res.body.details).toMatchObject({
@@ -202,14 +202,16 @@ describe('proposta montada do catálogo (PDF)', () => {
       lines: [{ service_id: 'landing-page', description: 'Landing Page', unit_price_cents: 89_700, ...o }],
     });
     expect(
-      (await sales.post('/v1/proposals', proposalBody(opportunityId, line({ unit_price_cents: 50_000 })))).body.code,
+      (await sales.post('/v1/proposals', proposalBody(opportunityId, line({ unit_price_cents: 50_000 })), key())).body
+        .code,
     ).toBe('PRICE_NOT_IN_CATALOG');
     expect(
-      (await sales.post('/v1/proposals', proposalBody(opportunityId, line({ service_id: 'nao-existe' })))).body.code,
+      (await sales.post('/v1/proposals', proposalBody(opportunityId, line({ service_id: 'nao-existe' })), key())).body
+        .code,
     ).toBe('CATALOG_SERVICE_UNKNOWN');
-    expect((await sales.post('/v1/proposals', proposalBody(opportunityId, { discount_percent: 5 }))).body.code).toBe(
-      'DISCOUNT_NOT_ALLOWED',
-    );
+    expect(
+      (await sales.post('/v1/proposals', proposalBody(opportunityId, { discount_percent: 5 }), key())).body.code,
+    ).toBe('DISCOUNT_NOT_ALLOWED');
     // item livre: valor digitado por humano
     expect(
       (
@@ -220,7 +222,7 @@ describe('proposta montada do catálogo (PDF)', () => {
       ).status,
     ).toBe(201);
     const noName = await openOpportunity(A, null);
-    expect((await noName.sales.post('/v1/proposals', proposalBody(noName.opportunityId))).body.code).toBe(
+    expect((await noName.sales.post('/v1/proposals', proposalBody(noName.opportunityId), key())).body.code).toBe(
       'CLIENT_NAME_REQUIRED',
     );
     expect(
@@ -232,14 +234,14 @@ describe('proposta montada do catálogo (PDF)', () => {
       ).status,
     ).toBe(201);
     const viewer = await login(server, A.users.viewer.email);
-    expect((await viewer.post('/v1/proposals', proposalBody(opportunityId))).status).toBe(403);
+    expect((await viewer.post('/v1/proposals', proposalBody(opportunityId), key())).status).toBe(403);
   });
 
   it('numeração concorrente: números únicos e consecutivos', async () => {
     const { opportunityId, sales } = await openOpportunity(A);
     const before = await db.proposal.count({ where: { organizationId: A.org.id, number: { not: null } } });
     const results = await Promise.all(
-      Array.from({ length: 6 }, () => sales.post('/v1/proposals', proposalBody(opportunityId))),
+      Array.from({ length: 6 }, () => sales.post('/v1/proposals', proposalBody(opportunityId), key())),
     );
     expect(results.map((r) => r.status)).toEqual(Array(6).fill(201));
     const seqs = results.map((r) => Number(String(r.body.number).split('-')[2])).sort((a, b) => a - b);
@@ -248,23 +250,72 @@ describe('proposta montada do catálogo (PDF)', () => {
 
   it('isolamento entre organizações', async () => {
     const { opportunityId, sales } = await openOpportunity(A);
-    const p = await sales.post('/v1/proposals', proposalBody(opportunityId));
+    const p = await sales.post('/v1/proposals', proposalBody(opportunityId), key());
     const other = await login(server, B.users.owner.email);
     expect((await other.get(`/v1/proposals/${p.body.id}`)).status).toBe(404);
     expect((await other.get(`/v1/proposals/${p.body.id}/pdf`)).status).toBe(404);
-    expect((await other.post('/v1/proposals', proposalBody(opportunityId))).status).toBe(404);
+    expect((await other.post('/v1/proposals', proposalBody(opportunityId), key())).status).toBe(404);
     expect((await other.get('/v1/documents')).body.items.find((i: any) => i.id === p.body.id)).toBeUndefined();
     // numeração própria por organização
     await runSeed(B);
     const b = await openOpportunity(B);
-    expect((await b.sales.post('/v1/proposals', proposalBody(b.opportunityId))).body.number).toMatch(/-0001$/);
+    expect((await b.sales.post('/v1/proposals', proposalBody(b.opportunityId), key())).body.number).toMatch(/-0001$/);
+  });
+});
+
+describe('a proposta move o card no CRM (pedido do dono, 2026-11-20)', () => {
+  it('recusada → oportunidade LOST (PROPOSAL_REJECTED) e lead LOST; repetir não move de novo', async () => {
+    await runSeed(A);
+    const { lead, opportunityId, sales } = await openOpportunity(A);
+    const p = (await sales.post('/v1/proposals', proposalBody(opportunityId), key())).body;
+    await sales.patch(`/v1/proposals/${p.id}/status`, { to: 'SENT' });
+    expect((await sales.patch(`/v1/proposals/${p.id}/status`, { to: 'REJECTED' })).body.status).toBe('REJECTED');
+    expect(await db.opportunity.findUniqueOrThrow({ where: { id: opportunityId } })).toMatchObject({ stage: 'LOST' });
+    expect(await db.lead.findUniqueOrThrow({ where: { id: lead.id } })).toMatchObject({
+      status: 'LOST',
+      lostReason: 'PROPOSAL_REJECTED',
+    });
+    expect((await sales.patch(`/v1/proposals/${p.id}/status`, { to: 'REJECTED' })).body.code).toBe(
+      'PROPOSAL_STATUS_INVALID',
+    );
+    expect(await db.auditLog.count({ where: { targetId: opportunityId, action: 'opportunity.stage_changed' } })).toBe(
+      2,
+    ); // INTERESTED → PROPOSAL (proposta montada) e PROPOSAL → LOST
+  });
+
+  it('aceita → NEGOTIATION (lead segue em PROPOSAL); com outra proposta viva, recusar não perde a oportunidade', async () => {
+    const acc = await openOpportunity(A);
+    const p = (await acc.sales.post('/v1/proposals', proposalBody(acc.opportunityId), key())).body;
+    await acc.sales.patch(`/v1/proposals/${p.id}/status`, { to: 'SENT' });
+    await acc.sales.patch(`/v1/proposals/${p.id}/status`, { to: 'ACCEPTED' });
+    expect((await db.opportunity.findUniqueOrThrow({ where: { id: acc.opportunityId } })).stage).toBe('NEGOTIATION');
+    expect((await db.lead.findUniqueOrThrow({ where: { id: acc.lead.id } })).status).toBe('PROPOSAL');
+
+    const two = await openOpportunity(A);
+    const p1 = (await two.sales.post('/v1/proposals', proposalBody(two.opportunityId), key())).body;
+    await two.sales.post('/v1/proposals', proposalBody(two.opportunityId), key());
+    await two.sales.patch(`/v1/proposals/${p1.id}/status`, { to: 'SENT' });
+    await two.sales.patch(`/v1/proposals/${p1.id}/status`, { to: 'REJECTED' });
+    expect((await db.opportunity.findUniqueOrThrow({ where: { id: two.opportunityId } })).stage).toBe('PROPOSAL');
+  });
+
+  it('validade conta do envio; proposta vencida não pode ser aceita', async () => {
+    const { opportunityId, sales } = await openOpportunity(A);
+    const p = (await sales.post('/v1/proposals', proposalBody(opportunityId, { valid_days: 7 }), key())).body;
+    // Rascunho parado 30 dias: ao enviar, a validade recomeça (7 dias a partir de agora).
+    await db.proposal.update({ where: { id: p.id }, data: { validUntil: new Date(Date.now() - 23 * 86_400_000) } });
+    expect((await sales.patch(`/v1/proposals/${p.id}/status`, { to: 'SENT' })).status).toBe(200);
+    const sent = await db.proposal.findUniqueOrThrow({ where: { id: p.id } });
+    expect(sent.validUntil!.getTime()).toBeGreaterThan(Date.now() + 6 * 86_400_000);
+    await db.proposal.update({ where: { id: p.id }, data: { validUntil: new Date(Date.now() - 1000) } });
+    expect((await sales.patch(`/v1/proposals/${p.id}/status`, { to: 'ACCEPTED' })).body.code).toBe('PROPOSAL_EXPIRED');
   });
 });
 
 describe('contrato: proposta aceita → emitido (imutável) → assinado → cancelado', () => {
   it('fluxo completo com versões, hash e auditoria', async () => {
     const { lead, opportunityId, sales } = await openOpportunity(A);
-    const p = (await sales.post('/v1/proposals', proposalBody(opportunityId))).body;
+    const p = (await sales.post('/v1/proposals', proposalBody(opportunityId), key())).body;
     expect((await sales.post(`/v1/proposals/${p.id}/contracts`)).body.code).toBe('PROPOSAL_NOT_ACCEPTED');
     expect((await sales.patch(`/v1/proposals/${p.id}/status`, { to: 'ACCEPTED' })).body.code).toBe(
       'PROPOSAL_STATUS_INVALID',
@@ -293,6 +344,13 @@ describe('contrato: proposta aceita → emitido (imutável) → assinado → can
     expect(preview.headers['content-disposition']).toContain('rascunho');
 
     // campos editáveis; emissão exige Idempotency-Key e campos completos
+    // Concorrência otimista: quem salvou com base numa versão velha recebe 409 e nada muda.
+    const seen = draft.body.updated_at as string;
+    expect((await sales.patch(`/v1/contracts/${id}`, { revisions: 2, expected_updated_at: seen })).status).toBe(200);
+    expect((await sales.patch(`/v1/contracts/${id}`, { revisions: 4, expected_updated_at: seen })).body.code).toBe(
+      'STALE_WRITE',
+    );
+    expect((await sales.patch(`/v1/contracts/${id}`, { revisions: 3 })).status).toBe(200);
     expect((await sales.patch(`/v1/contracts/${id}`, { forum_city: '' })).status).toBe(200);
     expect((await sales.post(`/v1/contracts/${id}/issue`)).body.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
     expect((await sales.post(`/v1/contracts/${id}/issue`, {}, key())).body.code).toBe('CONTRACT_INCOMPLETE');
@@ -344,6 +402,7 @@ describe('contrato: proposta aceita → emitido (imutável) → assinado → can
 
     // Documentos: por cliente e por status
     const docs = await sales.get(`/v1/documents?lead_id=${lead.id}`);
+    expect(docs.body.truncated).toBe(false);
     expect(docs.body.items.map((i: any) => [i.kind, i.status])).toEqual(
       expect.arrayContaining([
         ['contract', 'SIGNED'],
@@ -387,7 +446,7 @@ describe('contrato: proposta aceita → emitido (imutável) → assinado → can
 
   it('rascunho nunca emitido pode ser cancelado e a proposta ganha outro contrato', async () => {
     const { opportunityId, sales } = await openOpportunity(A);
-    const p = (await sales.post('/v1/proposals', proposalBody(opportunityId))).body;
+    const p = (await sales.post('/v1/proposals', proposalBody(opportunityId), key())).body;
     await sales.patch(`/v1/proposals/${p.id}/status`, { to: 'SENT' });
     await sales.patch(`/v1/proposals/${p.id}/status`, { to: 'ACCEPTED' });
     const first = (await sales.post(`/v1/proposals/${p.id}/contracts`)).body;
@@ -400,7 +459,7 @@ describe('contrato: proposta aceita → emitido (imutável) → assinado → can
 
   it('RBAC e isolamento de contratos', async () => {
     const { opportunityId, sales } = await openOpportunity(A);
-    const p = (await sales.post('/v1/proposals', proposalBody(opportunityId))).body;
+    const p = (await sales.post('/v1/proposals', proposalBody(opportunityId), key())).body;
     await sales.patch(`/v1/proposals/${p.id}/status`, { to: 'SENT' });
     await sales.patch(`/v1/proposals/${p.id}/status`, { to: 'ACCEPTED' });
     const viewer = await login(server, A.users.viewer.email);

@@ -50,6 +50,10 @@ describe('valores (centavos)', () => {
     });
     expect(isRecurringPrice('R$ 89 por mês')).toBe(true);
     expect(isRecurringPrice('R$ 1.497')).toBe(false);
+    for (const t of ['R$ 89/mês', 'R$ 89 ao mês', 'Mensal: R$ 89', 'R$ 89 de mensalidade', 'R$ 89 mensais'])
+      expect(isRecurringPrice(t)).toBe(true);
+    for (const t of ['R$ 1.497 sem mensalidade', 'R$ 600 por semestre', 'R$ 1.497 (mesmo valor à vista)'])
+      expect(isRecurringPrice(t)).toBe(false);
     for (const n of [2, 3, 7, 12]) {
       const parts = installments(100_000, { method: 'PARCELADO', installments: n });
       expect(parts).toHaveLength(n);

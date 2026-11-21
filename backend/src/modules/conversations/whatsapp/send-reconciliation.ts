@@ -115,6 +115,7 @@ export class SendReconciliationService {
       const recheck = await this.recheck(tx, m);
       const code = outcome.code || ((await this.hasVerify(tx, m.id)) ? 'BLOCKED' : 'AUTHORIZATION_EXPIRED');
       await tx.message.update({ where: { id: m.id }, data: { status: 'FAILED' } });
+      await settleCampaignLead(tx, m, 'NOT_SENT');
       await this.audit.record(tx, {
         organizationId: m.organizationId,
         actorUserId: null,
@@ -218,11 +219,28 @@ async function confirmSent(tx: Tx, leads: LeadsService, m: Message, externalMess
     where: { id: m.id },
     data: { status: 'SENT', externalMessageId, sentAt: m.createdAt },
   });
-  const conv = await tx.conversation.update({
-    where: { id: m.conversationId },
+  // Só avança: um envio mais novo já confirmado não pode ter o último envio recuado.
+  await tx.conversation.updateMany({
+    where: { id: m.conversationId, OR: [{ lastOutboundAt: null }, { lastOutboundAt: { lt: m.createdAt } }] },
     data: { lastOutboundAt: m.createdAt },
   });
+  const conv = await tx.conversation.findUniqueOrThrow({ where: { id: m.conversationId }, select: { leadId: true } });
   await leads.systemAdvance(tx, m.organizationId, conv.leadId, 'CONTACT_ALLOWED', 'CONTACTED', 'envio confirmado');
+  await settleCampaignLead(tx, m, 'SENT');
+}
+
+/**
+ * Item de campanha com resultado desconhecido (FAILED, ligado à mensagem): fecha junto com a mensagem. SENT conta no
+ * teto do dia do envio (sentAt = criação da mensagem); NOT_SENT vira falha decidida que nunca volta para a fila.
+ */
+async function settleCampaignLead(tx: Tx, m: Message, outcome: 'SENT' | 'NOT_SENT') {
+  await tx.campaignLead.updateMany({
+    where: { organizationId: m.organizationId, messageId: m.id, status: 'FAILED' },
+    data:
+      outcome === 'SENT'
+        ? { status: 'SENT', sentAt: m.createdAt, failureCode: null }
+        : { failureCode: 'SEND_NOT_SENT' },
+  });
 }
 
 const ReviewBody = z.object({
@@ -268,6 +286,7 @@ export class SendReviewService {
         await confirmSent(tx, this.leads, m, b.external_message_id ?? null);
       } else {
         await tx.message.update({ where: { id: m.id }, data: { status: 'FAILED' } });
+        await settleCampaignLead(tx, m, 'NOT_SENT');
       }
       await this.audit.record(tx, {
         organizationId: m.organizationId,

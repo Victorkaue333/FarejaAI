@@ -15,8 +15,16 @@ export interface Line {
   recurring?: boolean;
 }
 
-/** "R$ 89 por mês", "R$ 89/mês", "mensal" → cobrança mensal. */
-export const isRecurringPrice = (text: string | null | undefined) => Boolean(text && /m[eê]s|mensal/i.test(text));
+/**
+ * "R$ 89 por mês", "R$ 89/mês", "mensal", "mensalidade" → cobrança mensal. Palavra inteira: "semestre" e "mesmo"
+ * não contam; "sem mensalidade" diz que NÃO é mensal.
+ */
+export const isRecurringPrice = (text: string | null | undefined) =>
+  Boolean(
+    text &&
+    !/(?<!\p{L})sem\s+mensalidade/iu.test(text) &&
+    /(?<!\p{L})((por|ao)\s+m[eê]s|\/\s*m[eê]s|mensa(l|is|lidade))(?!\p{L})/iu.test(text),
+  );
 
 const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 export const formatBRL = (cents: number) => BRL.format(cents / 100).replace(/\s/g, ' ');

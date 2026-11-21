@@ -77,7 +77,7 @@ describe('isolamento por organização (T-ACCESS-002, IDOR → 404)', () => {
     expect((await salesB.patch(`/v1/opportunities/${opp.id}/stage`, { to: 'LOST', reason: 'x' })).status).toBe(404);
     expect((await salesB.post(`/v1/opportunities/${opp.id}/proposals`, { title: 'p', amount: 100 })).status).toBe(404);
     // ids no corpo
-    expect((await salesB.post('/v1/opportunities', { lead_id: lead.id, title: 'roubo' })).status).toBe(404);
+    expect((await salesB.post('/v1/opportunities', { lead_id: lead.id, title: 'roubo' }, key())).status).toBe(404);
     expect((await salesB.post('/v1/conversations', { lead_id: lead.id }, 'test-idor-0003')).status).toBe(404);
     expect((await salesB.post('/v1/compliance/suppressions', { lead_id: lead.id })).status).toBe(404);
     expect(
@@ -209,11 +209,15 @@ describe('transições de lead (T-LEAD-004, FR-LEAD-004)', () => {
 describe('CRM (FR-CRM-001..003)', () => {
   it('oportunidade, proposta humana e estágios alinhados ao LeadStatus', async () => {
     const { lead } = await seedLead(db, A.org.id, { status: 'REPLIED' });
-    const opp = await salesA.post('/v1/opportunities', {
-      lead_id: lead.id,
-      title: 'Site institucional',
-      expected_value: 2500,
-    });
+    const opp = await salesA.post(
+      '/v1/opportunities',
+      {
+        lead_id: lead.id,
+        title: 'Site institucional',
+        expected_value: 2500,
+      },
+      key(),
+    );
     expect(opp.status).toBe(201);
     expect((await db.lead.findUniqueOrThrow({ where: { id: lead.id } })).status).toBe('INTERESTED');
     const move = (to: string, extra: object = {}) =>
@@ -558,12 +562,12 @@ describe('nome do lead confirmado por humano (ADR-04, complemento 2)', () => {
 
   it('títulos de oportunidade/proposta: ausente → genérico, nunca o nome da Google', async () => {
     const { lead } = await seedLead(db, A.org.id, { status: 'REPLIED' });
-    const opp = await salesA.post('/v1/opportunities', { lead_id: lead.id });
+    const opp = await salesA.post('/v1/opportunities', { lead_id: lead.id }, key());
     expect(opp.status).toBe(201);
     expect(opp.body.title).toBe('Oportunidade');
     const prop = await salesA.post(`/v1/opportunities/${opp.body.id}/proposals`, { amount: 100 });
     expect(prop.status).toBe(201);
     expect(prop.body.title).toBe('Proposta');
-    expect((await salesA.post('/v1/opportunities', { lead_id: lead.id, title: '' })).status).toBe(422);
+    expect((await salesA.post('/v1/opportunities', { lead_id: lead.id, title: '' }, key())).status).toBe(422);
   });
 });

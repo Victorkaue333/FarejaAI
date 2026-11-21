@@ -498,6 +498,152 @@ describe('gateway WhatsApp falso: envio real simulado, pausa automática', () =>
   });
 });
 
+describe('WhatsApp ativo: conversa no canal certo e o que falta para enviar (gateway falso)', () => {
+  let o: Awaited<ReturnType<typeof org>>;
+  let previous: string | undefined;
+  beforeAll(async () => {
+    o = await org();
+    const cfg = app.get<AppConfig>(APP_CONFIG);
+    previous = cfg.GATEWAY_ORGANIZATION_ID;
+    cfg.GATEWAY_ORGANIZATION_ID = o.org.id;
+  });
+  afterAll(() => {
+    app.get<AppConfig>(APP_CONFIG).GATEWAY_ORGANIZATION_ID = previous;
+  });
+
+  it('abre no WHATSAPP (nunca simulado); sem permissão a lista diz o que falta e o envio é recusado sem chamar o gateway', async () => {
+    gwState = 'open';
+    gwRefuse = null;
+    const ok = await lead(o.org.id, 'Dentistas', 90);
+    const fixo = await lead(o.org.id, 'Dentistas', 80, { phone: '+557933334444' });
+    const a = await o.owner.post('/v1/conversations', { lead_id: ok.lead.id }, key());
+    expect(a.status).toBe(201);
+    expect(a.body).toMatchObject({ channel: 'WHATSAPP', is_simulated: false, contact_ready: true });
+    const b = await o.owner.post('/v1/conversations', { lead_id: fixo.lead.id }, key());
+    expect(b.body).toMatchObject({ channel: 'WHATSAPP', contact_ready: false });
+
+    // Número que o contato já usou no canal vale como o envio aceita (pode vir sem o nono dígito).
+    const replied = await lead(o.org.id, 'Dentistas', 70);
+    const viaChannel = await db.conversation.create({
+      data: {
+        organizationId: o.org.id,
+        leadId: replied.lead.id,
+        channel: 'WHATSAPP',
+        contactAddress: '+557988887777',
+        contactAddressSource: 'CHANNEL',
+      },
+    });
+    const list = (await o.owner.get('/v1/conversations')).body.items;
+    expect(list.find((c: any) => c.id === a.body.id)).toMatchObject({ contact_permission: false });
+    expect(list.find((c: any) => c.id === viaChannel.id)).toMatchObject({ contact_ready: true });
+
+    await o.owner.post(`/v1/conversations/${a.body.id}/handoff`, {}, key());
+    await o.owner.post(`/v1/conversations/${a.body.id}/handoff/accept`);
+    const before = gwSends.length;
+    const denied = await o.owner.post(`/v1/conversations/${a.body.id}/messages`, { text: 'Olá!' }, key());
+    expect(denied.status).toBe(422);
+    expect(denied.body.code).toBe('CONTACT_PERMISSION_MISSING');
+    expect(gwSends.length).toBe(before);
+
+    // Base legal registrada por humano: a lista passa a mostrar a permissão.
+    const perm = await o.owner.post('/v1/compliance/permissions', {
+      lead_id: ok.lead.id,
+      channel: 'WHATSAPP',
+      contact: ok.company.normalizedPhone,
+      legal_basis: 'LEGITIMATE_INTEREST',
+      evidence: 'Clínica local sem site; oferta B2B de site. Opção de sair oferecida na conversa.',
+    });
+    expect(perm.status).toBe(201);
+    const after = (await o.owner.get('/v1/conversations')).body.items;
+    expect(after.find((c: any) => c.id === a.body.id)).toMatchObject({ contact_permission: true });
+  });
+
+  it('conversa SIMULATED antiga (antes do WhatsApp conectar) é encerrada e reaberta no WHATSAPP', async () => {
+    const l = await lead(o.org.id, 'Dentistas', 85);
+    const old = await db.conversation.create({
+      data: { organizationId: o.org.id, leadId: l.lead.id, channel: 'SIMULATED', isSimulated: true },
+    });
+    const res = await o.owner.post('/v1/conversations', { lead_id: l.lead.id }, key());
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ channel: 'WHATSAPP', is_simulated: false });
+    expect(res.body.id).not.toBe(old.id);
+    expect(await db.conversation.findUniqueOrThrow({ where: { id: old.id } })).toMatchObject({ state: 'CLOSED' });
+    expect(
+      await db.auditLog.count({
+        where: {
+          targetId: old.id,
+          action: 'conversation.state_changed',
+          payload: { path: ['cause'], equals: 'REOPENED_ON_WHATSAPP' },
+        },
+      }),
+    ).toBe(1);
+  });
+
+  it('campanha com lista explícita (seleção da Prospecção): exclusões uma a uma, aprovação, envio pelo WhatsApp e conversa criada', async () => {
+    gwState = 'open';
+    gwRefuse = null;
+    const a = await lead(o.org.id, 'Dentistas', 93);
+    const b = await lead(o.org.id, 'Dentistas', 92);
+    const supp = await lead(o.org.id, 'Dentistas', 91);
+    await db.contactSuppression.create({
+      data: { organizationId: o.org.id, companyId: supp.company.id, leadId: supp.lead.id, source: 'CONTACT_REQUEST' },
+    });
+    const fixo = await lead(o.org.id, 'Dentistas', 90, { phone: '+557933335555' });
+    const human = await lead(o.org.id, 'Dentistas', 89);
+    await db.conversation.create({
+      data: { organizationId: o.org.id, leadId: human.lead.id, channel: 'WHATSAPP', state: 'HUMAN_ACTIVE' },
+    });
+    const dnc = await lead(o.org.id, 'Dentistas', 88);
+    await db.company.update({ where: { id: dnc.company.id }, data: { prospectingStatus: 'DO_NOT_CONTACT' } });
+    const stranger = randomUUID();
+    const ids = [a.lead.id, b.lead.id, supp.lead.id, fixo.lead.id, human.lead.id, dnc.lead.id, stranger];
+
+    const cfg = { name: 'Seleção da Prospecção', filters: { lead_ids: ids }, daily_cap: 10 };
+    const prev = await o.owner.post('/v1/campaigns/preview', cfg);
+    expect(prev.status).toBe(200);
+    expect(prev.body.niches.flatMap((n: any) => n.leads.map((l: any) => l.lead_id)).sort()).toEqual(
+      [a.lead.id, b.lead.id].sort(),
+    );
+    const why = Object.fromEntries(prev.body.excluded_leads.map((x: any) => [x.lead_id, x.reason]));
+    expect(why).toEqual({
+      [supp.lead.id]: 'SUPPRESSED',
+      [fixo.lead.id]: 'NO_VALID_PHONE',
+      [human.lead.id]: 'HUMAN_CONVERSATION',
+      [dnc.lead.id]: 'DO_NOT_CONTACT',
+      [stranger]: 'NOT_FOUND',
+    });
+    // Sem nichos nem lista: 422.
+    expect((await o.owner.post('/v1/campaigns/preview', { name: 'x x x', filters: {} })).status).toBe(422);
+
+    const c = (await o.owner.post('/v1/campaigns', cfg)).body;
+    expect(c).toMatchObject({ channel: 'WHATSAPP', filters: { lead_ids: ids } });
+    const q = await o.owner.post(`/v1/campaigns/${c.id}/drafts`);
+    expect(q.body).toMatchObject({ selected: 2 });
+    expect(q.body.excluded_leads).toHaveLength(5);
+    await campaigns.generateDrafts(o.org.id, c.id, o.users.owner.id);
+    const d = (await o.owner.get(`/v1/campaigns/${c.id}`)).body;
+    expect(d.leads.map((l: any) => l.lead_id).sort()).toEqual([a.lead.id, b.lead.id].sort());
+    // Nada sai sem aprovação. Data no passado: o telefone da Google do seed vale 1 dia a partir de agora.
+    expect(await tickFor(c.id, at('10:00', '2026-11-17'))).toEqual([]);
+    const ap = await o.owner.post(`/v1/campaigns/${c.id}/approval`, {
+      campaign_lead_ids: d.leads.map((l: any) => l.id),
+      legal_basis: LEGAL,
+    });
+    expect(ap.body.rejected).toEqual([]);
+    expect((await o.owner.post(`/v1/campaigns/${c.id}/schedule`, {}, key())).status).toBe(202);
+    expect(await tickFor(c.id, at('10:00', '2026-11-17'))).toHaveLength(1);
+    // Intervalo mínimo: o segundo não sai no mesmo minuto.
+    expect(await tickFor(c.id, at('10:01', '2026-11-17'))).toEqual([]);
+    const sent = await db.campaignLead.findFirstOrThrow({ where: { campaignId: c.id, status: 'SENT' } });
+    const conv = await db.conversation.findFirstOrThrow({ where: { leadId: sent.leadId, state: { not: 'CLOSED' } } });
+    expect(conv).toMatchObject({ channel: 'WHATSAPP', isSimulated: false });
+    expect(await db.message.findFirstOrThrow({ where: { conversationId: conv.id } })).toMatchObject({
+      channel: 'WHATSAPP',
+      status: 'SENT',
+    });
+  });
+});
+
 describe('assinatura e canal', () => {
   it('quem aprova precisa estar no texto (primeira pessoa): rascunho assinado por outro nome é recusado', async () => {
     const o = await org('Victor Alves');
@@ -558,5 +704,193 @@ describe('RBAC e isolamento entre organizações', () => {
     // Seleção nunca enxerga leads de outra organização.
     const prev = await other.owner.post('/v1/campaigns/preview', config());
     expect(prev.body.niches.every((n: any) => n.leads.length === 0)).toBe(true);
+  });
+});
+
+describe('correções da revisão (2026-11-21)', () => {
+  it('conversa com automação pausada fica fora da seleção (envio AUTOMATIC exige AI_ACTIVE)', async () => {
+    const o = await org();
+    const paused = await lead(o.org.id, 'Chaveiros', 90);
+    await db.conversation.create({
+      data: {
+        organizationId: o.org.id,
+        leadId: paused.lead.id,
+        channel: 'SIMULATED',
+        state: 'AUTOMATION_PAUSED',
+        isSimulated: true,
+      },
+    });
+    const res = await o.owner.post('/v1/campaigns/preview', config({ filters: { niches: ['Chaveiros'] } }));
+    expect(res.body.excluded).toMatchObject({ HUMAN_CONVERSATION: 1 });
+  });
+
+  it('nicho por palavra inteira: "Bar" não pega barbearia', async () => {
+    const o = await org();
+    await lead(o.org.id, 'Barbearia', 90);
+    const res = await o.owner.post('/v1/campaigns/preview', config({ filters: { niches: ['Bar'] } }));
+    expect(res.body.niches[0].leads).toEqual([]);
+  });
+
+  it('janelas sobrepostas e REJECT com texto são recusados (422)', async () => {
+    const o = await org();
+    const bad = await o.owner.post(
+      '/v1/campaigns',
+      config({
+        send_windows: [
+          { start: 540, end: 720 },
+          { start: 700, end: 800 },
+        ],
+      }),
+    );
+    expect(bad.status).toBe(422);
+    await lead(o.org.id, 'Padarias', 90);
+    const c = (await o.owner.post('/v1/campaigns', config({ filters: { niches: ['Padarias'] } }))).body;
+    await o.owner.post(`/v1/campaigns/${c.id}/drafts`);
+    await campaigns.generateDrafts(o.org.id, c.id, o.users.owner.id);
+    const row = (await o.owner.get(`/v1/campaigns/${c.id}`)).body.leads[0];
+    const r = await o.owner.patch(`/v1/campaigns/${c.id}/leads/${row.id}`, {
+      action: 'REJECT',
+      text: 'texto qualquer com mais de dez letras',
+    });
+    expect(r.status).toBe(422);
+  });
+
+  it('falha contada e restaurada continua no contador do dia (não destrava a pausa automática)', async () => {
+    const o = await org();
+    await lead(o.org.id, 'Marmorarias', 90);
+    await lead(o.org.id, 'Marmorarias', 80);
+    const c = await ready(o, { filters: { niches: ['Marmorarias'] }, max_daily_failures: 1 });
+    await db.campaignLead.update({
+      where: { id: c.leads[0]!.id },
+      data: { status: 'FAILED', failureCode: 'SEND_BLOCKED' },
+    });
+    const back = await o.owner.patch(`/v1/campaigns/${c.id}/leads/${c.leads[0]!.id}`, { action: 'RESTORE' });
+    expect(back.body.status).toBe('DRAFTED');
+    expect(await tickFor(c.id, at('10:00', '2026-11-21'))).toEqual([]);
+    expect((await db.campaign.findUniqueOrThrow({ where: { id: c.id } })).pauseReason).toBe('FAILURE_LIMIT');
+  });
+
+  it('revisão do envio sem confirmação fecha o item da campanha: SENT conta no teto, NOT_SENT nunca volta', async () => {
+    const o = await org();
+    await lead(o.org.id, 'Vidraçarias', 90);
+    await lead(o.org.id, 'Vidraçarias', 80);
+    const c = await ready(o, { send_mode: 'MANUAL', filters: { niches: ['Vidraçarias'] } });
+    const LATER = new Date(Date.now() + 3_600_000);
+    const outcomes: Record<string, 'SENT' | 'NOT_SENT'> = {};
+    for (const [i, row] of c.leads.entries()) {
+      const conv = await db.conversation.create({
+        data: {
+          organizationId: o.org.id,
+          leadId: row.lead_id,
+          channel: 'WHATSAPP',
+          contactAddress: '+5511987650000',
+          // Envio mais novo já confirmado: a confirmação atrasada não pode recuar o último envio.
+          lastOutboundAt: LATER,
+        },
+      });
+      const m = await db.message.create({
+        data: {
+          organizationId: o.org.id,
+          conversationId: conv.id,
+          channel: 'WHATSAPP',
+          direction: 'OUTBOUND',
+          authorKind: 'HUMAN',
+          authorUserId: o.users.owner.id,
+          body: row.text,
+          status: 'OUTCOME_UNKNOWN',
+        },
+      });
+      await db.campaignLead.update({
+        where: { id: row.id },
+        data: { status: 'FAILED', failureCode: 'SEND_OUTCOME_UNKNOWN', messageId: m.id },
+      });
+      const outcome = i === 0 ? 'SENT' : 'NOT_SENT';
+      outcomes[row.id] = outcome;
+      expect((await o.owner.post(`/v1/messages/${m.id}/send-review`, { outcome })).status).toBe(200);
+    }
+    const rows = await db.campaignLead.findMany({ where: { campaignId: c.id } });
+    for (const r of rows) {
+      if (outcomes[r.id] === 'SENT') {
+        expect(r).toMatchObject({ status: 'SENT', failureCode: null });
+        const conv = await db.conversation.findFirstOrThrow({ where: { leadId: r.leadId, channel: 'WHATSAPP' } });
+        expect(conv.lastOutboundAt).toEqual(LATER);
+      } else expect(r).toMatchObject({ status: 'FAILED', failureCode: 'SEND_NOT_SENT' });
+    }
+    const notSent = rows.find((r) => outcomes[r.id] === 'NOT_SENT')!;
+    expect((await o.owner.patch(`/v1/campaigns/${c.id}/leads/${notSent.id}`, { action: 'RESTORE' })).status).toBe(409);
+  });
+
+  it('envio manual duplicado do mesmo item não passa duas vezes', async () => {
+    const o = await org();
+    await lead(o.org.id, 'Serralherias', 90);
+    const c = await ready(o, { send_mode: 'MANUAL', filters: { niches: ['Serralherias'] } });
+    const url = `/v1/campaigns/${c.id}/leads/${c.leads[0]!.id}/manual-sent`;
+    const [a, b] = await Promise.all([o.owner.post(url, {}, key()), o.owner.post(url, {}, key())]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+  });
+});
+
+describe('rotas do lead: base legal numa ação só e telefone corrigido', () => {
+  const JUST = 'Empresa local sem site; oferta B2B de criação de site, com opção de sair na mensagem.';
+
+  it('base legal: permissão + FSM até CONTACT_ALLOWED numa transação; idempotente; owner/admin', async () => {
+    const o = await org();
+    const l = await lead(o.org.id, 'Padarias', 90);
+    const url = `/v1/leads/${l.lead.id}/legal-basis`;
+    const sales = await login(server, o.users.sales.email);
+    expect((await sales.post(url, { channel: 'SIMULATED', justification: JUST }, key())).status).toBe(403);
+    expect((await o.owner.post(url, { channel: 'SIMULATED', justification: 'curta' }, key())).status).toBe(422);
+    const r = await o.owner.post(url, { channel: 'SIMULATED', justification: JUST }, key());
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ status: 'CONTACT_ALLOWED', permission_created: true });
+    const again = await o.owner.post(url, { channel: 'SIMULATED', justification: JUST }, key());
+    expect(again.body).toMatchObject({ status: 'CONTACT_ALLOWED', permission_created: false });
+    expect(await db.contactPermission.count({ where: { leadId: l.lead.id } })).toBe(1);
+
+    // Sem score a FSM para em RESEARCHED → QUALIFIED: nada fica gravado pela metade.
+    const noScore = await seedLead(db, o.org.id, { score: null });
+    const fail = await o.owner.post(
+      `/v1/leads/${noScore.lead.id}/legal-basis`,
+      { channel: 'SIMULATED', justification: JUST },
+      key(),
+    );
+    expect(fail.status).toBe(409);
+    expect(await db.contactPermission.count({ where: { leadId: noScore.lead.id } })).toBe(0);
+    expect((await db.lead.findUniqueOrThrow({ where: { id: noScore.lead.id } })).status).toBe('NEW');
+  });
+
+  it('telefone: normaliza (DDD 55), troca o número vindo da Google e nunca reabre contato suprimido', async () => {
+    const o = await org();
+    const l = await lead(o.org.id, 'Padarias', 90, { phone: '+555532221234' });
+    const conv = await db.conversation.create({
+      data: {
+        organizationId: o.org.id,
+        leadId: l.lead.id,
+        channel: 'SIMULATED',
+        isSimulated: true,
+        contactAddress: '+555532221234',
+        contactAddressSource: 'GOOGLE_PLACES',
+      },
+    });
+    const url = `/v1/leads/${l.lead.id}/phone`;
+    expect((await o.owner.patch(url, { phone: '123456789' })).status).toBe(422);
+    const r = await o.owner.patch(url, { phone: '(55) 99123-4567' });
+    expect(r.status).toBe(200);
+    expect(r.body.phone).toMatchObject({ e164: '+5555991234567', kind: 'MOBILE', conversations_updated: 1 });
+    expect((await db.company.findUniqueOrThrow({ where: { id: l.company.id } })).normalizedPhone).toBe(
+      '+5555991234567',
+    );
+    expect(await db.conversation.findUniqueOrThrow({ where: { id: conv.id } })).toMatchObject({
+      contactAddress: '+5555991234567',
+      contactAddressSource: 'CHANNEL',
+    });
+    const audit = await db.auditLog.findFirstOrThrow({ where: { action: 'lead.phone_updated', targetId: l.lead.id } });
+    expect(JSON.stringify(audit.payload)).not.toContain('99123');
+
+    const supp = await lead(o.org.id, 'Padarias', 80);
+    await db.contactSuppression.create({
+      data: { organizationId: o.org.id, companyId: supp.company.id, leadId: supp.lead.id, source: 'CONTACT_REQUEST' },
+    });
+    expect((await o.owner.patch(`/v1/leads/${supp.lead.id}/phone`, { phone: '(11) 98765-4321' })).status).toBe(409);
   });
 });

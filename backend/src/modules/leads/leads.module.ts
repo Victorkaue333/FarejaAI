@@ -1,9 +1,10 @@
 import { Body, Controller, Get, HttpCode, Module, Param, Patch, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
 
+import { Idempotent } from '../../common/idempotency';
 import { CursorQuery, UuidParam, zp } from '../../common/http';
 import { LEAD_STATUSES } from '../ai-gateway/ai-schemas';
-import { type Actor, CurrentActor } from '../auth/auth.decorators';
+import { type Actor, CurrentActor, MinRole } from '../auth/auth.decorators';
 import { LeadsService } from './leads.service';
 
 const ListQuery = CursorQuery.extend({ status: z.enum(LEAD_STATUSES).optional(), tag: z.string().max(40).optional() });
@@ -15,6 +16,12 @@ const PatchBody = z
   .refine((b) => b.tags !== undefined || b.note !== undefined, 'informe tags ou note');
 /** Nome confirmado por humano (ADR-04, complemento 2); o serviço ainda sanitiza. */
 const NameBody = z.strictObject({ name: z.string().trim().min(1).max(120) });
+/** Base legal B2B (FR-COMP-001): só interesse legítimo, com justificativa de quem decide (como na campanha). */
+const LegalBasisBody = z.strictObject({
+  channel: z.enum(['SIMULATED', 'WHATSAPP', 'EMAIL', 'PHONE']),
+  justification: z.string().trim().min(30).max(1000),
+});
+const PhoneBody = z.strictObject({ phone: z.string().trim().min(8).max(40) });
 const TransitionBody = z.object({
   to: z.enum(LEAD_STATUSES),
   reason: z.string().trim().max(500).optional(),
@@ -60,6 +67,29 @@ export class LeadsController {
   @HttpCode(200)
   dismissNameReview(@CurrentActor() actor: Actor, @Param('leadId', UuidParam) leadId: string) {
     return this.leads.dismissNameReview(actor, leadId);
+  }
+
+  /** Base legal + FSM até CONTACT_ALLOWED numa transação. Decisão de quem aprova campanhas: owner/admin. */
+  @MinRole('admin')
+  @Post(':leadId/legal-basis')
+  @HttpCode(200)
+  @Idempotent()
+  registerLegalBasis(
+    @CurrentActor() actor: Actor,
+    @Param('leadId', UuidParam) leadId: string,
+    @Body(zp(LegalBasisBody)) body: z.infer<typeof LegalBasisBody>,
+  ) {
+    return this.leads.registerLegalBasis(actor, leadId, body);
+  }
+
+  /** Telefone corrigido por humano (sales ou superior, padrão do PATCH). */
+  @Patch(':leadId/phone')
+  updatePhone(
+    @CurrentActor() actor: Actor,
+    @Param('leadId', UuidParam) leadId: string,
+    @Body(zp(PhoneBody)) body: z.infer<typeof PhoneBody>,
+  ) {
+    return this.leads.updatePhone(actor, leadId, body.phone);
   }
 
   @Post(':leadId/transitions')

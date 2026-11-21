@@ -97,7 +97,7 @@ async function wonClient(opts: { lostOpportunity?: boolean } = {}) {
   await permit(lead.id, phone);
   const saleConvId = (await sales.post('/v1/conversations', { lead_id: lead.id }, key())).body.id as string;
   await receive(phone, 'Tenho interesse no site');
-  const create = () => sales.post('/v1/opportunities', { lead_id: lead.id, title: 'Site institucional' });
+  const create = () => sales.post('/v1/opportunities', { lead_id: lead.id, title: 'Site institucional' }, key());
   const wonOppId = (await create()).body.id as string;
   let lostOppId: string | null = null;
   if (opts.lostOpportunity) {
@@ -211,14 +211,14 @@ describe('pós-venda (B3): cliente WON escreve de novo', () => {
     expect((await notice(conv.id))?.payload).toMatchObject({ signal: 'POST_SALE', category: 'NEW_SERVICE' });
     await suggestWithoutDraft(conv.id);
     expect(await footprint(c.lead.id)).toEqual(before); // sistema e IA não abriram oportunidade
-    const denied = await viewer.post('/v1/opportunities', { lead_id: c.lead.id, title: 'Loja virtual' });
+    const denied = await viewer.post('/v1/opportunities', { lead_id: c.lead.id, title: 'Loja virtual' }, key());
     expect(denied.status).toBe(403);
     expect(await db.opportunity.count({ where: { leadId: c.lead.id } })).toBe(1);
   });
   it('novo serviço: vendedor (sales+) cria oportunidade nova para o cliente; lead continua WON nos estágios', async () => {
     const c = await wonClient();
     await receive(c.phone, 'Queria um orçamento de uma loja virtual também');
-    const created = await sales.post('/v1/opportunities', { lead_id: c.lead.id, title: 'Loja virtual' });
+    const created = await sales.post('/v1/opportunities', { lead_id: c.lead.id, title: 'Loja virtual' }, key());
     expect(created.status).toBe(201);
     expect(created.body).toMatchObject({ stage: 'INTERESTED', lead_id: c.lead.id });
     const audit = await db.auditLog.findFirstOrThrow({
@@ -237,7 +237,7 @@ describe('pós-venda (B3): cliente WON escreve de novo', () => {
     expect(await db.opportunity.findUniqueOrThrow({ where: { id: c.wonOppId } })).toMatchObject({ stage: 'WON' });
     // Outro status fora do funil continua recusado.
     const { lead: lostLead } = await seedLead(db, A.org.id, { status: 'LOST' });
-    const refused = await sales.post('/v1/opportunities', { lead_id: lostLead.id, title: 'x' });
+    const refused = await sales.post('/v1/opportunities', { lead_id: lostLead.id, title: 'x' }, key());
     expect(refused.status).toBe(409);
     expect(refused.body.code).toBe('OPPORTUNITY_LEAD_STATUS_INVALID');
   });
@@ -248,8 +248,8 @@ describe('pós-venda (B3): cliente WON escreve de novo', () => {
     await permit(lead.id, company.normalizedPhone!);
     await sales.post('/v1/conversations', { lead_id: lead.id }, key());
     await receive(company.normalizedPhone!, 'Tenho interesse');
-    const a = (await sales.post('/v1/opportunities', { lead_id: lead.id, title: 'Site' })).body.id as string;
-    const b = (await sales.post('/v1/opportunities', { lead_id: lead.id, title: 'Loja' })).body.id as string;
+    const a = (await sales.post('/v1/opportunities', { lead_id: lead.id, title: 'Site' }, key())).body.id as string;
+    const b = (await sales.post('/v1/opportunities', { lead_id: lead.id, title: 'Loja' }, key())).body.id as string;
     await sales.post(`/v1/opportunities/${a}/proposals`, {
       title: 'Proposta site',
       amount: '2500.00',

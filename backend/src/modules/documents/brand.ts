@@ -33,7 +33,23 @@ const opt = (max: number) =>
     .transform((v) => v || null)
     .nullable()
     .optional();
+/**
+ * Concorrência otimista (opcional por compatibilidade): `updated_at` que o cliente leu. Divergiu → 409
+ * (outra pessoa salvou antes); `null` = o cliente leu "ainda sem registro".
+ */
+export const ExpectedUpdatedAtZ = z.iso.datetime({ offset: true }).nullable().optional();
+export const isStaleWrite = (current: Date | null | undefined, expected: string | null | undefined) =>
+  expected !== undefined &&
+  (current?.toISOString() ?? null) !== (expected === null ? null : new Date(expected).toISOString());
+export const staleWrite = () =>
+  new AppError(
+    409,
+    'STALE_WRITE',
+    'Outra pessoa salvou antes de você: recarregue para ver a versão atual e tente de novo.',
+  );
+
 export const BrandBody = z.strictObject({
+  expected_updated_at: ExpectedUpdatedAtZ,
   legal_name: opt(200),
   trade_name: opt(120),
   tax_id: z
@@ -124,7 +140,7 @@ export class BrandService {
     };
   }
 
-  async put(actor: Actor, body: z.infer<typeof BrandBody>) {
+  async put(actor: Actor, { expected_updated_at: expected, ...body }: z.infer<typeof BrandBody>) {
     const data = {
       ...(body.legal_name !== undefined && { legalName: body.legal_name }),
       ...(body.trade_name !== undefined && { tradeName: body.trade_name }),
@@ -139,6 +155,12 @@ export class BrandService {
       updatedByUserId: actor.userId,
     };
     return this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM core.organization_brands WHERE organization_id = ${actor.organizationId}::uuid FOR UPDATE`;
+      const cur = await tx.organizationBrand.findUnique({
+        where: { organizationId: actor.organizationId },
+        select: { updatedAt: true },
+      });
+      if (isStaleWrite(cur?.updatedAt, expected)) throw staleWrite();
       const b = await tx.organizationBrand.upsert({
         where: { organizationId: actor.organizationId },
         create: { organizationId: actor.organizationId, ...data },

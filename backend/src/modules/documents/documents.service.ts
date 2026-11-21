@@ -7,11 +7,11 @@ import { z } from 'zod';
 import { AppError, conflict, notFound, unprocessable } from '../../common/errors';
 import { logger } from '../../common/logger';
 import { PRISMA, type Db, type Tx } from '../../infra/infra.module';
-import { AuditService } from '../audit/audit.module';
+import { AuditService, OutboxService } from '../audit/audit.module';
 import type { Actor } from '../auth/auth.decorators';
 import { parseCommercialCatalog } from '../conversations/commercial-guardrails';
-import { CrmService } from '../crm/crm.module';
-import { BrandService } from './brand';
+import { canMoveStage, CrmService } from '../crm/crm.module';
+import { BrandService, ExpectedUpdatedAtZ, isStaleWrite, staleWrite } from './brand';
 import {
   type ContractEditable,
   ContractEditableZ,
@@ -73,6 +73,7 @@ export const ProposalStatusBody = z.strictObject({ to: z.enum(['SENT', 'ACCEPTED
 export const ContractPatchBody = ContractEditableZ.extend({
   contractor: PartyZ.partial(),
   client: PartyZ.partial(),
+  expected_updated_at: ExpectedUpdatedAtZ,
 }).partial();
 export const CancelBody = z.strictObject({ reason: z.string().trim().min(3).max(500) });
 export const DocumentsQuery = z.object({
@@ -89,6 +90,8 @@ type Details = Omit<ProposalPdfData, 'number' | 'issued_at' | 'valid_until' | 't
 
 const PROPOSAL_MOVES: Record<string, readonly string[]> = { DRAFT: ['SENT'], SENT: ['ACCEPTED', 'REJECTED'] };
 const SIGNED_MAX_BYTES = 10 * 1024 * 1024;
+/** Itens por tipo na lista de Documentos (sem cursor). */
+const LIST_MAX = 200;
 const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const cents = (d: Prisma.Decimal | number) => Math.round(Number(d) * 100);
 
@@ -119,6 +122,7 @@ export class DocumentsService {
   constructor(
     @Inject(PRISMA) private readonly db: Db,
     private readonly audit: AuditService,
+    private readonly outbox: OutboxService,
     private readonly brand: BrandService,
     private readonly crm: CrmService,
   ) {}
@@ -293,9 +297,20 @@ export class DocumentsService {
       if (!cur) throw notFound('Proposta');
       if (!PROPOSAL_MOVES[cur.status]?.includes(to))
         throw conflict('PROPOSAL_STATUS_INVALID', `Proposta ${cur.status} não pode ir para ${to}.`);
+      const now = new Date();
+      if (to === 'ACCEPTED' && cur.validUntil && cur.validUntil < now)
+        throw conflict('PROPOSAL_EXPIRED', 'Proposta vencida: monte uma nova antes de registrar o aceite.');
+      // Validade conta do envio, não da montagem: rascunho parado não chega ao cliente já vencido.
+      const validDays = (cur.details as { valid_days?: number } | null)?.valid_days;
       const updated = await tx.proposal.update({
         where: { id },
-        data: { status: to, ...(to === 'SENT' && { sentAt: new Date() }) },
+        data: {
+          status: to,
+          ...(to === 'SENT' && {
+            sentAt: now,
+            ...(validDays ? { validUntil: new Date(now.getTime() + validDays * 86_400_000) } : {}),
+          }),
+        },
         include: { opportunity: { select: { leadId: true } } },
       });
       await this.audit.record(tx, {
@@ -306,9 +321,56 @@ export class DocumentsService {
         targetId: id,
         payload: { number: cur.number, from: cur.status, to },
       });
+      if (to !== 'SENT') await this.moveOpportunityFor(actor, tx, cur.opportunityId, id, cur.number, to);
+      // Alerta ao dono (alerts module): proposta aceita.
+      if (to === 'ACCEPTED')
+        await this.outbox.emit(tx, {
+          organizationId: actor.organizationId,
+          eventType: 'proposal.accepted',
+          aggregateType: 'proposal',
+          aggregateId: id,
+          payload: { lead_id: updated.opportunity.leadId, opportunity_id: cur.opportunityId },
+          idempotencyKey: `proposal.accepted:${id}`,
+        });
       return updated;
     });
     return this.proposalView(p, (await this.brand.data(actor.organizationId)).trade_name);
+  }
+
+  /**
+   * "A proposta move o card" (pedido do dono, 2026-11-20): ação humana na proposta é a regra determinística.
+   * Recusada → oportunidade LOST (PROPOSAL_REJECTED), salvo se houver outra proposta viva na mesma oportunidade;
+   * aceita → NEGOTIATION (o fluxo atual não trata aceite como ganho). Mesma transação da proposta: se o movimento
+   * falhar, a proposta não muda e o clique pode ser refeito. Lead segue a FSM pelo moveStage do CRM.
+   */
+  private async moveOpportunityFor(
+    actor: Actor,
+    tx: Tx,
+    opportunityId: string,
+    proposalId: string,
+    number: string | null,
+    to: 'ACCEPTED' | 'REJECTED',
+  ) {
+    const o = await tx.opportunity.findUnique({ where: { id: opportunityId }, include: { lead: true } });
+    if (!o || o.lead.status === 'OPTED_OUT') return;
+    const target = to === 'ACCEPTED' ? 'NEGOTIATION' : 'LOST';
+    if (!canMoveStage(o.stage, target)) return;
+    if (
+      to === 'REJECTED' &&
+      (await tx.proposal.count({
+        where: { opportunityId, id: { not: proposalId }, status: { in: ['DRAFT', 'SENT', 'ACCEPTED'] } },
+      })) > 0
+    )
+      return;
+    const label = number ? `proposta ${number}` : 'proposta';
+    await this.crm.moveStage(
+      actor,
+      o.id,
+      to === 'ACCEPTED'
+        ? { to: 'NEGOTIATION', reason: `${label} aceita` }
+        : { to: 'LOST', reason: `${label} recusada pelo cliente`, lost_reason: 'PROPOSAL_REJECTED' },
+      tx,
+    );
   }
 
   // --- contratos (FR-CRM-005) ---
@@ -447,9 +509,14 @@ export class DocumentsService {
   }
 
   /** Edita o rascunho. Em contrato EMITIDO, reabre como RASCUNHO: a versão emitida fica guardada e a próxima emissão é nova versão. */
-  async updateContract(actor: Actor, id: string, patch: z.infer<typeof ContractPatchBody>) {
+  async updateContract(
+    actor: Actor,
+    id: string,
+    { expected_updated_at: expected, ...patch }: z.infer<typeof ContractPatchBody>,
+  ) {
     return this.db.$transaction(async (tx) => {
       const c = await this.lockContract(tx, actor, id);
+      if (isStaleWrite(c.updatedAt, expected)) throw staleWrite();
       if (c.status !== 'DRAFT' && c.status !== 'ISSUED')
         throw conflict('CONTRACT_LOCKED', `Contrato ${c.status} não pode ser alterado.`);
       const cur = c.fields as unknown as ContractFields;
@@ -484,17 +551,26 @@ export class DocumentsService {
   /** Emite: desenha o PDF, guarda os bytes e o SHA-256 numa versão imutável. */
   async issueContract(actor: Actor, id: string) {
     const brand = await this.brand.data(actor.organizationId);
+    // PDF desenhado FORA da transação (pdfmake pode passar do timeout padrão de 5 s); dentro, sob lock, só confere
+    // que o rascunho não mudou desde a leitura e grava.
+    const read = await this.contractRow(this.db, actor.organizationId, id);
+    if (read.status !== 'DRAFT')
+      throw conflict('CONTRACT_STATUS_INVALID', `Contrato ${read.status} não pode ser emitido.`);
+    const fields = read.fields as unknown as ContractFields;
+    const missing = missingForIssue(fields);
+    if (missing.length) throw unprocessable('CONTRACT_INCOMPLETE', `Preencha antes de emitir: ${missing.join(', ')}.`);
+    const version = read.currentVersion + 1;
+    const issuedAt = new Date();
+    const pdf = await renderContractPdf({ number: read.number, version, issued_at: issuedAt, fields }, brand);
+    const hash = sha256(pdf);
     return this.db.$transaction(async (tx) => {
       const c = await this.lockContract(tx, actor, id);
-      if (c.status !== 'DRAFT') throw conflict('CONTRACT_STATUS_INVALID', `Contrato ${c.status} não pode ser emitido.`);
-      const fields = c.fields as unknown as ContractFields;
-      const missing = missingForIssue(fields);
-      if (missing.length)
-        throw unprocessable('CONTRACT_INCOMPLETE', `Preencha antes de emitir: ${missing.join(', ')}.`);
-      const version = c.currentVersion + 1;
-      const issuedAt = new Date();
-      const pdf = await renderContractPdf({ number: c.number, version, issued_at: issuedAt, fields }, brand);
-      const hash = sha256(pdf);
+      if (
+        c.status !== 'DRAFT' ||
+        c.currentVersion !== read.currentVersion ||
+        c.updatedAt.getTime() !== read.updatedAt.getTime()
+      )
+        throw conflict('CONTRACT_CHANGED', 'O contrato mudou durante a emissão: confira e emita de novo.');
       const v = await tx.contractVersion.create({
         data: {
           organizationId: actor.organizationId,
@@ -616,7 +692,7 @@ export class DocumentsService {
     const contractStatus = ['DRAFT', 'ISSUED', 'SIGNED', 'CANCELLED'] as const;
     const wantP = q.kind !== 'contract' && (!q.status || (proposalStatus as readonly string[]).includes(q.status));
     const wantC = q.kind !== 'proposal' && (!q.status || (contractStatus as readonly string[]).includes(q.status));
-    const [proposals, contracts] = await Promise.all([
+    const [allProposals, allContracts] = await Promise.all([
       wantP
         ? this.db.proposal.findMany({
             where: {
@@ -625,7 +701,7 @@ export class DocumentsService {
               ...(q.lead_id && { opportunity: { leadId: q.lead_id } }),
             },
             orderBy: { updatedAt: 'desc' },
-            take: 200,
+            take: LIST_MAX + 1,
             include: { opportunity: { select: { leadId: true } } },
           })
         : [],
@@ -637,11 +713,15 @@ export class DocumentsService {
               ...(q.lead_id && { leadId: q.lead_id }),
             },
             orderBy: { updatedAt: 'desc' },
-            take: 200,
+            take: LIST_MAX + 1,
             omit: { signedPdf: true },
           })
         : [],
     ]);
+    // Sem cursor: até LIST_MAX por tipo, e `truncated` avisa que há mais (filtre por status ou lead).
+    const truncated = allProposals.length > LIST_MAX || allContracts.length > LIST_MAX;
+    const proposals = allProposals.slice(0, LIST_MAX);
+    const contracts = allContracts.slice(0, LIST_MAX);
     const items = [
       ...proposals.map((p) => ({
         kind: 'proposal' as const,
@@ -679,7 +759,7 @@ export class DocumentsService {
         };
       }),
     ].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-    return { items };
+    return { items, truncated };
   }
 }
 

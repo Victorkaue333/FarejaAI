@@ -9,11 +9,15 @@ import {
   exclusionReason,
   gapsOf,
   isValidE164,
+  isValidTimeZone,
   localClock,
   matchesWebsiteFilter,
   nextWindow,
+  nicheMatches,
   planSend,
+  policySkipCode,
   type SendPlanInput,
+  sortedWindows,
   startOfLocalDay,
   templateDraft,
   validateOutreachDraft,
@@ -200,4 +204,50 @@ describe('pergunta "é robô?" (guarda de honestidade)', () => {
     'não confunde: %s',
     (t) => expect(asksIfAutomated(t)).toBe(false),
   );
+});
+
+describe('correções da revisão', () => {
+  it('fuso IANA: válido passa, inválido é recusado (Intl lançaria no tick)', () => {
+    expect(isValidTimeZone('America/Sao_Paulo')).toBe(true);
+    expect(isValidTimeZone('UTC')).toBe(true);
+    expect(isValidTimeZone('Marte/Olimpo')).toBe(false);
+    expect(isValidTimeZone('')).toBe(false);
+  });
+  it('janelas: ordena e recusa sobreposição (encostadas valem)', () => {
+    expect(
+      sortedWindows([
+        { start: 840, end: 1080 },
+        { start: 540, end: 720 },
+      ]),
+    ).toEqual([
+      { start: 540, end: 720 },
+      { start: 840, end: 1080 },
+    ]);
+    expect(
+      sortedWindows([
+        { start: 540, end: 720 },
+        { start: 720, end: 800 },
+      ]),
+    ).not.toBeNull();
+    expect(
+      sortedWindows([
+        { start: 540, end: 720 },
+        { start: 700, end: 800 },
+      ]),
+    ).toBeNull();
+  });
+  it('nicho por palavra inteira: "bar" não casa "barbearia"', () => {
+    expect(nicheMatches('Barbearias', [], 'Bar')).toBe(false);
+    expect(nicheMatches('Bar e restaurante', [], 'bar')).toBe(true);
+    expect(nicheMatches('Padarias', [], 'padarias')).toBe(true);
+    expect(nicheMatches('Clínicas odontológicas', [], 'clinicas odontologicas')).toBe(true);
+    expect(nicheMatches(null, ['Barbearia'], 'Bar')).toBe(false);
+    expect(nicheMatches(null, ['Barbearia'], 'barbearia')).toBe(true);
+  });
+  it('bloqueio da política vira pulo não contado; recusa do gateway continua contando', () => {
+    expect(policySkipCode('CONVERSATION_STATE_BLOCKS_SEND')).toBe('SKIPPED_HUMAN_CONVERSATION');
+    expect(policySkipCode('CONTACT_SUPPRESSED')).toBe('SKIPPED_SUPPRESSED');
+    expect(policySkipCode('SEND_BLOCKED')).toBeNull();
+    expect(policySkipCode('GATEWAY_SEND_FAILED')).toBeNull();
+  });
 });

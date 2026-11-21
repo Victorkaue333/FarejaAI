@@ -671,6 +671,21 @@ export class ProspectingService implements OnModuleInit {
    * search_runs.progress. Captcha/bloqueio → FAILED com SCRAPER_BLOCK_ERROR (a cota pausa novas buscas).
    */
   private async executeScrape(client: MapsScraperClient, run: SearchRun, organizationId: string) {
+    try {
+      return await this.scrape(client, run, organizationId);
+    } finally {
+      // Erro fora do try da coleta (bairros, primeiro save, contagens): nunca deixa RUNNING, que bloquearia novas
+      // coletas. No caminho normal a execução já saiu de RUNNING e isto não muda nada.
+      await this.db.searchRun
+        .updateMany({
+          where: { id: run.id, status: 'RUNNING' },
+          data: { status: 'FAILED', error: 'erro ao processar resultados', finishedAt: new Date() },
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  private async scrape(client: MapsScraperClient, run: SearchRun, organizationId: string) {
     const opts = scraperOptionsOf(run.options);
     const log: ScraperLogEntry[] = [];
     const push = (stage: ScraperStage, message: string) => {
@@ -1429,6 +1444,17 @@ export class ProspectingService implements OnModuleInit {
       importedFromRunId: run.id,
       actorUserId: actor.userId,
     });
-    return { created, duplicates: wanted.length - created };
+    // Lead de cada empresa (criado agora ou já existente): a tela leva a seleção direto para uma campanha.
+    // Empresa suprimida sem lead fica fora da lista.
+    const leads = await this.db.lead.findMany({
+      where: { organizationId: actor.organizationId, companyId: { in: results.map((r) => r.companyId) } },
+      select: { id: true, companyId: true },
+    });
+    const placeOf = new Map(results.map((r) => [r.companyId, r.company.placeId]));
+    return {
+      created,
+      duplicates: wanted.length - created,
+      leads: leads.map((l) => ({ place_id: placeOf.get(l.companyId)!, lead_id: l.id })),
+    };
   }
 }

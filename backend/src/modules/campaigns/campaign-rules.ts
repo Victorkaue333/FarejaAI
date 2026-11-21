@@ -48,6 +48,22 @@ export function localClock(now: Date, tz: string) {
   };
 }
 
+/** Fuso IANA que o Intl aceita (ex.: America/Sao_Paulo). Fuso inválido faz o Intl lançar em localClock. */
+export function isValidTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Janelas em ordem de início; null se alguma se sobrepõe à seguinte. */
+export function sortedWindows(windows: SendWindow[]): SendWindow[] | null {
+  const ws = [...windows].sort((a, b) => a.start - b.start);
+  return ws.every((w, i) => i === 0 || ws[i - 1]!.end <= w.start) ? ws : null;
+}
+
 /** Instante (UTC) da meia-noite local de hoje em `tz`. */
 export function startOfLocalDay(now: Date, tz: string): Date {
   const c = localClock(now, tz);
@@ -169,6 +185,38 @@ export function exclusionReason(f: EligibilityFacts): ExclusionCode | null {
   return null;
 }
 
+const words = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+/**
+ * Nicho casa com o segmento da busca por palavra inteira (sem acento/caixa): "Bar" casa "Bar e restaurante", nunca
+ * "Barbearias". Etiqueta do CRM: igualdade.
+ */
+export function nicheMatches(segment: string | null, tags: string[], niche: string): boolean {
+  const n = words(niche);
+  if (!n) return false;
+  return (segment !== null && ` ${words(segment)} `.includes(` ${n} `)) || tags.some((t) => words(t) === n);
+}
+
+/**
+ * Bloqueio da política de contato (contact-policy.ts) no envio da campanha → pulo NÃO contado para a pausa
+ * automática (`SKIPPED_*`), como as exclusões revalidadas antes do envio. Outro erro (gateway, recusa) → null: conta.
+ */
+const POLICY_SKIP: Record<string, string> = {
+  CONVERSATION_STATE_BLOCKS_SEND: 'HUMAN_CONVERSATION',
+  CONTACT_SUPPRESSED: 'SUPPRESSED',
+  LEAD_OPTED_OUT: 'SUPPRESSED',
+  LEAD_NOT_CONTACTABLE: 'STATUS_NOT_ALLOWED',
+  CONTACT_PERMISSION_MISSING: 'CONTACT_PERMISSION_MISSING',
+};
+export const policySkipCode = (errorCode: string): string | null =>
+  POLICY_SKIP[errorCode] ? `SKIPPED_${POLICY_SKIP[errorCode]}` : null;
+
 export interface CompanySignals {
   hasWebsite: boolean | null;
   websiteIsSocialOnly: boolean | null;
@@ -263,14 +311,15 @@ const pick = <T>(list: readonly T[], seed: number, salt: number) => list[(seed +
  */
 export function templateDraft(t: TemplateInput): string {
   const seed = parseInt(createHash('sha256').update(t.leadId).digest('hex').slice(0, 8), 16) + t.index * 7;
-  const me = t.senderCompany ? `${t.senderName}, da ${t.senderCompany}` : t.senderName;
+  const rep = t.senderCompany ? `, representante da ${t.senderCompany}` : '';
   const where = t.city ? ` em ${t.city}` : '';
   const what = t.niche ? t.niche.toLowerCase() : 'empresas';
   const openings = [
-    `Olá, tudo bem? Aqui é ${me}.`,
-    `Oi! Meu nome é ${me}.`,
-    `Olá, pessoal da ${t.companyName}! Sou ${me}.`,
-    `Oi, tudo certo? Sou ${me}.`,
+    // Abertura definida pelo dono (2026-11-20): cumprimento + "Prazer, meu nome é …, representante da …".
+    `Oi, tudo bem? Prazer, meu nome é ${t.senderName}${rep}.`,
+    `Oi, tudo bem? Meu nome é ${t.senderName}${rep}, prazer.`,
+    `Olá, tudo bem? Prazer, sou ${t.senderName}${rep}.`,
+    `Oi, tudo certo? Prazer, meu nome é ${t.senderName}${rep}.`,
   ];
   const hooks: Record<'NO_WEBSITE' | 'SOCIAL_ONLY' | 'OTHER', string[]> = {
     NO_WEBSITE: [
@@ -289,9 +338,9 @@ export function templateDraft(t: TemplateInput): string {
     ],
   };
   const middles = [
-    'Eu crio sites para negócios locais, com as informações e o contato de vocês num lugar só.',
-    'Trabalho montando sites simples para negócios da região, pensados para o cliente achar vocês e chamar no WhatsApp.',
-    'Faço sites e soluções digitais para negócios locais e queria entender se isso faz sentido para vocês.',
+    'Trabalhamos com criação de sites e sistemas para negócios locais, com as informações e o contato de vocês num lugar só.',
+    'Criamos sites e sistemas para negócios da região, pensados para o cliente achar vocês e chamar no WhatsApp.',
+    'Somos uma empresa de criação de sites e sistemas e queria entender se isso faz sentido para vocês.',
   ];
   const questions = [
     'Vocês já pensaram em ter um site?',

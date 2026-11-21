@@ -48,7 +48,9 @@ export class ProposalsController {
   options(@CurrentActor() actor: Actor) {
     return this.docs.catalogOptions(actor);
   }
+  /** Idempotente: repetir depois de perder a resposta não duplica a proposta (nem gasta numeração). */
   @Post()
+  @Idempotent()
   build(@CurrentActor() actor: Actor, @Body(zp(BuildProposalBody)) b: z.infer<typeof BuildProposalBody>) {
     return this.docs.buildProposal(actor, b);
   }

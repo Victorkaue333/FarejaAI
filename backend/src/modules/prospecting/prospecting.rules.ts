@@ -20,15 +20,23 @@ import type {
 const E164 = /^\+[1-9][0-9]{7,14}$/;
 
 /**
- * Telefone → E.164 (regra do link wa.me do scoring.py): só dígitos; com 10+ dígitos, sem DDI 55 e até 11
- * dígitos recebe 55. Menos de 10 dígitos ou fora do E.164 → null (o score ainda conta a presença).
+ * Telefone → E.164: só dígitos; 10 ou 11 dígitos = DDD + número nacional e sempre recebe 55 (DDD 55, do RS,
+ * também); 12+ dígitos já trazem o DDI. Menos de 10 dígitos ou fora do E.164 → null (o score ainda conta a presença).
  */
 export function normalizePhone(raw: string | null | undefined): string | null {
   let digits = (raw ?? '').replace(/\D/g, '');
   if (digits.length < 10) return null;
-  if (!digits.startsWith('55') && digits.length <= 11) digits = `55${digits}`;
+  if (digits.length <= 11) digits = `55${digits}`;
   const e164 = `+${digits}`;
   return E164.test(e164) ? e164 : null;
+}
+
+/** Telefone BR em E.164: celular (DDD + 9 + 8 dígitos) ou fixo (DDD + 2..5 + 7 dígitos); outro → null. */
+export function phoneKind(e164: string | null | undefined): 'MOBILE' | 'LANDLINE' | null {
+  if (!e164) return null;
+  if (/^\+55[1-9]{2}9\d{8}$/.test(e164)) return 'MOBILE';
+  if (/^\+55[1-9]{2}[2-5]\d{7}$/.test(e164)) return 'LANDLINE';
+  return null;
 }
 
 /** Domínios de rede social e agregadores de link (lista do scoring.py). */

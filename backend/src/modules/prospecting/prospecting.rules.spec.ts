@@ -9,6 +9,7 @@ import {
   nameAddressKey,
   normalizeDomain,
   normalizePhone,
+  phoneKind,
   resolveIdentity,
   RULES_VERSION,
   scoreV1,
@@ -243,6 +244,19 @@ describe('normalização', () => {
     expect(normalizePhone(null)).toBeNull();
     expect(normalizePhone('(81) 3456-7890')).toBe('+558134567890');
     expect(normalizePhone('+55 81 3456-7890')).toBe('+558134567890');
+  });
+  it('tipo do telefone BR: celular, fixo ou inválido', () => {
+    expect(phoneKind('+5555991234567')).toBe('MOBILE');
+    expect(phoneKind('+558134567890')).toBe('LANDLINE');
+    expect(phoneKind('+55991234567')).toBeNull(); // o erro antigo do DDD 55
+    expect(phoneKind('+14155550100')).toBeNull();
+    expect(phoneKind(null)).toBeNull();
+  });
+  it('DDD 55 (RS) sem DDI recebe 55; com DDI fica como está', () => {
+    expect(normalizePhone('(55) 99123-4567')).toBe('+5555991234567');
+    expect(normalizePhone('(55) 3222-1234')).toBe('+555532221234');
+    expect(normalizePhone('+55 55 99123-4567')).toBe('+5555991234567');
+    expect(normalizePhone('+55 55 3222-1234')).toBe('+555532221234');
   });
   it('domínio: minúsculo, sem www; rede social não vira domínio', () => {
     expect(normalizeDomain('https://WWW.PetFeliz.example/banho')).toBe('petfeliz.example');

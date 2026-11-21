@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
 import type { Campaign, CampaignLead, Company, Lead, LeadStatus, Prisma } from '@fareja/database';
 import type Redis from 'ioredis';
@@ -12,10 +14,10 @@ import { activeEngineConfig } from '../agent-config/agent-config.schema';
 import { AiEngineClient, AiEngineError } from '../ai-gateway/ai-engine.client';
 import { AuditService } from '../audit/audit.module';
 import type { Actor } from '../auth/auth.decorators';
-import { hasValidPermission } from '../compliance/suppression';
 import { aiCatalogOf, parseCommercialCatalog } from '../conversations/commercial-guardrails';
 import { ConversationsService } from '../conversations/conversations.service';
 import { WhatsAppGatewayChannel } from '../conversations/whatsapp/whatsapp-gateway.channel';
+import { followupSends, latest } from '../followups/followup-rules';
 import { LeadsService } from '../leads/leads.service';
 import { NotificationsService } from '../notifications/notifications.module';
 import {
@@ -31,8 +33,11 @@ import {
   localClock,
   matchesWebsiteFilter,
   nextWindow,
+  nicheMatches,
   planSend,
+  policySkipCode,
   type SendWindow,
+  sortedWindows,
   startOfLocalDay,
   templateDraft,
   validateOutreachDraft,
@@ -49,19 +54,29 @@ const WindowZ = z
   .refine((w) => w.start < w.end, 'start < end');
 export const CampaignConfigZ = z.strictObject({
   name: z.string().trim().min(3).max(120),
-  filters: z.strictObject({
-    niches: z.array(z.string().trim().min(2).max(80)).min(1).max(8),
-    city: z.string().trim().min(2).max(120).optional(),
-    statuses: z
-      .array(z.enum(SELECTABLE))
-      .min(1)
-      .default([...DEFAULT_STATUSES] as (typeof SELECTABLE)[number][]),
-    website: z.enum(WEBSITE_FILTERS).default('ANY'),
-    min_score: z.number().int().min(0).max(100).default(0),
-  }),
+  filters: z
+    .strictObject({
+      niches: z.array(z.string().trim().min(2).max(80)).min(1).max(8).optional(),
+      /** Lista explícita (seleção da Prospecção/CRM): entra direto, ainda com as exclusões obrigatórias. */
+      lead_ids: z.array(z.uuid()).min(1).max(100).optional(),
+      city: z.string().trim().min(2).max(120).optional(),
+      statuses: z
+        .array(z.enum(SELECTABLE))
+        .min(1)
+        .default([...DEFAULT_STATUSES] as (typeof SELECTABLE)[number][]),
+      website: z.enum(WEBSITE_FILTERS).default('ANY'),
+      min_score: z.number().int().min(0).max(100).default(0),
+    })
+    .refine((f) => f.niches || f.lead_ids, 'informe niches ou lead_ids'),
   per_niche_limit: z.number().int().min(1).max(50).default(5),
   daily_cap: z.number().int().min(1).max(200).default(20),
-  send_windows: z.array(WindowZ).min(1).max(4).default(DEFAULT_WINDOWS),
+  send_windows: z
+    .array(WindowZ)
+    .min(1)
+    .max(4)
+    .refine((ws) => sortedWindows(ws) !== null, 'janelas não podem se sobrepor')
+    .transform((ws) => sortedWindows(ws)!)
+    .default(DEFAULT_WINDOWS),
   min_interval_seconds: z.number().int().min(60).max(86_400).default(180),
   send_mode: z.enum(['AUTO', 'MANUAL']).default('AUTO'),
   recontact_days: z.number().int().min(1).max(3650).default(30),
@@ -84,14 +99,22 @@ export const LeadPatchBody = z
     text: z.string().trim().min(10).max(2000).optional(),
     action: z.enum(['REJECT', 'RESTORE']).optional(),
   })
-  .refine((b) => b.text !== undefined || b.action !== undefined, 'informe text ou action');
+  .refine((b) => b.text !== undefined || b.action !== undefined, 'informe text ou action')
+  // Descartar com texto viraria DRAFTED com motivo de rejeição: edite ou descarte, nunca os dois.
+  .refine((b) => !(b.action === 'REJECT' && b.text !== undefined), 'REJECT não aceita text');
 
 /** Falhas que contam para a pausa automática (bloqueio no verify, recusa, erro, resultado desconhecido). */
 const isCountedFailure = (code: string | null) => Boolean(code && code !== 'SENDING' && !code.startsWith('SKIPPED_'));
 const STALE_SENDING_MS = 10 * 60_000;
-/** Pode ter saído (resultado desconhecido): nunca volta para a fila. */
-const MAYBE_SENT = new Set(['SEND_OUTCOME_UNKNOWN', 'SEND_ERROR']);
+/**
+ * Nunca volta para a fila: pode ter saído (resultado desconhecido) ou a revisão/reconciliação já decidiu o caso
+ * (SEND_NOT_SENT: conferido como não enviado depois de um resultado desconhecido).
+ */
+const MAYBE_SENT = new Set(['SEND_OUTCOME_UNKNOWN', 'SEND_ERROR', 'SEND_NOT_SENT']);
 const SEND_LOCK_S = 120;
+/** Libera a trava só se ainda for nossa (outro worker pode tê-la pego depois do TTL). */
+const RELEASE_LOCK =
+  "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 
 type LeadWithCompany = Lead & { company: Company; importedFromRun: { segment: string; city: string } | null };
 
@@ -238,7 +261,8 @@ export class CampaignsService implements OnModuleInit {
           suppressed: supp(l),
           doNotContact: l.company.prospectingStatus === 'DO_NOT_CONTACT',
           client: won.some((w) => w.leadId === l.id),
-          humanConversation: mine.some((c) => c.state === 'HUMAN_PENDING' || c.state === 'HUMAN_ACTIVE'),
+          // AUTOMATION_PAUSED também: o envio AUTOMATIC da campanha exige conversa em AI_ACTIVE.
+          humanConversation: mine.some((c) => ['HUMAN_PENDING', 'HUMAN_ACTIVE', 'AUTOMATION_PAUSED'].includes(c.state)),
           lastOutboundAt: outbound.length ? new Date(Math.max(...outbound.map((d) => d.getTime()))) : null,
           recontactDays: opts.recontactDays,
           now: opts.now,
@@ -263,11 +287,9 @@ export class CampaignsService implements OnModuleInit {
     );
   }
 
-  /** Nicho do lead: segmento da busca que o trouxe ou etiqueta do CRM (comparação sem acento). */
+  /** Nicho do lead: segmento da busca que o trouxe ou etiqueta do CRM (palavra inteira, sem acento). */
   private nicheOf(l: LeadWithCompany, niches: string[]) {
-    const seg = l.importedFromRun ? norm(l.importedFromRun.segment) : '';
-    const tags = l.tags.map(norm);
-    return niches.find((n) => (seg && seg.includes(norm(n))) || tags.includes(norm(n))) ?? null;
+    return niches.find((n) => nicheMatches(l.importedFromRun?.segment ?? null, l.tags, n)) ?? null;
   }
 
   /** "Top N por nicho" pelo score do lead, com motivos de exclusão contados. Não grava nada. */
@@ -278,6 +300,8 @@ export class CampaignsService implements OnModuleInit {
     campaignId?: string,
   ) {
     const f = cfg.filters;
+    if (f.lead_ids) return this.selectList(organizationId, f, f.lead_ids, cfg.recontact_days, now, campaignId);
+    const niches = f.niches ?? [];
     const candidates = (await this.db.lead.findMany({
       where: {
         organizationId,
@@ -291,7 +315,7 @@ export class CampaignsService implements OnModuleInit {
     })) as LeadWithCompany[];
     const city = f.city ? norm(f.city) : null;
     const inScope = candidates
-      .map((l) => ({ l, niche: this.nicheOf(l, f.niches) }))
+      .map((l) => ({ l, niche: this.nicheOf(l, niches) }))
       .filter(
         ({ l, niche }) =>
           niche &&
@@ -314,7 +338,7 @@ export class CampaignsService implements OnModuleInit {
     // Lead sem segmento de busca nem etiqueta nunca casa com nicho: conta para a prévia não ficar vazia sem motivo.
     const noNiche = candidates.filter((l) => !l.importedFromRun && l.tags.length === 0).length;
     if (noNiche) excluded.NO_NICHE = noNiche;
-    const byNiche = new Map<string, LeadWithCompany[]>(f.niches.map((n) => [n, []]));
+    const byNiche = new Map<string, LeadWithCompany[]>(niches.map((n) => [n, []]));
     for (const { l, niche } of inScope) {
       const code = facts.get(l.id);
       if (code) excluded[code] = (excluded[code] ?? 0) + 1;
@@ -323,15 +347,78 @@ export class CampaignsService implements OnModuleInit {
     return {
       niches: [...byNiche].map(([niche, ls]) => ({
         niche,
-        leads: ls.map((l) => ({
-          lead_id: l.id,
-          company_name: companyName(l, now),
-          score: l.company.score,
-          status: l.status,
-          gaps: gapsOf(this.signals(l.company)),
-        })),
+        leads: ls.map((l) => this.selectionItem(l, niche, now)),
       })),
       excluded,
+    };
+  }
+
+  private selectionItem(l: LeadWithCompany, niche: string | null, now: Date) {
+    return {
+      lead_id: l.id,
+      company_name: companyName(l, now),
+      score: l.company.score,
+      status: l.status,
+      niche,
+      gaps: gapsOf(this.signals(l.company)),
+    };
+  }
+
+  /**
+   * Lista explícita: todos os leads escolhidos entram, sem nicho nem limite por nicho, mas com as MESMAS exclusões
+   * obrigatórias (supressão/opt-out, DO_NOT_CONTACT, cliente, conversa com humano, recontato, outra campanha, sem
+   * celular válido). Quem fica de fora volta um a um com o motivo. Ids de outra organização = NOT_FOUND.
+   */
+  private async selectList(
+    organizationId: string,
+    f: Filters,
+    leadIds: string[],
+    recontactDays: number,
+    now: Date,
+    campaignId?: string,
+  ) {
+    const ids = [...new Set(leadIds)];
+    const [found, already] = await Promise.all([
+      this.db.lead.findMany({
+        where: { organizationId, id: { in: ids } },
+        include: { company: true, importedFromRun: { select: { segment: true, city: true } } },
+        orderBy: [{ company: { score: { sort: 'desc', nulls: 'last' } } }, { createdAt: 'asc' }],
+      }) as Promise<LeadWithCompany[]>,
+      campaignId
+        ? this.db.campaignLead.findMany({ where: { campaignId, leadId: { in: ids } }, select: { leadId: true } })
+        : Promise.resolve([]),
+    ]);
+    const inCampaign = new Set(already.map((r) => r.leadId));
+    const leads = found.filter((l) => !inCampaign.has(l.id));
+    const facts = await this.eligibility(this.db, organizationId, leads, {
+      allowedStatuses: [...new Set<LeadStatus>([...f.statuses, 'CONTACT_ALLOWED'])],
+      filters: f,
+      recontactDays,
+      now,
+    });
+    const excluded: Partial<Record<ExclusionCode | 'NOT_FOUND', number>> = {};
+    const excludedLeads: { lead_id: string; company_name: string | null; reason: ExclusionCode | 'NOT_FOUND' }[] = [];
+    const known = new Set(found.map((l) => l.id));
+    for (const id of ids.filter((i) => !known.has(i))) {
+      excluded.NOT_FOUND = (excluded.NOT_FOUND ?? 0) + 1;
+      excludedLeads.push({ lead_id: id, company_name: null, reason: 'NOT_FOUND' });
+    }
+    const byNiche = new Map<string, ReturnType<CampaignsService['selectionItem']>[]>();
+    for (const l of leads) {
+      const code = facts.get(l.id);
+      if (code) {
+        excluded[code] = (excluded[code] ?? 0) + 1;
+        excludedLeads.push({ lead_id: l.id, company_name: companyName(l, now), reason: code });
+        continue;
+      }
+      const niche = l.importedFromRun?.segment ?? null;
+      const key = niche ?? 'Sem nicho';
+      byNiche.set(key, [...(byNiche.get(key) ?? []), this.selectionItem(l, niche, now)]);
+    }
+    return {
+      niches: [...byNiche].map(([niche, ls]) => ({ niche, leads: ls })),
+      excluded,
+      excluded_leads: excludedLeads,
     };
   }
 
@@ -376,7 +463,7 @@ export class CampaignsService implements OnModuleInit {
           filters: cfg.filters as Prisma.InputJsonValue,
           perNicheLimit: cfg.per_niche_limit,
           dailyCap: cfg.daily_cap,
-          sendWindows: cfg.send_windows as Prisma.InputJsonValue,
+          sendWindows: cfg.send_windows as unknown as Prisma.InputJsonValue,
           minIntervalSeconds: cfg.min_interval_seconds,
           sendMode: cfg.send_mode,
           recontactDays: cfg.recontact_days,
@@ -389,7 +476,13 @@ export class CampaignsService implements OnModuleInit {
         action: 'campaign.created',
         targetType: 'campaign',
         targetId: c.id,
-        payload: { channel: c.channel, send_mode: c.sendMode, daily_cap: c.dailyCap, niches: cfg.filters.niches },
+        payload: {
+          channel: c.channel,
+          send_mode: c.sendMode,
+          daily_cap: c.dailyCap,
+          niches: cfg.filters.niches ?? null,
+          lead_list: cfg.filters.lead_ids?.length ?? null,
+        },
       });
       return campaignView(c);
     });
@@ -470,7 +563,7 @@ export class CampaignsService implements OnModuleInit {
       now,
       c.id,
     );
-    const picked = sel.niches.flatMap((n) => n.leads.map((l) => ({ leadId: l.lead_id, niche: n.niche })));
+    const picked = sel.niches.flatMap((n) => n.leads.map((l) => ({ leadId: l.lead_id, niche: l.niche })));
     const created = await this.db.$transaction(async (tx) => {
       const { count } = await tx.campaignLead.createMany({
         data: picked.map((p) => ({
@@ -496,7 +589,9 @@ export class CampaignsService implements OnModuleInit {
       await this.jobs.enqueue(
         CAMPAIGN_DRAFTS_JOB,
         { organizationId: actor.organizationId, campaignId: c.id, senderUserId: actor.userId },
-        { jobId: `campaign-drafts-${c.id}-${now.getTime()}` },
+        // Um job por campanha: clique repetido não duplica a geração. Removido ao terminar (o BullMQ ignora jobId
+        // ainda guardado), então o lote do dia seguinte enfileira de novo; o job relê os pendentes até zerar.
+        { jobId: `campaign-drafts-${c.id}`, removeOnComplete: true, removeOnFail: true },
       );
     }
     return {
@@ -505,6 +600,7 @@ export class CampaignsService implements OnModuleInit {
       pending,
       by_niche: sel.niches.map((n) => ({ niche: n.niche, count: n.leads.length })),
       excluded: sel.excluded,
+      ...('excluded_leads' in sel ? { excluded_leads: sel.excluded_leads } : {}),
     };
   }
 
@@ -525,90 +621,109 @@ export class CampaignsService implements OnModuleInit {
     const senderCompany = org.commercialName ?? profileCompany ?? org.name;
     const senderName = firstName(sender.displayName);
     const city = (c.filters as Filters).city ?? null;
-    const pending = await this.db.campaignLead.findMany({
-      where: { organizationId, campaignId, status: 'PENDING_DRAFT' },
-      include: { lead: { include: { company: true, importedFromRun: { select: { segment: true, city: true } } } } },
-      orderBy: { createdAt: 'asc' },
-    });
     const now = new Date();
     let aiUp = true;
     let done = 0;
-    for (const [index, row] of pending.entries()) {
-      const l = row.lead as LeadWithCompany;
-      const name = companyName(l, now) ?? 'sua empresa';
-      const leadCity = city ?? l.importedFromRun?.city ?? null;
-      const gaps = gapsOf(this.signals(l.company));
-      let text: string | null = null;
-      let source: 'AI' | 'TEMPLATE' = 'TEMPLATE';
-      let aiRunId: string | null = null;
-      const notes: string[] = [];
-      if (aiUp) {
-        const input = {
-          organization_id: organizationId,
-          lead: {
-            company_name: name.slice(0, 120),
-            ...(row.niche ? { niche: row.niche.slice(0, 80) } : {}),
-            ...(leadCity ? { city: leadCity.slice(0, 120) } : {}),
-            gaps,
-            ...(l.company.rating !== null ? { rating: Number(l.company.rating) } : {}),
-            ...(l.company.userRatingCount !== null ? { review_count: l.company.userRatingCount } : {}),
+    let index = -1;
+    const seen = new Set<string>();
+    // Relê até não sobrar pendente: item selecionado com o job já rodando entra na mesma geração (jobId único).
+    for (;;) {
+      const pending = (
+        await this.db.campaignLead.findMany({
+          where: { organizationId, campaignId, status: 'PENDING_DRAFT' },
+          include: {
+            lead: { include: { company: true, importedFromRun: { select: { segment: true, city: true } } } },
           },
-          sender: { name: senderName, ...(senderCompany ? { company: senderCompany.slice(0, 120) } : {}) },
-          catalog: aiCatalogOf(catalog),
-          ...(agentConfig ? { agent_config: agentConfig } : {}),
-          variation: index,
-        };
-        const started = Date.now();
-        try {
-          const out = await this.ai.outreachDraft(input);
-          text = ensureOptOut(out.text);
-          source = 'AI';
-          if (out.guardrail_flags.length) notes.push(...out.guardrail_flags);
-          aiRunId = (
-            await this.recordRun(organizationId, input, out, 'SUCCEEDED', null, out.latency_ms ?? Date.now() - started)
-          ).id;
-        } catch (err) {
-          const e = err instanceof AiEngineError ? err : null;
-          await this.recordRun(
-            organizationId,
-            input,
-            null,
-            e?.kind === 'invalid_output' ? 'INVALID_OUTPUT' : 'FAILED',
-            e ? `${e.kind}: ${e.message}` : 'erro inesperado',
-            Date.now() - started,
-          );
-          // IA fora: não espera o timeout de novo para cada lead do lote.
-          if (!e || e.kind === 'unavailable') aiUp = false;
-          notes.push('AI_UNAVAILABLE');
+          orderBy: { createdAt: 'asc' },
+        })
+      ).filter((r) => !seen.has(r.id));
+      if (pending.length === 0) break;
+      for (const row of pending) {
+        seen.add(row.id);
+        index++;
+        const l = row.lead as LeadWithCompany;
+        const name = companyName(l, now) ?? 'sua empresa';
+        const leadCity = city ?? l.importedFromRun?.city ?? null;
+        const gaps = gapsOf(this.signals(l.company));
+        let text: string | null = null;
+        let source: 'AI' | 'TEMPLATE' = 'TEMPLATE';
+        let aiRunId: string | null = null;
+        const notes: string[] = [];
+        if (aiUp) {
+          const input = {
+            organization_id: organizationId,
+            lead: {
+              company_name: name.slice(0, 120),
+              ...(row.niche ? { niche: row.niche.slice(0, 80) } : {}),
+              ...(leadCity ? { city: leadCity.slice(0, 120) } : {}),
+              gaps,
+              ...(l.company.rating !== null ? { rating: Number(l.company.rating) } : {}),
+              ...(l.company.userRatingCount !== null ? { review_count: l.company.userRatingCount } : {}),
+            },
+            sender: { name: senderName, ...(senderCompany ? { company: senderCompany.slice(0, 120) } : {}) },
+            catalog: aiCatalogOf(catalog),
+            ...(agentConfig ? { agent_config: agentConfig } : {}),
+            variation: index,
+          };
+          const started = Date.now();
+          try {
+            const out = await this.ai.outreachDraft(input);
+            text = ensureOptOut(out.text);
+            source = 'AI';
+            if (out.guardrail_flags.length) notes.push(...out.guardrail_flags);
+            aiRunId = (
+              await this.recordRun(
+                organizationId,
+                input,
+                out,
+                'SUCCEEDED',
+                null,
+                out.latency_ms ?? Date.now() - started,
+              )
+            ).id;
+          } catch (err) {
+            const e = err instanceof AiEngineError ? err : null;
+            await this.recordRun(
+              organizationId,
+              input,
+              null,
+              e?.kind === 'invalid_output' ? 'INVALID_OUTPUT' : 'FAILED',
+              e ? `${e.kind}: ${e.message}` : 'erro inesperado',
+              Date.now() - started,
+            );
+            // IA fora: não espera o timeout de novo para cada lead do lote.
+            if (!e || e.kind === 'unavailable') aiUp = false;
+            notes.push('AI_UNAVAILABLE');
+          }
         }
-      }
-      if (!text) {
-        text = templateDraft({
-          leadId: l.id,
-          companyName: name,
-          niche: row.niche,
-          city: leadCity,
-          gaps,
-          senderName,
-          senderCompany,
-          index,
+        if (!text) {
+          text = templateDraft({
+            leadId: l.id,
+            companyName: name,
+            niche: row.niche,
+            city: leadCity,
+            gaps,
+            senderName,
+            senderCompany,
+            index,
+          });
+          if (!notes.includes('AI_UNAVAILABLE')) notes.push('AI_UNAVAILABLE');
+        }
+        const v = validateOutreachDraft(text, catalog, senderName, [name, senderCompany]);
+        notes.push(...v.notes);
+        const updated = await this.db.campaignLead.updateMany({
+          where: { id: row.id, status: 'PENDING_DRAFT' },
+          data: {
+            status: 'DRAFTED',
+            draftText: text,
+            draftSource: source,
+            aiRunId,
+            needsReview: source === 'TEMPLATE' || notes.length > 0,
+            reviewNotes: [...new Set(notes)],
+          },
         });
-        if (!notes.includes('AI_UNAVAILABLE')) notes.push('AI_UNAVAILABLE');
+        done += updated.count;
       }
-      const v = validateOutreachDraft(text, catalog, senderName, [name, senderCompany]);
-      notes.push(...v.notes);
-      const updated = await this.db.campaignLead.updateMany({
-        where: { id: row.id, status: 'PENDING_DRAFT' },
-        data: {
-          status: 'DRAFTED',
-          draftText: text,
-          draftSource: source,
-          aiRunId,
-          needsReview: source === 'TEMPLATE' || notes.length > 0,
-          reviewNotes: [...new Set(notes)],
-        },
-      });
-      done += updated.count;
     }
     logger.event('info', 'campaign_drafts_generated', { campaignId, count: done, ai: aiUp });
     return { drafted: done };
@@ -687,8 +802,21 @@ export class CampaignsService implements OnModuleInit {
         reviewNotes: v.notes,
       };
     }
+    // Falha que já contou para a pausa: o rastro fica na auditoria, senão restaurar zeraria o contador do dia.
+    const countedFailure = row.status === 'FAILED' && isCountedFailure(row.failureCode);
     return this.db.$transaction(async (tx) => {
-      const updated = await tx.campaignLead.update({ where: { id: row.id }, data });
+      // Só grava se o item ainda está como foi lido: o worker pode tê-lo reivindicado (SENDING) no meio-tempo.
+      const { count } = await tx.campaignLead.updateMany({
+        where: { id: row.id, status: row.status, failureCode: row.failureCode },
+        data,
+      });
+      if (count !== 1)
+        throw new AppError(
+          409,
+          'CAMPAIGN_LEAD_CHANGED',
+          'O item mudou enquanto você editava: recarregue e tente de novo.',
+        );
+      const updated = await tx.campaignLead.findUniqueOrThrow({ where: { id: row.id } });
       await this.audit.record(tx, {
         organizationId: actor.organizationId,
         actorUserId: actor.userId,
@@ -700,7 +828,10 @@ export class CampaignsService implements OnModuleInit {
               : 'campaign_lead.restored',
         targetType: 'campaign_lead',
         targetId: row.id,
-        payload: { campaign_id: c.id },
+        payload: {
+          campaign_id: c.id,
+          ...(countedFailure && { counted_failure: row.failureCode, failed_at: row.updatedAt.toISOString() }),
+        },
       });
       return {
         id: updated.id,
@@ -776,51 +907,22 @@ export class CampaignsService implements OnModuleInit {
             })
           ).get(lead.id);
           if (code) throw new AppError(409, `LEAD_${code}`, `Lead não pode ser contatado agora (${code}).`);
-          if (!(await hasValidPermission(tx, actor.organizationId, lead.id, c.channel))) {
-            const p = await tx.contactPermission.create({
-              data: {
-                organizationId: actor.organizationId,
-                leadId: lead.id,
-                channel: c.channel,
-                normalizedContact: lead.company.normalizedPhone!,
-                legalBasis: 'LEGITIMATE_INTEREST',
-                evidence:
-                  `Campanha "${c.name}" (${c.id}): ${b.legal_basis.justification}. Opção de sair na mensagem.`.slice(
-                    0,
-                    2000,
-                  ),
-                evidenceType: 'CAMPAIGN_B2B_LEGITIMATE_INTEREST',
-                recordedByUserId: actor.userId,
-              },
-            });
-            await this.audit.record(tx, {
-              organizationId: actor.organizationId,
-              actorUserId: actor.userId,
-              action: 'contact_permission.granted',
-              targetType: 'contact_permission',
-              targetId: p.id,
-              payload: { lead_id: lead.id, channel: c.channel, legal_basis: 'LEGITIMATE_INTEREST', campaign_id: c.id },
-            });
-          }
-          // FSM: NEW → RESEARCHED → QUALIFIED (exige score) → CONTACT_ALLOWED (exige permissão), como o aprovador.
-          const path: LeadStatus[] = ['RESEARCHED', 'QUALIFIED', 'CONTACT_ALLOWED'];
-          const user = { kind: 'USER' as const, role: actor.role, userId: actor.userId };
-          for (const to of path.slice(Math.max(0, path.indexOf(lead.status) + 1))) {
-            await this.leads.transition(
-              {
-                organizationId: actor.organizationId,
-                leadId: lead.id,
-                to,
-                actor: user,
-                reason: `aprovado na campanha ${c.name}`,
-              },
-              tx,
-            );
-          }
-          await tx.campaignLead.update({
-            where: { id: row.id },
+          await this.leads.grantLegitimateInterest(tx, actor, {
+            leadId: lead.id,
+            channel: c.channel,
+            contact: lead.company.normalizedPhone!,
+            evidence: `Campanha "${c.name}" (${c.id}): ${b.legal_basis.justification}. Opção de sair na mensagem.`,
+            evidenceType: 'CAMPAIGN_B2B_LEGITIMATE_INTEREST',
+            reason: `aprovado na campanha ${c.name}`,
+            auditPayload: { campaign_id: c.id },
+          });
+          // Aprova exatamente o texto validado: edição concorrente (mesmo DRAFTED) muda o texto e aborta aqui.
+          const { count } = await tx.campaignLead.updateMany({
+            where: { id: row.id, status: 'DRAFTED', editedText: row.editedText, draftText: row.draftText },
             data: { status: 'APPROVED', approvedAt: now, approvedByUserId: actor.userId, failureCode: null },
           });
+          if (count !== 1)
+            throw new AppError(409, 'CAMPAIGN_LEAD_CHANGED', 'O texto mudou enquanto você aprovava: confira de novo.');
           await this.audit.record(tx, {
             organizationId: actor.organizationId,
             actorUserId: actor.userId,
@@ -961,11 +1063,14 @@ export class CampaignsService implements OnModuleInit {
       throw new AppError(409, 'CAMPAIGN_NOT_SCHEDULED', 'Agende a campanha antes de enviar.');
     if (c.pausedAt) throw new AppError(409, 'CAMPAIGN_PAUSED', 'Campanha pausada.');
     const org = await this.db.organization.findUniqueOrThrow({ where: { id: actor.organizationId } });
-    const sentToday = await this.db.campaignLead.count({
-      where: { campaignId: c.id, status: 'SENT', sentAt: { gte: startOfLocalDay(now, org.timezone) } },
-    });
-    if (sentToday >= c.dailyCap) throw new AppError(409, 'DAILY_CAP_REACHED', `Teto diário de ${c.dailyCap} atingido.`);
     await this.db.$transaction(async (tx) => {
+      // Trava a campanha: duas marcações simultâneas não passam juntas pelo teto.
+      await tx.$queryRaw`SELECT id FROM crm.campaigns WHERE id = ${c.id}::uuid FOR UPDATE`;
+      const sentToday = await tx.campaignLead.count({
+        where: { campaignId: c.id, status: 'SENT', sentAt: { gte: startOfLocalDay(now, org.timezone) } },
+      });
+      if (sentToday >= c.dailyCap)
+        throw new AppError(409, 'DAILY_CAP_REACHED', `Teto diário de ${c.dailyCap} atingido.`);
       const row = await tx.campaignLead.findFirst({
         where: { id: rowId, campaignId: c.id, organizationId: actor.organizationId },
         include: { lead: { include: { company: true, importedFromRun: { select: { segment: true, city: true } } } } },
@@ -981,10 +1086,11 @@ export class CampaignsService implements OnModuleInit {
         })
       ).get(row.leadId);
       if (code) throw new AppError(409, `LEAD_${code}`, `Lead não pode ser contatado agora (${code}).`);
-      await tx.campaignLead.update({
-        where: { id: row.id },
+      const { count } = await tx.campaignLead.updateMany({
+        where: { id: row.id, status: 'APPROVED', failureCode: null },
         data: { status: 'SENT', sentAt: now, sentManually: true },
       });
+      if (count !== 1) throw new AppError(409, 'CAMPAIGN_LEAD_NOT_APPROVED', 'O item mudou: recarregue.');
       await this.leads.systemAdvance(
         tx,
         actor.organizationId,
@@ -1036,7 +1142,8 @@ export class CampaignsService implements OnModuleInit {
     const sent: string[] = [];
     for (const orgId of new Set(campaigns.map((c) => c.organizationId))) {
       const lockKey = `campaign:send-lock:${orgId}`;
-      if ((await this.redis.set(lockKey, '1', 'EX', SEND_LOCK_S, 'NX')) !== 'OK') continue;
+      const token = randomUUID();
+      if ((await this.redis.set(lockKey, token, 'EX', SEND_LOCK_S, 'NX')) !== 'OK') continue;
       try {
         for (const c of campaigns.filter((x) => x.organizationId === orgId)) {
           const r = await this.trySend(c, c.organization.timezone, now);
@@ -1045,8 +1152,11 @@ export class CampaignsService implements OnModuleInit {
             break;
           }
         }
+      } catch (err) {
+        // Uma organização com problema (ex.: fuso inválido gravado antes da validação) não para as outras.
+        logger.event('error', 'campaign_tick_org_failed', { organizationId: orgId, error: err as Error });
       } finally {
-        await this.redis.del(lockKey).catch(() => undefined);
+        await this.redis.eval(RELEASE_LOCK, 1, lockKey, token).catch(() => undefined);
       }
     }
     return sent;
@@ -1055,7 +1165,7 @@ export class CampaignsService implements OnModuleInit {
   private async trySend(c: Campaign, tz: string, now: Date): Promise<string | null> {
     const dayStart = startOfLocalDay(now, tz);
     const since = c.resumedAt && c.resumedAt > dayStart ? c.resumedAt : dayStart;
-    const [sentToday, lastOrg, failed, optOuts] = await Promise.all([
+    const [sentToday, lastOrg, failed, optOuts, followups, restored] = await Promise.all([
       this.db.campaignLead.findMany({
         where: { campaignId: c.id, status: 'SENT', sentAt: { gte: dayStart } },
         select: { sentAt: true },
@@ -1072,16 +1182,33 @@ export class CampaignsService implements OnModuleInit {
       this.db.campaignLead.count({
         where: { campaignId: c.id, status: 'SENT', sentAt: { gte: since }, lead: { status: 'OPTED_OUT' } },
       }),
+      // Follow-ups contam no teto do dia e no intervalo (mesmo número; módulo followups).
+      followupSends(this.db, c.organizationId, c.id, dayStart),
+      // Falhas contadas que o dono restaurou (patchLead): continuam no contador do período em que falharam.
+      this.db.auditLog.findMany({
+        where: {
+          organizationId: c.organizationId,
+          targetType: 'campaign_lead',
+          action: { in: ['campaign_lead.restored', 'campaign_lead.edited'] },
+          createdAt: { gte: since },
+          payload: { path: ['campaign_id'], equals: c.id },
+        },
+        select: { payload: true },
+      }),
     ]);
+    const restoredFailures = restored.filter((a) => {
+      const p = a.payload as { counted_failure?: string; failed_at?: string };
+      return Boolean(p.counted_failure && p.failed_at && new Date(p.failed_at) >= since);
+    }).length;
     const plan = planSend({
       now,
       tz,
       windows: c.sendWindows as unknown as SendWindow[],
       dailyCap: c.dailyCap,
       minIntervalSeconds: c.minIntervalSeconds,
-      sentTodayAt: sentToday.map((s) => s.sentAt!),
-      lastOrgSendAt: lastOrg?.sentAt ?? null,
-      failuresToday: failed.filter((f) => isCountedFailure(f.failureCode)).length + optOuts,
+      sentTodayAt: [...sentToday.map((s) => s.sentAt!), ...followups.todayAt],
+      lastOrgSendAt: latest(lastOrg?.sentAt ?? null, followups.lastOrgAt),
+      failuresToday: failed.filter((f) => isCountedFailure(f.failureCode)).length + optOuts + restoredFailures,
       maxDailyFailures: c.maxDailyFailures,
     });
     if (plan.action === 'PAUSE') {
@@ -1112,7 +1239,10 @@ export class CampaignsService implements OnModuleInit {
       data: { failureCode: 'SENDING' },
     });
     if (claimed.count === 0) return null;
-    return this.sendOne(c, next, now);
+    // Relido depois do claim: sai o texto aprovado agora (pode ter sido editado e reaprovado no meio-tempo).
+    const row = await this.db.campaignLead.findUniqueOrThrow({ where: { id: next.id } });
+    if (row.status !== 'APPROVED' || row.failureCode !== 'SENDING') return null;
+    return this.sendOne(c, row, now);
   }
 
   private async sendOne(c: Campaign, row: CampaignLead, now: Date): Promise<string | null> {
@@ -1167,7 +1297,19 @@ export class CampaignsService implements OnModuleInit {
       return row.id;
     } catch (err) {
       const errCode = err instanceof AppError ? err.code : 'SEND_ERROR';
-      await finish({ status: 'FAILED', failureCode: errCode }, 'campaign_lead.send_failed', { code: errCode });
+      // Bloqueio da política (ex.: conversa pausada entre a revalidação e o envio): pulo, não conta para a pausa.
+      const skip = policySkipCode(errCode);
+      if (err instanceof AppError && skip) {
+        await finish({ status: 'FAILED', failureCode: skip }, 'campaign_lead.skipped', { code: errCode });
+        return null;
+      }
+      // Resultado desconhecido: guarda a mensagem para a reconciliação/revisão fechar o item depois.
+      const messageId = err instanceof AppError ? err.details?.find((d) => d.message_id)?.message_id : undefined;
+      await finish(
+        { status: 'FAILED', failureCode: errCode, ...(typeof messageId === 'string' ? { messageId } : {}) },
+        'campaign_lead.send_failed',
+        { code: errCode },
+      );
       logger.event('warn', 'campaign_send_failed', { campaignId: c.id, campaignLeadId: row.id, code: errCode });
       if (errCode === 'CHANNEL_NOT_CONNECTED') await this.autoPause(c, 'WHATSAPP_DISCONNECTED');
       return null;

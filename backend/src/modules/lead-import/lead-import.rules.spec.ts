@@ -18,6 +18,7 @@ describe('normalizeImportPhone (E.164 BR, regra da prospecção)', () => {
     ['0 11 98765-4321', '+5511987654321'], // 0 de tronco
     ['0055 11 98765-4321', '+5511987654321'],
     ['(11) 98765-4321 / (11) 3000-0002', '+5511987654321'], // só o primeiro
+    ['(55) 99123-4567', '+5555991234567'], // DDD 55 (RS) não é DDI
   ])('%s → %s', (raw, e164) => expect(normalizeImportPhone(raw)).toBe(e164));
 
   it('curto demais → null', () => expect(normalizeImportPhone('(11) 1234')).toBeNull());

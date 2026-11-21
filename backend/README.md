@@ -44,16 +44,17 @@ Da raiz do repositório (o `package.json` da raiz só tem atalhos; lista complet
 
 ## Scripts
 
-| Script                              | O que faz                                                                                                              |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `dev`                               | `nest start --watch` lendo `../.env`                                                                                   |
-| `build`                             | `tsc` → `dist/main.js` (API) e `dist/worker.js` (filas + outbox)                                                       |
-| `start` / `start:worker`            | `node dist/main.js` / `node dist/worker.js`                                                                            |
-| `db:generate`                       | gera o cliente Prisma em `database/` (usado pelo Dockerfile)                                                           |
-| `lint`, `typecheck`, `format:check` | ESLint flat + typescript-eslint, `tsc --noEmit`, Prettier                                                              |
-| `test`                              | unitários (FSMs, motor de decisão, política, assinatura do gateway, espelho dos schemas)                               |
-| `test:int`                          | integração contra Postgres/Redis descartáveis (ver abaixo)                                                             |
-| `seed:comercial`                    | dev: carga do material comercial (`docs/comercial/`) na organização do `DEV_OWNER_EMAIL` (ver "Documentos comerciais") |
+| Script                              | O que faz                                                                                                                                             |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dev`                               | `nest start --watch` lendo `../.env`                                                                                                                  |
+| `build`                             | `tsc` → `dist/main.js` (API) e `dist/worker.js` (filas + outbox)                                                                                      |
+| `start` / `start:worker`            | `node dist/main.js` / `node dist/worker.js`                                                                                                           |
+| `db:generate`                       | gera o cliente Prisma em `database/` (usado pelo Dockerfile)                                                                                          |
+| `lint`, `typecheck`, `format:check` | ESLint flat + typescript-eslint, `tsc --noEmit`, Prettier                                                                                             |
+| `test`                              | unitários (FSMs, motor de decisão, política, assinatura do gateway, espelho dos schemas)                                                              |
+| `test:int`                          | integração contra Postgres/Redis descartáveis (ver abaixo)                                                                                            |
+| `seed:comercial`                    | dev: carga do material comercial (`docs/comercial/`) na organização do `DEV_OWNER_EMAIL` (ver "Documentos comerciais")                                |
+| `repair:phones`                     | dev: repara telefones gravados com o erro do DDD 55 (empresas, conversas; supressões copiadas para o número certo); idempotente, imprime só contagens |
 
 ```bash
 docker run --rm -d --name fareja-be-it-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55433:5432 postgres:17.12-alpine

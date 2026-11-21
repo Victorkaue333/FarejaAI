@@ -254,7 +254,7 @@ describe('jornada comercial completa (Fase 1.3, item 7)', () => {
   it('3. importa o lead da busca', async () => {
     const res = await sales.post(`/v1/prospecting/searches/${s.runId}/import`, { place_ids: [BOA_MASSA] }, key());
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ created: 1, duplicates: 0 });
+    expect(res.body).toMatchObject({ created: 1, duplicates: 0 });
     const lead = await db.lead.findFirstOrThrow({
       where: { organizationId: A.org.id, company: { placeId: BOA_MASSA } },
     });
@@ -285,7 +285,7 @@ describe('jornada comercial completa (Fase 1.3, item 7)', () => {
       duplicate_of_lead_id: s.leadId,
     });
     const again = await sales.post(`/v1/prospecting/searches/${r2}/import`, { place_ids: [BOA_MASSA] }, key());
-    expect(again.body).toEqual({ created: 0, duplicates: 1 });
+    expect(again.body).toMatchObject({ created: 0, duplicates: 1 });
     expect(await db.company.count({ where: { organizationId: A.org.id, placeId: BOA_MASSA } })).toBe(1);
     expect(await db.lead.count({ where: { organizationId: A.org.id, company: { placeId: BOA_MASSA } } })).toBe(1);
     expect(await db.lead.count({ where: { organizationId: A.org.id, company: { placeId: PAO_QUENTE } } })).toBe(0);
@@ -415,11 +415,15 @@ describe('jornada comercial completa (Fase 1.3, item 7)', () => {
   });
 
   it('10. oportunidade + proposta registradas pela API', async () => {
-    const opp = await sales.post('/v1/opportunities', {
-      lead_id: s.leadId,
-      title: 'Site institucional',
-      expected_value: 2500,
-    });
+    const opp = await sales.post(
+      '/v1/opportunities',
+      {
+        lead_id: s.leadId,
+        title: 'Site institucional',
+        expected_value: 2500,
+      },
+      key(),
+    );
     expect(opp.status).toBe(201);
     expect(opp.body).toMatchObject({ stage: 'INTERESTED', lead_id: s.leadId, currency: 'BRL', closed_at: null });
     s.opportunityId = opp.body.id;

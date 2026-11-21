@@ -6,12 +6,14 @@ import { zp } from '../../common/http';
 import { PRISMA, type Db } from '../../infra/infra.module';
 import { AuditService } from '../audit/audit.module';
 import { type Actor, AllowNoOrg, type AuthContext, CurrentActor, CurrentAuth, MinRole } from '../auth/auth.decorators';
+import { isValidTimeZone } from '../campaigns/campaign-rules';
 import { ensureDefaultTemplates } from '../studio/default-templates';
 
 const CreateOrgBody = z.object({
   name: z.string().trim().min(2).max(120),
   commercial_name: z.string().trim().max(120).optional(),
-  timezone: z.string().max(64).optional(),
+  // Fuso IANA: valor que o Intl não aceita derrubaria o painel e o envio da campanha (localClock).
+  timezone: z.string().max(64).refine(isValidTimeZone, 'fuso IANA inválido (ex.: America/Sao_Paulo)').optional(),
 });
 /** Só o site: nome comercial e apresentação vivem no contexto do agente (agent-config, etapa organization). */
 const UpdateOrgBody = z.strictObject({
