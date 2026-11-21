@@ -309,6 +309,7 @@ class ProviderCheck(BaseModel):
     embed_model_available: bool | None = None
     models: list[str]
     latency_ms: int | None = None
+    prompt_template: Literal["legacy", "universal"] | None = None  # PROMPT_TEMPLATE em uso
 
 
 # --- Primeira mensagem de campanha (FR-CAMP-002): só rascunho, um humano aprova ---

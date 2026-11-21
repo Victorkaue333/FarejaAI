@@ -1,28 +1,19 @@
 'use client';
 
 import { useState } from 'react';
-import {
-  CheckCircle2,
-  CornerDownRight,
-  FileText,
-  ListChecks,
-  Route,
-  ShieldAlert,
-  ShieldCheck,
-  type LucideIcon,
-} from 'lucide-react';
+import { FileText, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { TextSkeleton } from '@/components/app/loading';
 import { SectionCard } from '@/components/app/section-card';
-import { QueryState } from '@/components/app/states';
+import { EmptyState, QueryState } from '@/components/app/states';
 import { Pill } from '@/components/app/status-badge';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { usePlaybook } from '@/features/agente/hooks/use-agente';
-import type { Playbook } from '@/features/agente/mocks/agente';
+import { useKnowledgeDocuments } from '@/features/agente/hooks/use-agente';
+import { latestVersions } from '@/features/agente/lib/knowledge-summary';
 import type { GuardrailFlag } from '@/lib/api/contracts';
 import { isMock } from '@/lib/env';
+import { formatRelative } from '@/lib/format';
 import { guardrailLabel } from '@/lib/labels';
-import { cn } from '@/lib/utils';
 import { UploadDialog } from './knowledge';
-import { FictitiousNote } from './shared';
+import { FictitiousNote, indexStatusStyle } from './shared';
 
 const guardrailHelp: Record<GuardrailFlag, string> = {
   PRICE_NOT_IN_CATALOG: 'Valor que não está no catálogo autorizado segura a resposta para revisão.',
@@ -39,7 +30,7 @@ function Guardrails() {
   return (
     <SectionCard
       title="Limites do agente"
-      description="A IA nunca inventa preço, prazo ou portfólio (FR-AI-003)"
+      description="A IA nunca inventa preço, prazo ou portfólio"
       icon={ShieldCheck}
     >
       <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -63,63 +54,22 @@ function Guardrails() {
   );
 }
 
-function CheckList({ items, icon: Icon }: { items: string[]; icon: LucideIcon }) {
-  if (!items.length)
-    return <p className="text-sm text-muted-foreground">Nenhum item nesta parte do playbook.</p>;
-  return (
-    <ul className="flex flex-col gap-2">
-      {items.map((item) => (
-        <li key={item} className="flex items-start gap-2 text-sm">
-          <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          {item}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function Objections({ items }: { items: Playbook['objections'] }) {
-  return (
-    <ul className="grid grid-cols-1 gap-3 @xl:grid-cols-2">
-      {items.map((o) => (
-        <li key={o.objection} className="flex flex-col gap-2 text-sm">
-          <p className="font-medium">“{o.objection}”</p>
-          <p className="flex items-start gap-2 rounded-lg border border-dashed border-border-strong bg-subtle px-3 py-2">
-            <CornerDownRight className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <span>
-              <span className="sr-only">Resposta sugerida: </span>“{o.reply}”
-            </span>
-          </p>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-const parts = [
-  { value: 'rules', label: 'Regras de venda' },
-  { value: 'objections', label: 'Tratamento de objeções' },
-  { value: 'approach', label: 'Abordagem' },
-  { value: 'qualification', label: 'Qualificação' },
-] as const;
-
 /** Aba ativa preenchida: texto carbono sobre turquesa (4,96:1); branco reprovaria. */
 export const activeTabClass =
   'data-[state=active]:border-transparent data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-primary dark:data-[state=active]:text-primary-foreground';
 
 /**
- * Playbook comercial. O conteúdo estruturado não tem rota no contrato (cai em "Ainda não
- * disponível" no modo API); "Atualizar playbook" envia nova versão do documento PLAYBOOK.
+ * Playbook comercial: os documentos PLAYBOOK da base de conhecimento (a IA usa o texto indexado).
+ * "Atualizar playbook" envia nova versão do documento.
  */
 export function PlaybookCard() {
-  const playbook = usePlaybook();
+  const docs = useKnowledgeDocuments();
   const [announcement, setAnnouncement] = useState('');
   return (
     <SectionCard
       title="Playbook comercial"
-      description="Regras, abordagem e tratamento de objeções do agente"
+      description="Regras, abordagem e tratamento de objeções que o agente consulta"
       icon={FileText}
-      className="@container"
     >
       <div className="mb-4 flex flex-col gap-1">
         <UploadDialog
@@ -132,40 +82,41 @@ export function PlaybookCard() {
           {announcement}
         </p>
       </div>
-      <QueryState query={playbook}>
+      <QueryState
+        query={docs}
+        loading={<TextSkeleton lines={3} />}
+        isEmpty={(d) => !d.some((doc) => doc.kind === 'PLAYBOOK')}
+        empty={
+          <EmptyState
+            title="Nenhum playbook enviado"
+            description="Envie o playbook em texto: a IA cita trechos dele nas sugestões."
+          />
+        }
+      >
         {(data) => (
-          <div className="flex flex-col gap-4">
-            <Tabs defaultValue="rules" className="gap-4">
-              <div className="-mx-1 max-w-full overflow-x-auto px-1 pb-1">
-                <TabsList
-                  aria-label="Partes do playbook"
-                  className="flex-wrap justify-start border border-border bg-card group-data-[orientation=horizontal]/tabs:h-auto"
-                >
-                  {parts.map(({ value, label }) => (
-                    <TabsTrigger
-                      key={value}
-                      value={value}
-                      className={cn('flex-none px-3 py-1.5', activeTabClass)}
+          <div className="flex flex-col gap-3">
+            <ul className="divide-y divide-border rounded-lg border border-border">
+              {latestVersions(data)
+                .filter((d) => d.kind === 'PLAYBOOK')
+                .map((d) => {
+                  const [tone, icon, label] = indexStatusStyle[d.index_status];
+                  return (
+                    <li
+                      key={d.id}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm"
                     >
-                      {label}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </div>
-              <TabsContent value="rules">
-                <CheckList items={data.rules} icon={CheckCircle2} />
-              </TabsContent>
-              <TabsContent value="objections">
-                <h3 className="mb-3 text-sm font-semibold">Exemplos de tratamento de objeções</h3>
-                <Objections items={data.objections} />
-              </TabsContent>
-              <TabsContent value="approach">
-                <CheckList items={data.approach} icon={Route} />
-              </TabsContent>
-              <TabsContent value="qualification">
-                <CheckList items={data.qualification} icon={ListChecks} />
-              </TabsContent>
-            </Tabs>
+                      <span className="min-w-0 flex-1 font-medium">{d.title}</span>
+                      <span className="tabular text-muted-foreground">
+                        v{d.version} ·{' '}
+                        <time dateTime={d.updated_at}>{formatRelative(d.updated_at)}</time>
+                      </span>
+                      <Pill tone={tone} icon={icon}>
+                        {label}
+                      </Pill>
+                    </li>
+                  );
+                })}
+            </ul>
             {isMock() && <FictitiousNote>Conteúdo fictício — modo demonstração</FictitiousNote>}
           </div>
         )}

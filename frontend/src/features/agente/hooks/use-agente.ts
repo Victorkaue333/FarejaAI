@@ -3,24 +3,23 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '@/features/auth/hooks/use-session';
 import type { Role } from '@/lib/api/provisional';
+import { settingsKeys } from '@/features/configuracoes/hooks/use-configuracoes';
 import {
   getAiStatus,
-  getEvaluationTrend,
-  getPlaybook,
   listKnowledgeDocuments,
   listSimulationScenarios,
+  runRegression,
   runSimulation,
   testAiProvider,
   uploadKnowledgeDocument,
 } from '../api/agente';
+import { restoreVersion, simulateAndActivate, type ActivationStage } from '../api/activation';
 import { permissionHint } from '../lib/permissions';
 
 export const agenteKeys = {
   status: ['agente', 'status'] as const,
   documents: ['agente', 'documents'] as const,
   scenarios: ['agente', 'scenarios'] as const,
-  trend: ['agente', 'trend'] as const,
-  playbook: ['agente', 'playbook'] as const,
 };
 
 export const useAiStatus = () => useQuery({ queryKey: agenteKeys.status, queryFn: getAiStatus });
@@ -32,11 +31,15 @@ export const useKnowledgeDocuments = () =>
     refetchInterval: (q) =>
       q.state.data?.some((d) => d.index_status === 'PENDING') ? 5_000 : false,
   });
-export const useSimulationScenarios = () =>
-  useQuery({ queryKey: agenteKeys.scenarios, queryFn: listSimulationScenarios });
-export const useEvaluationTrend = () =>
-  useQuery({ queryKey: agenteKeys.trend, queryFn: getEvaluationTrend });
-export const usePlaybook = () => useQuery({ queryKey: agenteKeys.playbook, queryFn: getPlaybook });
+/** `watchUntil` (epoch ms): execução enfileirada há pouco; relê a cada 5 s até esse instante. */
+export const useSimulationScenarios = (watchUntil = 0) =>
+  useQuery({
+    queryKey: agenteKeys.scenarios,
+    queryFn: listSimulationScenarios,
+    refetchInterval: () => (Date.now() < watchUntil ? 5_000 : false),
+  });
+
+export const useRunRegression = () => useMutation({ mutationFn: runRegression });
 
 export function useTestAiProvider() {
   const queryClient = useQueryClient();
@@ -55,6 +58,28 @@ export function useUploadKnowledgeDocument() {
 }
 
 export const useRunSimulation = () => useMutation({ mutationFn: runSimulation });
+
+/** Simular e ativar o rascunho do agente; ao fim relê a config, o status e os cenários. */
+export function useSimulateAndActivate(onStage: (stage: ActivationStage) => void) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (draft: { config_version: number }) => simulateAndActivate(draft, onStage),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: settingsKeys.agent });
+      void queryClient.invalidateQueries({ queryKey: agenteKeys.scenarios });
+    },
+  });
+}
+
+export function useRestoreVersion() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { version: number; draftRevision: number | undefined }) =>
+      restoreVersion(v.version, v.draftRevision),
+    // Espera a releitura: a tela remonta os formulários com o conteúdo restaurado logo depois.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: settingsKeys.agent }),
+  });
+}
 
 /** Papel mínimo para uma ação: `hint` explica por que está bloqueada (null = liberada). */
 export function usePermission(min: Role) {

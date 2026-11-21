@@ -9,7 +9,6 @@ import { Pill } from '@/components/app/status-badge';
 import { Button } from '@/components/ui/button';
 import {
   useAiStatus,
-  useEvaluationTrend,
   useKnowledgeDocuments,
   usePermission,
   useSimulationScenarios,
@@ -29,15 +28,15 @@ import { PlaybookCard } from './playbook';
 import {
   FictitiousNote,
   PermissionNote,
-  Unavailable,
   engineStyle,
   indexStatusStyle,
   indexStyle,
   knowledgeKindLabel,
   ollamaStyle,
+  promptTemplateLabel,
   scenarioResultStyle,
 } from './shared';
-import { ConversationLab, EvaluationTrendChart, trendLoading } from './simulations';
+import { ConversationLab } from './simulations';
 
 export type AgenteTab = 'overview' | 'models' | 'knowledge' | 'playbook' | 'simulations';
 
@@ -91,7 +90,7 @@ function TestConnection() {
 
 const grid = 'grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4';
 
-/** Somente o que GET /v1/ai/status devolve: a latência não vem na resposta. */
+/** Somente o que GET /v1/ai/status devolve (latência = média real das execuções da organização). */
 export function AiStatusCards({ onNavigate }: { onNavigate: (tab: AgenteTab) => void }) {
   const status = useAiStatus();
   return (
@@ -125,6 +124,14 @@ export function AiStatusCards({ onNavigate }: { onNavigate: (tab: AgenteTab) => 
                   {data.model ?? 'Não informado'}
                 </p>
                 <p className="text-sm text-muted-foreground">Configurado em OLLAMA_MODEL.</p>
+                <p className="text-sm">
+                  Prompt:{' '}
+                  <span className="font-medium">
+                    {data.prompt_template
+                      ? promptTemplateLabel[data.prompt_template]
+                      : 'desconhecido'}
+                  </span>
+                </p>
                 <Button
                   variant="link"
                   size="sm"
@@ -135,7 +142,20 @@ export function AiStatusCards({ onNavigate }: { onNavigate: (tab: AgenteTab) => 
                 </Button>
               </StatusCard>
               <StatusCard title="Latência média">
-                <Unavailable reason="O status do AI Engine ainda não informa tempo de resposta." />
+                {data.avg_latency_ms != null ? (
+                  <>
+                    <p className="tabular font-heading text-xl font-medium">
+                      {formatNumber(Math.round(data.avg_latency_ms / 100) / 10)} s
+                    </p>
+                    <p className="text-sm text-muted-foreground">
+                      Média de {formatNumber(data.latency_runs ?? 0)} execuções nos últimos 7 dias
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Nenhuma execução da IA nos últimos 7 dias.
+                  </p>
+                )}
               </StatusCard>
               <StatusCard title="Embedding">
                 <p className="font-mono text-base font-medium break-all">
@@ -321,37 +341,19 @@ function RegressionMetric() {
 }
 
 function AgentPerformance({ onNavigate }: { onNavigate: (tab: AgenteTab) => void }) {
-  const trend = useEvaluationTrend();
   return (
     <SectionCard
       title="Desempenho do agente"
-      description="Qualidade nas simulações (últimos 7 dias)"
+      description="Último resultado dos cenários de regressão"
       icon={BarChart3}
-      className="@container"
       action={
         <Button variant="ghost" size="sm" onClick={() => onNavigate('simulations')}>
           Abrir<span className="sr-only"> simulações</span> <ArrowRight aria-hidden="true" />
         </Button>
       }
     >
-      <div className="flex flex-col gap-4">
-        <QueryState
-          query={trend}
-          loading={trendLoading}
-          isEmpty={(d) => d.length === 0}
-          empty={<EmptyState title="Sem avaliações no período" />}
-        >
-          {(data) => <EvaluationTrendChart data={data} />}
-        </QueryState>
-        <div className="grid grid-cols-1 gap-3 @lg:grid-cols-3">
-          <RegressionMetric />
-          <SideMetric label="Taxa de resolução">
-            <Unavailable reason="Sem fonte de dados no contrato da API." />
-          </SideMetric>
-          <SideMetric label="Turnos médios">
-            <Unavailable reason="Sem fonte de dados no contrato da API." />
-          </SideMetric>
-        </div>
+      <div className="flex flex-col gap-3">
+        <RegressionMetric />
         {isMock() && <FictitiousNote />}
       </div>
     </SectionCard>

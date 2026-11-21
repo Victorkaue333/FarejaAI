@@ -23,8 +23,10 @@ import {
 } from '@/features/configuracoes/hooks/use-configuracoes';
 import { WebsiteSchema } from '@/features/configuracoes/lib/settings-lib';
 import { describeError } from '@/lib/api/errors';
+import { clearDrafts, useDraft } from '@/lib/hooks/use-draft';
 import {
   canAdmin,
+  DraftNotice,
   describedBy,
   Field,
   ReadOnlyNote,
@@ -35,9 +37,12 @@ import {
   WhereItem,
   WherePanel,
 } from './shared';
+import { AgentActivationCard, AgentSetupCard, saveErrorMessage } from './agente-ativacao';
 
 export function EmpresaSection() {
   const role = useRole();
+  // Restaurar troca o conteúdo do rascunho: remonta os formulários para lerem o novo conteúdo.
+  const [epoch, setEpoch] = useState(0);
   return (
     <SettingsLayout
       aside={
@@ -46,6 +51,12 @@ export function EmpresaSection() {
             <p className="text-sm text-muted-foreground">
               Contexto do agente de IA: como ele apresenta a empresa nas conversas e nos rascunhos
               de campanha. Passam a valer quando o rascunho do agente é ativado
+            </p>
+          </WhereItem>
+          <WhereItem title="Agente, serviços e ativação">
+            <p className="text-sm text-muted-foreground">
+              Nome, tom e serviços que o agente apresenta. Ativar simula antes os cenários críticos
+              (opt-out, pedido de humano, intenção de compra) e não envia nada a ninguém
             </p>
           </WhereItem>
           <WhereItem title="Site">
@@ -59,7 +70,16 @@ export function EmpresaSection() {
     >
       <ReadOnlyNote role={role} />
       <WebsiteCard editable={canAdmin(role)} />
-      <AgentProfileCard role={role} />
+      <AgentProfileCard key={`perfil-${epoch}`} role={role} />
+      <AgentSetupCard key={`agente-${epoch}`} role={role} />
+      <AgentActivationCard
+        role={role}
+        onRestored={() => {
+          // O rascunho mudou de conteúdo: o que estava digitado e não salvo deixa de valer.
+          clearDrafts('empresa:');
+          setEpoch((n) => n + 1);
+        }}
+      />
     </SettingsLayout>
   );
 }
@@ -183,9 +203,17 @@ function AgentProfileForm({
   const client = useQueryClient();
   const base = overview.draft ?? overview.active;
   const profile = base?.config.profile ?? {};
-  const [name, setName] = useState(profile.company_name ?? '');
-  const [about, setAbout] = useState(profile.company_presentation ?? '');
-  const [regions, setRegions] = useState((profile.service_regions ?? []).join('\n'));
+  const initial = {
+    name: profile.company_name ?? '',
+    about: profile.company_presentation ?? '',
+    regions: (profile.service_regions ?? []).join('\n'),
+  };
+  // Sem a revisão na chave: num conflito de revisão o que foi digitado continua na tela.
+  const [values, setValues, draft] = useDraft('empresa:agente-perfil', initial);
+  const { name, about, regions } = values;
+  const setName = (name: string) => setValues((v) => ({ ...v, name }));
+  const setAbout = (about: string) => setValues((v) => ({ ...v, about }));
+  const setRegions = (regions: string) => setValues((v) => ({ ...v, regions }));
   const [error, setError] = useState<string | null>(null);
   const markSaved = useUnsaved('empresa-agente', [name, about, regions]);
 
@@ -225,7 +253,13 @@ function AgentProfileForm({
               ? 'Cada região: até 60 caracteres.'
               : null;
     setError(problem);
-    if (!problem) save.mutate(undefined, { onSuccess: markSaved });
+    if (!problem)
+      save.mutate(undefined, {
+        onSuccess: () => {
+          markSaved();
+          draft.clear();
+        },
+      });
   };
 
   const status = overview.draft
@@ -239,6 +273,14 @@ function AgentProfileForm({
       <p className="text-sm text-muted-foreground">
         Estado: <span className="font-medium text-foreground">{status}</span>
       </p>
+      {draft.restored && editable && (
+        <DraftNotice
+          onDiscard={() => {
+            draft.clear();
+            setValues(initial);
+          }}
+        />
+      )}
       <Field
         id="agent-company"
         label="Nome comercial"
@@ -286,8 +328,8 @@ function AgentProfileForm({
         <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
         <span>
           Estes campos são os mesmos da etapa &quot;Organização&quot; do agente. Salvar grava um
-          rascunho, que só passa a valer para a IA depois de simulado e ativado. A tela de ativação
-          ainda não existe: até lá, a versão ativa continua valendo.{' '}
+          rascunho, que só passa a valer para a IA depois de &quot;Simular e ativar&quot;, logo
+          abaixo. Até lá, a versão ativa continua valendo.{' '}
           <Link
             href="/agente"
             className="inline-flex items-center gap-1 font-medium text-link underline underline-offset-4"
@@ -308,7 +350,7 @@ function AgentProfileForm({
           </Button>
           <SaveStatus
             ok={save.isSuccess ? 'Salvo no rascunho do agente.' : null}
-            error={error ?? (save.isError ? describeError(save.error) : null)}
+            error={error ?? (save.isError ? saveErrorMessage(save.error) : null)}
           />
         </div>
       )}

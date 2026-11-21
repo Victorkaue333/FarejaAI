@@ -148,6 +148,8 @@ export const ProviderCheckZ = z.object({
   embed_model_available: z.boolean().optional(),
   models: z.array(z.string()),
   latency_ms: z.number().int().optional(),
+  /** PROMPT_TEMPLATE do engine; ausente em engine antigo (o backend devolve null). */
+  prompt_template: z.enum(['legacy', 'universal']).optional(),
 });
 export const IndexResultZ = z.object({ indexed: z.number().int(), index_version: z.string() });
 export const SimulationResultZ = z.object({

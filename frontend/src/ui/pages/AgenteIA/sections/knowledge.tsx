@@ -1,7 +1,7 @@
 'use client';
 
 import { useId, useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { BookOpen, FileText, Upload } from 'lucide-react';
 import { AnimatedIcon } from '@/components/app/animated-icon';
@@ -34,6 +34,7 @@ import {
   usePermission,
   useUploadKnowledgeDocument,
 } from '@/features/agente/hooks/use-agente';
+import { useDraftForm } from '@/features/agente/lib/use-draft-form';
 import {
   KNOWLEDGE_KINDS,
   knowledgeDocumentSchema,
@@ -42,7 +43,13 @@ import {
 import { describeError } from '@/lib/api/errors';
 import { isMock } from '@/lib/env';
 import { formatRelative } from '@/lib/format';
-import { FictitiousNote, PermissionNote, indexStatusStyle, knowledgeKindLabel } from './shared';
+import {
+  DraftRestoredNote,
+  FictitiousNote,
+  PermissionNote,
+  indexStatusStyle,
+  knowledgeKindLabel,
+} from './shared';
 
 function FieldError({ id, message }: { id: string; message?: string }) {
   if (!message) return null;
@@ -69,22 +76,23 @@ export function UploadDialog({
   const upload = useUploadKnowledgeDocument();
   const { allowed, hint } = usePermission('admin');
   const hintId = useId();
+  // Texto longo: sobrevive a recarregar e a sessão expirada até o envio dar certo.
+  const draft = useDraftForm<KnowledgeDocumentInput>(`conhecimento:envio:${defaultKind}`, {
+    resolver: zodResolver(knowledgeDocumentSchema),
+    defaultValues: { title: '', kind: defaultKind, content: '' },
+  });
   const {
     register,
     control,
     handleSubmit,
-    reset,
     formState: { errors },
-  } = useForm<KnowledgeDocumentInput>({
-    resolver: zodResolver(knowledgeDocumentSchema),
-    defaultValues: { title: '', kind: defaultKind, content: '' },
-  });
+  } = draft.form;
 
   const onSubmit = handleSubmit((values) =>
     upload.mutate(values, {
       onSuccess: (doc) => {
         onDone(`Documento “${doc.title}” enviado para indexação.`);
-        reset();
+        draft.discard();
         setOpen(false);
       },
     }),
@@ -119,6 +127,11 @@ export function UploadDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+          {draft.restored && (
+            <DraftRestoredNote onDiscard={draft.discard}>
+              Rascunho recuperado: este documento ainda não foi enviado.
+            </DraftRestoredNote>
+          )}
           <div className="flex flex-col gap-2">
             <Label htmlFor="doc-title">Título</Label>
             <Input

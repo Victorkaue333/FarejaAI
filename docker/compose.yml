@@ -99,6 +99,13 @@ services:
       MAPS_SCRAPER_MIN_INTERVAL_MINUTES: ${MAPS_SCRAPER_MIN_INTERVAL_MINUTES:-5}
       MAPS_SCRAPER_BLOCK_COOLDOWN_HOURS: ${MAPS_SCRAPER_BLOCK_COOLDOWN_HOURS:-6}
       MAPS_SCRAPER_NEIGHBORHOOD_MODE: ${MAPS_SCRAPER_NEIGHBORHOOD_MODE:-false}
+      MAPS_SCRAPER_MAX_NEIGHBORHOODS: ${MAPS_SCRAPER_MAX_NEIGHBORHOODS:-8}
+      MAPS_SCRAPER_JOB_TIMEOUT_S: ${MAPS_SCRAPER_JOB_TIMEOUT_S:-600}
+      MAPS_SCRAPER_POLL_MS: ${MAPS_SCRAPER_POLL_MS:-3000}
+      # Opcionais com o mesmo padrão do backend (env.ts). O timeout da IA fica acima de OLLAMA_CHAT_TIMEOUT_S.
+      AI_ENGINE_TIMEOUT_MS: ${AI_ENGINE_TIMEOUT_MS:-150000}
+      AI_CONFIDENCE_THRESHOLD_DEFAULT: ${AI_CONFIDENCE_THRESHOLD_DEFAULT:-0.7}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-168}
     ports:
       - "127.0.0.1:3101:3101"
     networks: [edge, internal]
@@ -174,6 +181,15 @@ services:
       OLLAMA_EMBED_MODEL: ${OLLAMA_EMBED_MODEL:-}
       TXTAI_INDEX_PATH: /data/txtai
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # legacy (padrão) = prompt fixo; universal = template universal@N com o perfil da empresa (agent-config
+      # ativo). Fica legacy até a medição ao vivo do universal. Valor vazio derrubaria o engine: sempre literal.
+      PROMPT_TEMPLATE: ${PROMPT_TEMPLATE:-legacy}
+      LOW_CONFIDENCE_THRESHOLD: ${LOW_CONFIDENCE_THRESHOLD:-0.6}
+      OLLAMA_CHAT_TIMEOUT_S: ${OLLAMA_CHAT_TIMEOUT_S:-120}
+      OLLAMA_EMBED_TIMEOUT_S: ${OLLAMA_EMBED_TIMEOUT_S:-60}
+      OLLAMA_HEALTH_TIMEOUT_S: ${OLLAMA_HEALTH_TIMEOUT_S:-3}
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-8192}
+      INDEX_PLAYBOOKS_ON_STARTUP: ${INDEX_PLAYBOOKS_ON_STARTUP:-true}
     volumes:
       - txtai_indexes:/data/txtai
     # Sem porta publicada. internal: backend/worker chegam por http://ai-engine:8000.

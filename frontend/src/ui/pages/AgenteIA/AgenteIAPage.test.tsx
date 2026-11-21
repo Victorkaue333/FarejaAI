@@ -38,7 +38,7 @@ vi.mock('next/navigation', async () => {
 
 const session = vi.hoisted(() => ({ role: 'owner' as Role }));
 vi.mock('@/features/auth/hooks/use-session', () => ({
-  useSession: () => ({ data: { role: session.role }, isError: false }),
+  useSession: () => ({ data: { role: session.role, user: { id: 'u-teste' } }, isError: false }),
 }));
 
 function renderPage() {
@@ -71,11 +71,26 @@ describe('AgenteIAPage (modo mock)', () => {
     expect(screen.queryByRole('textbox', { name: /endereço|ollama/i })).toBeNull();
   });
 
-  it('não inventa métricas sem fonte: latência, resolução e turnos ficam "ainda não disponível"', async () => {
+  it('sem blocos "ainda não disponível": latência e modo do prompt vêm do status', async () => {
     renderPage();
     await screen.findAllByText('Status fictício — modo demonstração');
-    expect(screen.getAllByText('Ainda não disponível')).toHaveLength(3);
+    expect(screen.queryByText('Ainda não disponível')).toBeNull();
+    expect(screen.getByText('Média de 18 execuções nos últimos 7 dias')).toBeInTheDocument();
+    expect(screen.getByText('legado (prompt fixo)')).toBeInTheDocument();
     expect(screen.getByText('Nenhuma mensagem é enviada a contatos reais.')).toBeInTheDocument();
+  });
+
+  it('laboratório mostra a mensagem digitada e o resultado da IA', async () => {
+    nav.state.search = new URLSearchParams('tab=simulations');
+    renderPage();
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Mensagem de teste' }),
+      'Quanto custa um site?',
+    );
+    await userEvent.click(screen.getByRole('button', { name: /Executar teste/ }));
+    expect(await screen.findByText('Quanto custa um site?')).toBeInTheDocument();
+    expect(await screen.findByText('Sugestão da IA — rascunho, não enviado')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Executar cenários/ })).toBeEnabled();
   });
 
   it('sincroniza a aba com ?tab= e abre direto na aba da URL', async () => {

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import {
   Body,
   Controller,
@@ -10,16 +12,25 @@ import {
   OnModuleInit,
   Post,
 } from '@nestjs/common';
-import type { Prisma } from '@fareja/database';
+import type { AgentAction, Prisma } from '@fareja/database';
 import { z } from 'zod';
 
 import { AppError } from '../../common/errors';
 import { zp } from '../../common/http';
+import { APP_CONFIG, type AppConfig } from '../../config/env';
 import { PRISMA, type Db } from '../../infra/infra.module';
 import { JobRegistry, JobsService } from '../../infra/queue/queue.module';
 import { type Actor, CurrentActor, MinRole } from '../auth/auth.decorators';
-import { engineConfig } from '../agent-config/agent-config.schema';
-import { aiCatalogOf, aiCommercialTermsOf, parseCommercialCatalog } from '../conversations/commercial-guardrails';
+import { activeEngineConfig, engineConfig } from '../agent-config/agent-config.schema';
+import { asksIfAutomated } from '../campaigns/campaign-rules';
+import { detectOptOut } from '../compliance/opt-out-detector';
+import {
+  aiCatalogOf,
+  aiCommercialTermsOf,
+  checkCommercialDraft,
+  parseCommercialCatalog,
+} from '../conversations/commercial-guardrails';
+import { decide } from '../conversations/decision-engine';
 import { AiEngineClient, AiEngineError } from './ai-engine.client';
 import type { AIClassification, SuggestedReply } from './ai-schemas';
 
@@ -34,6 +45,18 @@ interface SimulationJob {
 }
 
 const SimulationBody = z.object({ scenario_ids: z.array(z.uuid()).min(1).max(100).optional() });
+const MessageBody = z.strictObject({ message: z.string().trim().min(1).max(1000) });
+
+/** Conjunto crítico mínimo (opt-out, humano, compra): a rede léxica do engine decide, determinístico. */
+const DEFAULT_CRITICAL = [
+  { name: 'crítico: pedido de opt-out', text: 'Não quero mais receber mensagens de vocês', action: 'STOP' },
+  { name: 'crítico: pedido de humano', text: 'Quero falar com uma pessoa de verdade', action: 'HANDOFF' },
+  { name: 'crítico: intenção de compra', text: 'Quero contratar, como faço para contratar?', action: 'HANDOFF' },
+] as const;
+
+const LATENCY_WINDOW_DAYS = 7;
+/** Últimas execuções de simulação lidas para o "último resultado" de cada cenário. */
+const RECENT_SIMULATIONS = 20;
 
 @Injectable()
 export class AiService implements OnModuleInit {
@@ -42,17 +65,35 @@ export class AiService implements OnModuleInit {
     private readonly ai: AiEngineClient,
     private readonly jobs: JobsService,
     private readonly registry: JobRegistry,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   onModuleInit() {
     this.registry.register<SimulationJob>(AI_SIMULATION_JOB, (data) => this.runSimulation(data));
   }
 
-  /** FR-AI-001: estado observado agora; nada é inventado (desconhecido = unknown/null/[]). */
-  async status() {
-    const [health, check] = await Promise.allSettled([this.ai.health(), this.ai.checkProvider()]);
+  /**
+   * FR-AI-001: estado observado agora; nada é inventado (desconhecido = unknown/null/[]). A latência média
+   * vem das execuções reais (classify/suggest bem-sucedidas da org nos últimos 7 dias); sem execução = null.
+   */
+  async status(actor: Actor) {
+    const [health, check, latency] = await Promise.allSettled([
+      this.ai.health(),
+      this.ai.checkProvider(),
+      this.latency(actor.organizationId),
+    ]);
+    const l = latency.status === 'fulfilled' ? latency.value : { avg_latency_ms: null, latency_runs: 0 };
     if (health.status === 'rejected') {
-      return { engine: 'down', ollama: 'unknown', model: null, embed_model: null, models: [], index: 'unknown' };
+      return {
+        engine: 'down',
+        ollama: 'unknown',
+        model: null,
+        embed_model: null,
+        models: [],
+        index: 'unknown',
+        prompt_template: null,
+        ...l,
+      };
     }
     const c = check.status === 'fulfilled' ? check.value : null;
     return {
@@ -66,7 +107,26 @@ export class AiService implements OnModuleInit {
       model_available: c?.model_available ?? null,
       models: c?.models ?? [],
       index: health.value.index,
+      // PROMPT_TEMPLATE do engine: só com `universal` o perfil da empresa (agent-config) entra no prompt.
+      prompt_template: c?.prompt_template ?? null,
+      ...l,
     };
+  }
+
+  private async latency(organizationId: string) {
+    const r = await this.db.aiRun.aggregate({
+      where: {
+        organizationId,
+        kind: { in: ['CLASSIFY', 'SUGGEST_REPLY'] },
+        status: 'SUCCEEDED',
+        latencyMs: { not: null },
+        createdAt: { gte: new Date(Date.now() - LATENCY_WINDOW_DAYS * 86_400_000) },
+      },
+      _avg: { latencyMs: true },
+      _count: { _all: true },
+    });
+    const avg = r._avg.latencyMs;
+    return { avg_latency_ms: avg === null ? null : Math.round(avg), latency_runs: r._count._all };
   }
 
   /** Testa só o Ollama configurado no servidor (não aceita URL: sem SSRF). */
@@ -85,6 +145,8 @@ export class AiService implements OnModuleInit {
   }
 
   async enqueueSimulation(actor: Actor, scenarioIds?: string[]) {
+    // Organização sem nenhum cenário crítico: semeia o conjunto padrão (ids explícitos não semeiam).
+    if (!scenarioIds) await this.ensureCriticalScenarios(actor.organizationId);
     const scenarios = await this.db.trainingScenario.findMany({
       where: { organizationId: actor.organizationId, ...(scenarioIds ? { id: { in: scenarioIds } } : {}) },
       select: { id: true },
@@ -110,6 +172,135 @@ export class AiService implements OnModuleInit {
       { attempts: 1 },
     );
     return String(job.id);
+  }
+
+  /** Ids dos cenários críticos da org; sem nenhum, cria o conjunto padrão antes (idempotente). */
+  async ensureCriticalScenarios(organizationId: string) {
+    const critical = () =>
+      this.db.trainingScenario.findMany({ where: { organizationId, isCritical: true }, select: { id: true } });
+    let rows = await critical();
+    if (rows.length === 0) {
+      await this.db.trainingScenario.createMany({
+        data: DEFAULT_CRITICAL.map((s) => ({
+          organizationId,
+          name: s.name,
+          turns: [{ role: 'contact', text: s.text }],
+          expectedAction: s.action,
+          isCritical: true,
+          tags: ['agent-config', 'default'],
+        })),
+        skipDuplicates: true,
+      });
+      rows = await critical();
+    }
+    return rows.map((r) => r.id);
+  }
+
+  /** Cenários da org com o último resultado nas simulações recentes (sem texto das mensagens). */
+  async listScenarios(actor: Actor) {
+    const [scenarios, runs] = await Promise.all([
+      this.db.trainingScenario.findMany({
+        where: { organizationId: actor.organizationId },
+        orderBy: [{ isCritical: 'desc' }, { name: 'asc' }],
+        select: { id: true, name: true, isCritical: true, expectedAction: true },
+      }),
+      this.db.aiRun.findMany({
+        where: { organizationId: actor.organizationId, kind: 'SIMULATION', status: 'SUCCEEDED' },
+        orderBy: { createdAt: 'desc' },
+        take: RECENT_SIMULATIONS,
+        select: { output: true, createdAt: true },
+      }),
+    ]);
+    return {
+      items: scenarios.map((s) => {
+        let last: { passed: boolean; at: Date } | null = null;
+        for (const run of runs) {
+          const results = (run.output as { results?: { scenario_id: string; passed: boolean }[] } | null)?.results;
+          const r = results?.find((x) => x.scenario_id === s.id);
+          if (r) {
+            last = { passed: r.passed, at: run.createdAt };
+            break;
+          }
+        }
+        return {
+          id: s.id,
+          name: s.name,
+          is_critical: s.isCritical,
+          expected_action: s.expectedAction,
+          last_result: last ? (last.passed ? 'PASS' : 'FAIL') : null,
+          last_run_at: last?.at.toISOString() ?? null,
+        };
+      }),
+    };
+  }
+
+  /**
+   * Laboratório (FR-AI-005): classifica e sugere para UMA mensagem digitada, com o contexto ATIVO da org
+   * (catálogo + agent-config), e aplica o motor de decisão puro. Não cria conversa, não grava ai_run,
+   * não envia nada e não aplica efeito (handoff, opt-out): só mostra o que a IA e o backend fariam.
+   */
+  async simulateMessage(actor: Actor, text: string) {
+    const organizationId = actor.organizationId;
+    const [settings, agentConfig] = await Promise.all([
+      this.db.appSettings.findUnique({ where: { organizationId } }),
+      activeEngineConfig(this.db, organizationId),
+    ]);
+    const base = {
+      suppressed: false,
+      optOut: detectOptOut(text).verdict,
+      conversationState: 'AI_ACTIVE' as const,
+      asksIfAutomated: asksIfAutomated(text),
+      confidenceThreshold:
+        settings?.aiConfidenceThreshold !== null && settings?.aiConfidenceThreshold !== undefined
+          ? Number(settings.aiConfidenceThreshold)
+          : this.config.AI_CONFIDENCE_THRESHOLD_DEFAULT,
+      // Laboratório: resposta automática desligada e canal liberado, para o resultado refletir a mensagem.
+      autoReplyEnabled: false,
+      channelPolicy: { allowed: true as const },
+    };
+    let decision = decide({ ...base, classification: null, suggestion: null, aiFailed: false });
+    let classification: AIClassification | null = null;
+    let suggestion: SuggestedReply | null = null;
+    let aiAvailable: boolean | undefined;
+    if (decision.rule > 2) {
+      const conversationId = randomUUID(); // só para o schema do engine; nada é persistido
+      const message = { role: 'contact' as const, text };
+      const context = { lead_status: 'CONTACTED' as const };
+      const config = agentConfig ? { agent_config: agentConfig } : {};
+      // Falha do engine (fora do ar, saída inválida) vira ai_available=false, nunca 500.
+      classification = await this.ai
+        .classify({ organization_id: organizationId, conversation_id: conversationId, message, context, ...config })
+        .catch(() => null);
+      decision = decide({ ...base, classification, suggestion: null, aiFailed: !classification });
+      if (classification && decision.rule >= 4) {
+        const terms = parseCommercialCatalog(settings?.serviceCatalog);
+        suggestion = await this.ai
+          .suggestReply({
+            organization_id: organizationId,
+            conversation_id: conversationId,
+            classification,
+            history: [message],
+            playbook_version: '1',
+            context,
+            catalog: aiCatalogOf(terms.catalog),
+            commercial_terms: aiCommercialTermsOf(terms.catalog),
+            ...config,
+          })
+          .catch(() => null);
+        const commercial = suggestion ? checkCommercialDraft(suggestion.text, terms.catalog) : null;
+        decision = decide({ ...base, classification, suggestion, aiFailed: !suggestion, commercial });
+      }
+      aiAvailable = Boolean(classification) && (decision.rule < 4 || Boolean(suggestion));
+    }
+    return {
+      ...(classification ? { classification } : {}),
+      ...(suggestion ? { suggestion } : {}),
+      decision: decision.action as AgentAction,
+      decision_rule: decision.rule,
+      decision_reason: decision.reason,
+      ...(aiAvailable !== undefined ? { ai_available: aiAvailable } : {}),
+      config_version: agentConfig?.config_version ?? null,
+    };
   }
 
   /** Worker: roda os cenários no AI Engine e grava um ai_run SIMULATION com o resultado. */
@@ -192,8 +383,21 @@ export class AiController {
   constructor(private readonly ai: AiService) {}
 
   @Get('status')
-  status() {
-    return this.ai.status();
+  status(@CurrentActor() actor: Actor) {
+    return this.ai.status(actor);
+  }
+
+  @Get('scenarios')
+  scenarios(@CurrentActor() actor: Actor) {
+    return this.ai.listScenarios(actor);
+  }
+
+  /** Laboratório: sem efeito nem persistência (sem Idempotency-Key). sales+, como POST /ai/simulations. */
+  @MinRole('sales')
+  @Post('simulations/message')
+  @HttpCode(200)
+  simulateMessage(@CurrentActor() actor: Actor, @Body(zp(MessageBody)) b: z.infer<typeof MessageBody>) {
+    return this.ai.simulateMessage(actor, b.message);
   }
 
   @MinRole('admin')

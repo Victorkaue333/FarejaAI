@@ -36,7 +36,13 @@ def _check(e: Engine) -> ProviderCheck:
     try:
         models = e.llm.list_models()
     except OllamaUnavailable:
-        return ProviderCheck(reachable=False, model_available=False, model=e.settings.ollama_model, models=[])
+        return ProviderCheck(
+            reachable=False,
+            model_available=False,
+            model=e.settings.ollama_model,
+            models=[],
+            prompt_template=e.settings.prompt_template,
+        )
     return ProviderCheck(
         reachable=True,
         model_available=has_model(models, e.settings.ollama_model),
@@ -44,6 +50,7 @@ def _check(e: Engine) -> ProviderCheck:
         embed_model_available=has_model(models, e.settings.ollama_embed_model),
         models=models,
         latency_ms=int((time.perf_counter() - start) * 1000),
+        prompt_template=e.settings.prompt_template,
     )
 
 

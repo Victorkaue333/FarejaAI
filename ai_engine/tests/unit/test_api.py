@@ -49,7 +49,13 @@ def test_providers_check(client: TestClient, llm: FakeLLM) -> None:
     assert body["models"] == llm.models and body["model"] == "qwen3:8b"
     llm.down = True
     body = client.post("/v1/providers/check", headers=AUTH).json()
-    assert body == {"reachable": False, "model_available": False, "model": "qwen3:8b", "models": []}
+    assert body == {
+        "reachable": False,
+        "model_available": False,
+        "model": "qwen3:8b",
+        "models": [],
+        "prompt_template": "legacy",
+    }
 
 
 def test_request_id_echo_and_problem(client: TestClient) -> None:

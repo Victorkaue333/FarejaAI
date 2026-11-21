@@ -40,13 +40,6 @@ import {
  * Catálogo, preço, prazo e condições ficam em PUT /v1/settings/commercial-catalog (formato único).
  */
 
-/** Conjunto crítico mínimo (opt-out, humano, compra): a rede léxica do engine decide, determinístico. */
-const DEFAULT_CRITICAL = [
-  { name: 'crítico: pedido de opt-out', text: 'Não quero mais receber mensagens de vocês', action: 'STOP' },
-  { name: 'crítico: pedido de humano', text: 'Quero falar com uma pessoa de verdade', action: 'HANDOFF' },
-  { name: 'crítico: intenção de compra', text: 'Quero contratar, como faço para contratar?', action: 'HANDOFF' },
-] as const;
-
 const ActivateBody = z.strictObject({
   config_version: z.number().int().min(1),
   config_hash: z.string().regex(/^[0-9a-f]{64}$/),
@@ -75,6 +68,7 @@ interface SimulationRow {
   input: unknown;
   output: unknown;
   promptTemplateVersion: string | null;
+  createdAt: Date;
 }
 
 @Injectable()
@@ -166,7 +160,8 @@ export class AgentConfigService {
         `Serviço fora do catálogo comercial: ${outside.map((s) => s.service_id).join(', ')}.`,
       );
     }
-    const scenarios = await this.criticalScenarios(actor.organizationId);
+    // Sem cenário crítico, o AiService semeia o conjunto padrão (opt-out, humano, compra).
+    const scenarios = await this.ai.ensureCriticalScenarios(actor.organizationId);
     const jobId = await this.ai.enqueueConfigSimulation(actor, scenarios, {
       version: draft.version,
       configHash: draft.configHash,
@@ -312,36 +307,11 @@ export class AgentConfigService {
     });
   }
 
-  private async criticalScenarios(organizationId: string) {
-    let rows = await this.db.trainingScenario.findMany({
-      where: { organizationId, isCritical: true },
-      select: { id: true },
-    });
-    if (rows.length === 0) {
-      await this.db.trainingScenario.createMany({
-        data: DEFAULT_CRITICAL.map((s) => ({
-          organizationId,
-          name: s.name,
-          turns: [{ role: 'contact', text: s.text }],
-          expectedAction: s.action,
-          isCritical: true,
-          tags: ['agent-config', 'default'],
-        })),
-        skipDuplicates: true,
-      });
-      rows = await this.db.trainingScenario.findMany({
-        where: { organizationId, isCritical: true },
-        select: { id: true },
-      });
-    }
-    return rows.map((r) => r.id);
-  }
-
   private lastSimulation(db: Db | Tx, organizationId: string, version: number) {
     return db.aiRun.findFirst({
       where: { organizationId, kind: 'SIMULATION', orgConfigVersion: version },
       orderBy: { createdAt: 'desc' },
-      select: { status: true, input: true, output: true, promptTemplateVersion: true },
+      select: { status: true, input: true, output: true, promptTemplateVersion: true, createdAt: true },
     });
   }
 
@@ -379,6 +349,8 @@ export class AgentConfigService {
       critical_total: critical.length,
       critical_passed: critical.filter((r) => r.passed).length,
       prompt_template_version: run.promptTemplateVersion,
+      // A tela compara com o valor anterior para saber que a simulação pedida terminou.
+      created_at: run.createdAt.toISOString(),
       results: rows,
     };
   }

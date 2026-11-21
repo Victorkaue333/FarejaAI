@@ -2,19 +2,14 @@ import { fetchAll, parseWire, toKnowledgeDocument, wire } from '@/lib/api/adapte
 import { apiFetch } from '@/lib/api/client';
 import type { AiStatus, SuggestionResult } from '@/lib/api/contracts';
 import { mockDelay } from '@/lib/api/mock';
-import { routeNotInContract } from '@/lib/api/pending';
 import type { KnowledgeDocument, SimulationScenario } from '@/lib/api/provisional';
 import { isMock } from '@/lib/env';
 import { decideAction } from '../lib/decide-action';
 import {
   mockAiStatus,
-  mockEvaluationTrend,
   mockKnowledgeDocuments,
-  mockPlaybook,
   mockScenarios,
   mockSimulationCases,
-  type EvaluationPoint,
-  type Playbook,
 } from '../mocks/agente';
 import type { KnowledgeDocumentInput } from '../schemas/knowledge-document';
 
@@ -69,24 +64,27 @@ export async function uploadKnowledgeDocument(
   return mockDelay(doc, 500);
 }
 
-export type SimulationOutcome = { kind: 'result'; result: SuggestionResult } | { kind: 'queued' };
-
 const normalize = (text: string) => text.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
-/** POST /v1/ai/simulations (operationId runSimulations): 202, execução enfileirada.
- * O contrato ainda não define requestBody nem resultado. */
-export async function runSimulations(): Promise<void> {
-  await apiFetch<unknown>('/v1/ai/simulations', { method: 'POST' });
+/**
+ * POST /v1/ai/simulations (runSimulations): enfileira os cenários de regressão da organização (sem
+ * nenhum, o backend semeia os críticos padrão). O resultado aparece em GET /v1/ai/scenarios.
+ */
+export async function runRegression(): Promise<{ scenarios: number }> {
+  if (isMock()) return mockDelay({ scenarios: mockScenarios.length });
+  return apiFetch<{ scenarios: number }>('/v1/ai/simulations', { method: 'POST', body: {} });
 }
 
 /**
- * Laboratório de conversa (FR-AI-005). Mock: classificação + sugestão fictícias e a decisão
- * que o backend tomaria. API: runSimulations() — a mensagem ainda não vai no corpo.
+ * Laboratório de conversa (FR-AI-005): POST /v1/ai/simulations/message classifica e sugere a mensagem
+ * digitada com o contexto ATIVO da organização. Não cria conversa nem envia nada. Mock: casos fictícios.
  */
-export async function runSimulation(message: string): Promise<SimulationOutcome> {
+export async function runSimulation(message: string): Promise<SuggestionResult> {
   if (!isMock()) {
-    await runSimulations();
-    return { kind: 'queued' };
+    return apiFetch<SuggestionResult>('/v1/ai/simulations/message', {
+      method: 'POST',
+      body: { message },
+    });
   }
   const text = normalize(message);
   const found =
@@ -95,32 +93,32 @@ export async function runSimulation(message: string): Promise<SimulationOutcome>
   const { classification, suggestion } = found;
   return mockDelay(
     {
-      kind: 'result',
-      result: {
-        classification,
-        suggestion,
-        decision: decideAction(classification, suggestion),
-        ai_available: true,
-      },
+      classification,
+      suggestion,
+      decision: decideAction(classification, suggestion),
+      ai_available: true,
     },
     800,
   );
 }
 
-/** Cenários de regressão — sem rota no contrato. */
+interface ScenarioWire {
+  id: string;
+  name: string;
+  is_critical: boolean;
+  expected_action: SimulationScenario['expected_action'];
+  last_result: SimulationScenario['last_result'];
+}
+
+/** GET /v1/ai/scenarios: cenários da organização com o último resultado. */
 export async function listSimulationScenarios(): Promise<SimulationScenario[]> {
   if (isMock()) return mockDelay(mockScenarios);
-  return routeNotInContract('A lista de cenários de regressão');
-}
-
-/** Histórico de avaliações — sem rota no contrato. */
-export async function getEvaluationTrend(): Promise<EvaluationPoint[]> {
-  if (isMock()) return mockDelay(mockEvaluationTrend);
-  return routeNotInContract('O histórico de avaliações');
-}
-
-/** Conteúdo estruturado do playbook — sem rota no contrato (o documento vive na base). */
-export async function getPlaybook(): Promise<Playbook> {
-  if (isMock()) return mockDelay(mockPlaybook);
-  return routeNotInContract('O conteúdo estruturado do playbook');
+  const { items } = await apiFetch<{ items: ScenarioWire[] }>('/v1/ai/scenarios');
+  return items.map((s) => ({
+    id: s.id,
+    title: s.name,
+    critical: s.is_critical,
+    expected_action: s.expected_action,
+    last_result: s.last_result,
+  }));
 }

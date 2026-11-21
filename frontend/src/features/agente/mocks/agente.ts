@@ -1,9 +1,4 @@
-import type {
-  AIClassification,
-  AiStatus,
-  GuardrailFlag,
-  SuggestedReply,
-} from '@/lib/api/contracts';
+import type { AIClassification, AiStatus, SuggestedReply } from '@/lib/api/contracts';
 import type { KnowledgeDocument, SimulationScenario } from '@/lib/api/provisional';
 
 /** Tudo aqui é FICTÍCIO (modo demonstração). Nenhum valor representa medição real. */
@@ -22,6 +17,9 @@ export const mockAiStatus: AiStatus = {
   embed_model: 'bge-m3',
   models: ['qwen3:8b', 'bge-m3', 'qwen2.5:7b'],
   index: 'loaded',
+  prompt_template: 'legacy',
+  avg_latency_ms: 2400,
+  latency_runs: 18,
 };
 
 export const mockKnowledgeDocuments: KnowledgeDocument[] = [
@@ -247,73 +245,3 @@ export const mockScenarios: SimulationScenario[] = [
     expected_action: 'WAIT',
   },
 ];
-
-export interface EvaluationPoint {
-  day: string;
-  pass_rate: number;
-  avg_confidence: number;
-}
-
-export const mockEvaluationTrend: EvaluationPoint[] = [
-  { day: 'Seg', pass_rate: 71, avg_confidence: 66 },
-  { day: 'Ter', pass_rate: 74, avg_confidence: 68 },
-  { day: 'Qua', pass_rate: 78, avg_confidence: 70 },
-  { day: 'Qui', pass_rate: 76, avg_confidence: 72 },
-  { day: 'Sex', pass_rate: 82, avg_confidence: 73 },
-  { day: 'Sáb', pass_rate: 85, avg_confidence: 75 },
-  { day: 'Dom', pass_rate: 86, avg_confidence: 76 },
-];
-
-export interface Playbook {
-  rules: string[];
-  objections: { objection: string; reply: string }[];
-  approach: string[];
-  qualification: string[];
-  guardrails: GuardrailFlag[];
-}
-
-export const mockPlaybook: Playbook = {
-  rules: [
-    'Qualificar o lead: necessidade, porte e momento do negócio.',
-    'Apresentar a proposta de valor de forma objetiva, citando a base de conhecimento.',
-    'Conduzir para o próximo passo: conversa com a equipe, exemplo ou proposta.',
-    'Manter tom consultivo, sem pressão e sem promessas.',
-    'Transferir para uma pessoa sempre que o contato pedir ou demonstrar intenção de compra.',
-  ],
-  objections: [
-    {
-      objection: 'Está muito caro.',
-      reply:
-        'Entendo. Posso pedir para a equipe montar uma proposta do tamanho do seu negócio, sem compromisso?',
-    },
-    {
-      objection: 'Já temos um fornecedor.',
-      reply: 'Ótimo! Se quiser, mostro um exemplo do seu segmento para você comparar com calma.',
-    },
-    {
-      objection: 'Agora não é um bom momento.',
-      reply:
-        'Sem problema. Posso voltar a falar com você em outro momento? Se preferir, não envio mais mensagens.',
-    },
-  ],
-  approach: [
-    'Abrir com o motivo do contato e a origem do dado, em uma frase.',
-    'Perguntar antes de apresentar: entender como o negócio atende clientes hoje.',
-    'Citar um exemplo do mesmo segmento que esteja na base de conhecimento.',
-    'Encerrar com uma pergunta simples, sem insistir quando não houver resposta.',
-  ],
-  qualification: [
-    'Tem site ou presença digital própria hoje?',
-    'Quem decide a contratação e qual é o momento do negócio?',
-    'Qual é o principal objetivo: mais clientes, agenda organizada ou catálogo?',
-    'Existe prazo ou evento que motive a mudança?',
-  ],
-  guardrails: [
-    'PRICE_NOT_IN_CATALOG',
-    'DEADLINE_PROMISE',
-    'UNSUPPORTED_CLAIM',
-    'PERSONAL_DATA',
-    'OFF_TOPIC',
-    'LOW_CONFIDENCE',
-  ],
-};

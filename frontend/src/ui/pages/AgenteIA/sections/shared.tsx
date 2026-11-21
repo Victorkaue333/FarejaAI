@@ -12,6 +12,7 @@ import {
 import type { AiStatus } from '@/lib/api/contracts';
 import type { KnowledgeDocument, SimulationScenario } from '@/lib/api/provisional';
 import type { Tone } from '@/components/app/status-badge';
+import { Button } from '@/components/ui/button';
 
 type Style = [Tone, LucideIcon, string];
 
@@ -56,6 +57,12 @@ export const knowledgeKindLabel: Record<KnowledgeDocument['kind'], string> = {
 
 export const pct = (value: number) => `${Math.round(value * 100)}%`;
 
+/** PROMPT_TEMPLATE do AI Engine (só `universal` põe o perfil da empresa no prompt). */
+export const promptTemplateLabel: Record<NonNullable<AiStatus['prompt_template']>, string> = {
+  legacy: 'legado (prompt fixo)',
+  universal: 'universal (usa o perfil da empresa)',
+};
+
 /** Rótulo obrigatório em qualquer bloco cujo conteúdo vem do mock. */
 export function FictitiousNote({
   children = 'Fictício — modo demonstração',
@@ -70,18 +77,21 @@ export function FictitiousNote({
   );
 }
 
-/**
- * Métrica sem fonte no contrato: mesmo texto do ErrorState com ROUTE_NOT_IN_CONTRACT, em tamanho
- * de cartão. Nunca um número inventado, nem no modo demonstração.
- */
-export function Unavailable({ reason }: { reason: string }) {
+/** Aviso de rascunho recuperado (useDraft), com a saída para descartar. */
+export function DraftRestoredNote({
+  children,
+  onDiscard,
+}: {
+  children: string;
+  onDiscard: () => void;
+}) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <p className="inline-flex items-center gap-2 text-sm font-medium">
-        <Clock className="size-4 shrink-0" aria-hidden="true" /> Ainda não disponível
-      </p>
-      <p className="text-xs text-muted-foreground">{reason}</p>
-    </div>
+    <p className="flex flex-wrap items-center gap-2 rounded-md bg-subtle px-3 py-2 text-sm">
+      {children}
+      <Button type="button" size="sm" variant="ghost" onClick={onDiscard}>
+        Descartar
+      </Button>
+    </p>
   );
 }
 
