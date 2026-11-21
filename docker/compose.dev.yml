@@ -14,11 +14,15 @@ services:
       NODE_ENV: development
       DEV_OWNER_EMAIL: ${DEV_OWNER_EMAIL:?defina DEV_OWNER_EMAIL no .env para o login local}
       DEV_OWNER_PASSWORD: ${DEV_OWNER_PASSWORD:?defina DEV_OWNER_PASSWORD no .env (mín. 8 caracteres)}
+      DEV_OWNER_NAME: ${DEV_OWNER_NAME:-}
+      DEV_ORGANIZATION_NAME: ${DEV_ORGANIZATION_NAME:-}
   worker:
     environment:
       NODE_ENV: development
       DEV_OWNER_EMAIL: ${DEV_OWNER_EMAIL:?defina DEV_OWNER_EMAIL}
       DEV_OWNER_PASSWORD: ${DEV_OWNER_PASSWORD:?defina DEV_OWNER_PASSWORD}
+      DEV_OWNER_NAME: ${DEV_OWNER_NAME:-}
+      DEV_ORGANIZATION_NAME: ${DEV_ORGANIZATION_NAME:-}
   postgres:
     networks: [internal, dev_ports]
     ports:

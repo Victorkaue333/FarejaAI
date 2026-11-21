@@ -37,6 +37,9 @@ const EnvSchema = z
     SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
     DEV_OWNER_EMAIL: z.email().optional(),
     DEV_OWNER_PASSWORD: z.string().min(8).optional(),
+    // Nomes reais do dono e da organização no bootstrap de desenvolvimento (vazio = rótulos fictícios).
+    DEV_OWNER_NAME: z.string().trim().min(2).max(120).optional(),
+    DEV_ORGANIZATION_NAME: z.string().trim().min(2).max(120).optional(),
     // Consumidos pelo módulo prospecting (Agent F); validados aqui para falhar cedo.
     GOOGLE_PLACES_API_KEY: z.string().optional(),
     /**

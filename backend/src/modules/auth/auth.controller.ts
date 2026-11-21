@@ -72,22 +72,29 @@ export class DevBootstrap {
   ) {}
 
   async run() {
-    const { NODE_ENV, DEV_OWNER_EMAIL, DEV_OWNER_PASSWORD } = this.config;
+    const { NODE_ENV, DEV_OWNER_EMAIL, DEV_OWNER_PASSWORD, DEV_OWNER_NAME, DEV_ORGANIZATION_NAME } = this.config;
     if (NODE_ENV !== 'development' || !DEV_OWNER_EMAIL || !DEV_OWNER_PASSWORD) return;
     const email = DEV_OWNER_EMAIL.toLowerCase();
     const passwordHash = await hashPassword(DEV_OWNER_PASSWORD);
     await this.db.$transaction(async (tx) => {
       const user = await tx.user.upsert({
         where: { email },
-        update: { passwordHash },
-        create: { email, displayName: 'Owner Dev (fictício)', passwordHash },
+        update: { passwordHash, ...(DEV_OWNER_NAME ? { displayName: DEV_OWNER_NAME } : {}) },
+        create: { email, displayName: DEV_OWNER_NAME ?? 'Owner Dev (fictício)', passwordHash },
       });
       let membership = await tx.membership.findFirst({ where: { userId: user.id } });
       if (!membership) {
-        const org = await tx.organization.create({ data: { name: 'Organização Dev (fictícia)' } });
+        const org = await tx.organization.create({
+          data: { name: DEV_ORGANIZATION_NAME ?? 'Organização Dev (fictícia)' },
+        });
         await tx.appSettings.create({ data: { organizationId: org.id } });
         membership = await tx.membership.create({ data: { organizationId: org.id, userId: user.id, role: 'owner' } });
       }
+      if (DEV_ORGANIZATION_NAME)
+        await tx.organization.update({
+          where: { id: membership.organizationId },
+          data: { name: DEV_ORGANIZATION_NAME },
+        });
       await ensureDefaultTemplates(tx, membership.organizationId);
     });
     logger.event('info', 'dev_bootstrap_ready', { note: 'owner de desenvolvimento garantido' });
