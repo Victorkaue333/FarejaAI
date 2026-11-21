@@ -15,6 +15,7 @@ import {
   ShoppingCart,
   Undo2,
   UserCheck,
+  UserX,
   type LucideIcon,
 } from 'lucide-react';
 import { EmptyState, QueryState } from '@/components/app/states';
@@ -25,14 +26,18 @@ import {
   type Tone,
 } from '@/components/app/status-badge';
 import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import {
   useAssumeConversation,
   useInsight,
+  useMarkClientRefused,
   useRequestSuggestion,
   useSetAutomation,
 } from '@/features/conversas/hooks/use-conversas';
 import type { AgentAction, AIClassification, SuggestedReply } from '@/lib/api/contracts';
 import { describeError } from '@/lib/api/errors';
+import { clearDrafts, useDraft } from '@/lib/hooks/use-draft';
 import type { Conversation } from '@/lib/api/provisional';
 import {
   agentActionLabel,
@@ -67,6 +72,21 @@ export function suggestionBlockReason(
 
 type Feedback = { kind: 'ok' | 'error'; text: string } | null;
 
+/** Motivos curtos para devolver a conversa à IA (o backend exige motivo; fica na auditoria). */
+export const RETURN_REASONS = [
+  'Dúvida respondida, a IA pode seguir',
+  'Cliente pediu para continuar depois',
+  'Atendimento humano encerrado',
+  'Outro motivo',
+] as const;
+
+/** Texto enviado ao backend: opção escolhida + detalhe opcional (até 500). Null = falta o detalhe de "Outro". */
+export function returnReason(option: string, detail: string): string | null {
+  const extra = detail.trim();
+  if (option === 'Outro motivo') return extra ? extra.slice(0, 500) : null;
+  return (extra ? `${option}: ${extra}` : option).slice(0, 500);
+}
+
 export function InsightsPanel({
   conversation: conv,
   onUseSuggestion,
@@ -79,8 +99,10 @@ export function InsightsPanel({
   const suggest = useRequestSuggestion();
   const assume = useAssumeConversation();
   const automation = useSetAutomation();
+  const refused = useMarkClientRefused();
   const [feedback, setFeedback] = useState<Feedback>(null);
-  const busy = suggest.isPending || assume.isPending || automation.isPending;
+  const [returning, setReturning] = useState(false);
+  const busy = suggest.isPending || assume.isPending || automation.isPending || refused.isPending;
 
   const report = (ok: string) => ({
     onSuccess: () => setFeedback({ kind: 'ok', text: ok }),
@@ -149,31 +171,72 @@ export function InsightsPanel({
 
       <QueryState
         query={insight}
-        isEmpty={(d) => !d.classification && !d.suggestion}
+        isEmpty={(d) => !d || (!d.classification && !d.suggestion)}
         empty={
           <EmptyState
             title="Sem análise da IA ainda"
-            description="Use “Gerar nova sugestão” para classificar a última mensagem do contato."
+            description="Ainda não há análise da IA para esta conversa. Gere uma sugestão para começar."
           />
         }
       >
-        {(data) => (
-          <div className="flex flex-col gap-4">
-            {data.classification && <ClassificationView classification={data.classification} />}
-            {data.suggestion && <SuggestionView suggestion={data.suggestion} />}
-            <p className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="font-medium">Decisão do backend:</span>
-              <Pill tone={actionStyle[data.decision][0]} icon={actionStyle[data.decision][1]}>
-                {agentActionLabel[data.decision]}
-              </Pill>
-            </p>
-            {data.ai_available === false && (
-              <p className="text-sm text-muted-foreground">
-                IA indisponível: a conversa segue para atendimento humano.
+        {(data) =>
+          data && (
+            <div className="flex flex-col gap-4">
+              {data.outdated && (
+                <p className="rounded-lg border border-border bg-subtle p-3 text-sm">
+                  Chegou mensagem nova depois desta análise. Gere uma nova sugestão para responder a
+                  ela.
+                </p>
+              )}
+              {data.classification && <ClassificationView classification={data.classification} />}
+              {data.classification && refusedByClient(conv, data.classification) && (
+                <div className="rounded-lg border border-border bg-tint-attention p-3 text-sm">
+                  <p className="flex items-center gap-2 font-medium">
+                    <UserX className="size-4" aria-hidden="true" /> Cliente recusou?
+                  </p>
+                  <p className="mt-1 text-muted-foreground">
+                    A IA entendeu que o cliente não tem interesse. Se você confirmar, a proposta
+                    enviada fica como recusada e o card vai para Perdido no CRM. A conversa é
+                    encerrada.
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="mt-2"
+                    disabled={busy}
+                    onClick={() =>
+                      refused.mutate(conv.lead_id, {
+                        onSuccess: (via) =>
+                          setFeedback({
+                            kind: 'ok',
+                            text:
+                              via === 'PROPOSAL'
+                                ? 'Proposta marcada como recusada. O card foi para Perdido no CRM.'
+                                : 'Lead movido para Perdido no CRM.',
+                          }),
+                        onError: (e) => setFeedback({ kind: 'error', text: describeError(e) }),
+                      })
+                    }
+                  >
+                    Confirmar: mover para Perdido
+                  </Button>
+                </div>
+              )}
+              {data.suggestion && <SuggestionView suggestion={data.suggestion} />}
+              <p className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="font-medium">Próxima ação recomendada:</span>
+                <Pill tone={actionStyle[data.decision][0]} icon={actionStyle[data.decision][1]}>
+                  {agentActionLabel[data.decision]}
+                </Pill>
               </p>
-            )}
-          </div>
-        )}
+              {data.ai_available === false && (
+                <p className="text-sm text-muted-foreground">
+                  IA indisponível: a conversa segue para atendimento humano.
+                </p>
+              )}
+            </div>
+          )
+        }
       </QueryState>
 
       <div className="flex flex-col gap-2">
@@ -216,12 +279,40 @@ export function InsightsPanel({
           <Button
             variant="outline"
             disabled={busy}
+            aria-expanded={conv.state === 'HUMAN_ACTIVE' ? returning : undefined}
             onClick={() =>
-              automation.mutate({ id: conv.id, to: automationMove.to }, report(automationMove.done))
+              // Devolver à IA pede o motivo antes (o backend recusa sem ele).
+              conv.state === 'HUMAN_ACTIVE'
+                ? setReturning((v) => !v)
+                : automation.mutate(
+                    { id: conv.id, to: automationMove.to },
+                    report(automationMove.done),
+                  )
             }
           >
             <automationMove.icon aria-hidden="true" /> {automationMove.label}
           </Button>
+        )}
+        {returning && conv.state === 'HUMAN_ACTIVE' && (
+          <ReturnToAiForm
+            key={conv.id}
+            conversationId={conv.id}
+            busy={busy}
+            onCancel={() => setReturning(false)}
+            onConfirm={(reason) =>
+              automation.mutate(
+                { id: conv.id, to: 'AI_ACTIVE', reason },
+                {
+                  onSuccess: () => {
+                    clearDrafts(`:devolver:${conv.id}`);
+                    setReturning(false);
+                    setFeedback({ kind: 'ok', text: 'Conversa devolvida à IA.' });
+                  },
+                  onError: (e) => setFeedback({ kind: 'error', text: describeError(e) }),
+                },
+              )
+            }
+          />
         )}
       </div>
 
@@ -241,6 +332,77 @@ export function InsightsPanel({
         )}
       </div>
     </section>
+  );
+}
+
+/** Recusa sem opt-out (opt-out já vira OPTED_OUT sozinho e tem precedência) e lead ainda em aberto. */
+export function refusedByClient(conv: Conversation, c: AIClassification) {
+  return (
+    c.intent === 'NOT_INTERESTED' &&
+    !c.signals.opt_out &&
+    !['OPTED_OUT', 'LOST', 'WON'].includes(conv.lead_status) &&
+    conv.state !== 'CLOSED'
+  );
+}
+
+function ReturnToAiForm({
+  conversationId,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  conversationId: string;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: (reason: string) => void;
+}) {
+  const uid = useId();
+  const [option, setOption] = useState<string>(RETURN_REASONS[0]);
+  const [detail, setDetail] = useDraft(`devolver:${conversationId}`, '');
+  const reason = returnReason(option, detail);
+  return (
+    <form
+      aria-label="Motivo para devolver à IA"
+      className="flex flex-col gap-2 rounded-lg border border-border p-3 text-sm"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (reason) onConfirm(reason);
+      }}
+    >
+      <fieldset className="flex flex-col gap-1.5">
+        <legend className="mb-1 font-medium">Por que devolver à IA?</legend>
+        {RETURN_REASONS.map((r) => (
+          <label key={r} className="flex items-center gap-2">
+            <input
+              type="radio"
+              name={`motivo-${uid}`}
+              value={r}
+              checked={option === r}
+              onChange={() => setOption(r)}
+            />
+            {r}
+          </label>
+        ))}
+      </fieldset>
+      <Label htmlFor={`detalhe-${uid}`} className="text-xs text-muted-foreground">
+        {option === 'Outro motivo' ? 'Descreva o motivo' : 'Detalhe (opcional)'}
+      </Label>
+      <Textarea
+        id={`detalhe-${uid}`}
+        value={detail}
+        maxLength={400}
+        rows={2}
+        onChange={(e) => setDetail(e.target.value)}
+      />
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={busy || !reason}>
+          Confirmar devolução
+        </Button>
+        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
+          Cancelar
+        </Button>
+      </div>
+    </form>
   );
 }
 

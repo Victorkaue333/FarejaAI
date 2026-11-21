@@ -1,6 +1,7 @@
 'use client';
 
 import { IdentityHint } from '@/components/app/identity-hint';
+import Link from 'next/link';
 import { useEffect, useRef, useState, type Ref } from 'react';
 import {
   AlertTriangle,
@@ -28,6 +29,7 @@ import { useSession } from '@/features/auth/hooks/use-session';
 import { HUMAN_SEND_STATES } from '@/features/conversas/api/conversas';
 import {
   useMessages,
+  useRecordContactPermission,
   useReviewSend,
   useSendHumanMessage,
   useSimulateInbound,
@@ -37,6 +39,7 @@ import { describeError, isSendOutcomeUncertain } from '@/lib/api/errors';
 import type { Conversation, Message, MessageStatus } from '@/lib/api/provisional';
 import { isMock } from '@/lib/env';
 import { formatTime } from '@/lib/format';
+import { useDraft } from '@/lib/hooks/use-draft';
 import { guardrailLabel } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 import { ChannelStatus } from './ChannelStatus';
@@ -134,7 +137,7 @@ export function ChatPanel({
         composerRef={composerRef}
       />
       {/* Encerrada não recebe mensagem nenhuma, nem simulada. */}
-      {SHOW_SIMULATOR && conv.state !== 'CLOSED' && (
+      {SHOW_SIMULATOR && conv.channel === 'SIMULATED' && conv.state !== 'CLOSED' && (
         <Simulator key={`sim-${conv.id}`} conversation={conv} />
       )}
 
@@ -209,7 +212,11 @@ function Timeline({ conversation: conv }: { conversation: Conversation }) {
         empty={
           <EmptyState
             title="Nenhuma mensagem ainda"
-            description="A conversa foi aberta no canal simulado."
+            description={
+              conv.channel === 'WHATSAPP'
+                ? 'Conversa aberta no WhatsApp. Nada foi enviado ao contato ainda.'
+                : 'Conversa aberta no modo de teste: nada aqui chega ao contato.'
+            }
           />
         }
       >
@@ -353,14 +360,25 @@ function Composer({
   const flags = draft?.flags ?? [];
   const mustEdit = flags.length > 0 && text.trim() === draft?.source?.trim();
 
+  const whatsapp = conv.channel === 'WHATSAPP';
+  const missing = whatsappMissing(conv);
+  const role = useSession().data?.role;
+  // Base legal é decisão de quem aprova campanhas (owner/admin), como na aprovação.
+  const canRecordBasis = role === 'owner' || role === 'admin';
   const blocked =
     conv.lead_status === 'OPTED_OUT'
       ? 'O contato pediu para não receber mensagens. O envio está bloqueado.'
       : conv.state === 'CLOSED'
         ? 'Conversa encerrada. Não é possível enviar mensagens.'
-        : !HUMAN_SEND_STATES.includes(conv.state)
-          ? 'Assuma a conversa para responder. Use “Assumir conversa” no painel Agente IA.'
-          : null;
+        : missing === 'PHONE'
+          ? 'Este lead não tem celular válido para o WhatsApp (só telefone fixo ou nenhum número). Confirme um celular com a empresa antes de falar por aqui.'
+          : missing === 'PERMISSION'
+            ? canRecordBasis
+              ? 'Falta registrar a base legal para falar com este lead no WhatsApp. Registre abaixo para liberar o envio.'
+              : 'Falta registrar a base legal para falar com este lead no WhatsApp. Peça a um administrador ou inclua o lead numa campanha.'
+            : !HUMAN_SEND_STATES.includes(conv.state)
+              ? 'Assuma a conversa para responder. Use “Assumir conversa” no painel Agente IA.'
+              : null;
 
   const hintId = `composer-ajuda-${conv.id}`;
 
@@ -375,7 +393,12 @@ function Composer({
           {
             onSuccess: () => {
               onDraftChange(null);
-              setStatus({ kind: 'ok', text: 'Mensagem enviada para a fila do canal simulado.' });
+              setStatus({
+                kind: 'ok',
+                text: whatsapp
+                  ? 'Mensagem enviada pelo WhatsApp.'
+                  : 'Mensagem registrada no modo de teste (não chega ao contato).',
+              });
             },
             onError: (err) => {
               // Talvez tenha saído: sem "tentar de novo" (o rascunho sai do campo para não reenviar).
@@ -436,8 +459,20 @@ function Composer({
         {blocked ??
           (mustEdit
             ? 'Edite o texto sugerido antes de enviar'
-            : 'O envio passa pela política do backend antes de chegar ao contato')}
+            : 'O envio passa pelas regras de contato antes de chegar ao contato')}
       </p>
+      {missing === 'PERMISSION' &&
+        canRecordBasis &&
+        conv.state !== 'CLOSED' &&
+        conv.lead_status !== 'OPTED_OUT' && <LegalBasisForm conversation={conv} />}
+      {missing === 'PERMISSION' && !canRecordBasis && (
+        <Link
+          href={`/campanhas?leads=${conv.lead_id}`}
+          className="text-xs font-medium text-link underline underline-offset-2"
+        >
+          Criar uma campanha com este lead
+        </Link>
+      )}
       <div aria-live="polite" role="status" className="text-sm">
         {status && (
           <p
@@ -459,6 +494,71 @@ function Composer({
         )}
       </div>
     </form>
+  );
+}
+
+/** O que falta para falar pelo WhatsApp (null = nada ou não informado). Nunca cai para "simulado". */
+export function whatsappMissing(conv: Conversation): 'PHONE' | 'PERMISSION' | null {
+  if (conv.channel !== 'WHATSAPP') return null;
+  if (conv.contact_ready === false) return 'PHONE';
+  if (conv.contact_permission === false) return 'PERMISSION';
+  return null;
+}
+
+/**
+ * Base legal B2B (interesse legítimo) registrada por quem decide, com justificativa (auditada), como na aprovação
+ * de campanha. Alternativa: incluir o lead numa campanha e aprovar o rascunho lá.
+ */
+function LegalBasisForm({ conversation: conv }: { conversation: Conversation }) {
+  const record = useRecordContactPermission();
+  const [text, setText] = useDraft(`base-legal:${conv.id}`, '');
+  const [error, setError] = useState<string | null>(null);
+  const ok = text.trim().length >= 30;
+  return (
+    <details className="rounded-lg border border-border bg-card p-2 text-sm">
+      <summary className="cursor-pointer font-medium">Registrar base legal para contato</summary>
+      <form
+        className="mt-2 flex flex-col gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setError(null);
+          record.mutate(
+            { conv, justification: text },
+            { onSuccess: () => setText(''), onError: (err) => setError(describeError(err)) },
+          );
+        }}
+      >
+        <label htmlFor={`base-legal-${conv.id}`} className="text-xs text-muted-foreground">
+          Interesse legítimo B2B: por que faz sentido falar com esta empresa? (mínimo 30 caracteres;
+          fica registrado com o seu nome e o lead passa a “Contato permitido”). Na primeira
+          mensagem, ofereça ao contato a opção de não receber mais mensagens.
+        </label>
+        <Textarea
+          id={`base-legal-${conv.id}`}
+          value={text}
+          maxLength={900}
+          rows={2}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="Ex.: clínica sem site, com telefone comercial público; oferta de site para o negócio"
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="submit" size="sm" disabled={!ok || record.isPending}>
+            Registrar base legal
+          </Button>
+          <Link
+            href={`/campanhas?leads=${conv.lead_id}`}
+            className="text-xs font-medium text-link underline underline-offset-2"
+          >
+            Ou criar uma campanha com este lead
+          </Link>
+        </div>
+        {error && (
+          <p role="alert" className="rounded-md bg-tint-danger px-2 py-1">
+            {error}
+          </p>
+        )}
+      </form>
+    </details>
   );
 }
 

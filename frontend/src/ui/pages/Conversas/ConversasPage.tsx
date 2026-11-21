@@ -13,10 +13,15 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
-import { useConversations, useOpenConversation } from '@/features/conversas/hooks/use-conversas';
+import {
+  useConversations,
+  useMarkRead,
+  useOpenConversation,
+} from '@/features/conversas/hooks/use-conversas';
 import { parseStateFilter, type StateFilter } from '@/features/conversas/lib/state-filter';
 import type { SuggestedReply } from '@/lib/api/contracts';
 import { describeError } from '@/lib/api/errors';
+import { useDraft } from '@/lib/hooks/use-draft';
 import type { Conversation } from '@/lib/api/provisional';
 import { cn } from '@/lib/utils';
 import { ChannelStatus } from './sections/ChannelStatus';
@@ -161,9 +166,18 @@ function Workspace({
   onSelect: (id: string) => void;
   onBack: () => void;
 }) {
-  const [draft, setDraft] = useState<Draft | null>(null);
+  // Um rascunho por conversa (texto + sugestão de origem + sinais da IA): trocar de conversa, recarregar ou
+  // a sessão expirar não apaga; envio confirmado ou de resultado incerto limpa (onDraftChange(null)).
+  const [draft, setDraft] = useDraft<Draft | null>(`conversa:${selected?.id ?? ''}`, null);
   const [insightsOpen, setInsightsOpen] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const { mutate: markRead } = useMarkRead();
+  const unread = selected ? selected.unread_count : 0;
+
+  // Conversa aberta = lida; mensagem nova chegando pelo polling com ela aberta também é zerada.
+  useEffect(() => {
+    if (selected?.id && unread > 0) markRead(selected.id);
+  }, [selected?.id, unread, markRead]);
 
   const applySuggestion = (conv: Conversation, s: SuggestedReply) => {
     setDraft({ conversationId: conv.id, text: s.text, source: s.text, flags: s.guardrail_flags });

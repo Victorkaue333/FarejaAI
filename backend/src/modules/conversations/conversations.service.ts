@@ -14,7 +14,6 @@ import { AuditService, OutboxService } from '../audit/audit.module';
 import type { Actor } from '../auth/auth.decorators';
 import { ContactPolicyService } from '../compliance/compliance.module';
 import { applyInboundOptOut } from '../compliance/inbound-opt-out';
-import { detectOptOut } from '../compliance/opt-out-detector';
 import { isSuppressed } from '../compliance/suppression';
 import { sanitizeContactName } from '../leads/lead-identity';
 import { LeadsService } from '../leads/leads.service';
@@ -22,15 +21,22 @@ import { NotificationsService } from '../notifications/notifications.module';
 import type { MessagingChannel } from './channel/messaging-channel';
 import { SimulatedChannel } from './channel/messaging-channel';
 import { canTransitionConversation } from './conversation-state.fsm';
+import { insightOf, previewOf } from './conversation-read';
 import {
   aiCatalogOf,
   aiCommercialTermsOf,
   checkCommercialDraft,
   parseCommercialCatalog,
 } from './commercial-guardrails';
-import { asksIfAutomated } from '../campaigns/campaign-rules';
+import { asksIfAutomated, isValidE164 } from '../campaigns/campaign-rules';
 import { type Decision, decide } from './decision-engine';
 import { createHandoff, type HandoffInput } from './handoff';
+import {
+  asksWhoIsWriting,
+  detectOptOutInBlock,
+  honestNumberOriginReply,
+  latestContactBlock,
+} from './inbound-scenarios';
 import { clientFacts, resolveLeadByPhone } from './post-sale';
 import { WhatsAppGatewayChannel } from './whatsapp/whatsapp-gateway.channel';
 import { isOsmPlace } from '../../infra/osm/osm-places.client';
@@ -38,7 +44,18 @@ import { isOsmPlace } from '../../infra/osm/osm-places.client';
 const PLAYBOOK_VERSION = '1';
 const HISTORY_LIMIT = 8;
 
-export const conversationView = (c: Conversation) => ({
+/** Resumo da lista e do detalhe (FR-MSG-001): prévia curta, não lidas por pessoa e handoff aberto. */
+type ConversationSummary = {
+  last_message_preview: string | null;
+  last_message_at: string | null;
+  unread_count: number;
+  handoff: ReturnType<typeof handoffView> | null;
+};
+
+export const conversationView = (
+  c: Conversation,
+  extra: { contactPermission?: boolean; summary?: ConversationSummary } = {},
+) => ({
   id: c.id,
   lead_id: c.leadId,
   channel: c.channel,
@@ -53,6 +70,17 @@ export const conversationView = (c: Conversation) => ({
   last_inbound_at: c.lastInboundAt?.toISOString() ?? null,
   last_outbound_at: c.lastOutboundAt?.toISOString() ?? null,
   closed_at: c.closedAt?.toISOString() ?? null,
+  /**
+   * Dá para falar pelo WhatsApp com este número: o que o contato já usou no canal vale como está (mesma regra do
+   * envio, pode vir sem o nono dígito); número copiado da Google/OSM precisa ser celular BR em E.164.
+   */
+  contact_ready:
+    c.contactAddressSource === 'CHANNEL'
+      ? /^\+?[1-9]\d{7,14}$/.test(c.contactAddress ?? '')
+      : isValidE164(c.contactAddress),
+  /** Permissão de contato válida no canal (base legal registrada); só na lista. */
+  ...(extra.contactPermission !== undefined ? { contact_permission: extra.contactPermission } : {}),
+  ...extra.summary,
   created_at: c.createdAt.toISOString(),
   updated_at: c.updatedAt.toISOString(),
 });
@@ -125,8 +153,123 @@ export class ConversationsService {
       ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
       take: q.limit + 1,
     });
-    const items = rows.slice(0, q.limit).map(conversationView);
+    const page = rows.slice(0, q.limit);
+    // Uma consulta para a página: a tela diz o que falta antes de tentar enviar (mesma regra de hasValidPermission).
+    const perms = await this.db.contactPermission.findMany({
+      where: { organizationId: actor.organizationId, leadId: { in: page.map((c) => c.leadId) } },
+      orderBy: { createdAt: 'desc' },
+      select: { leadId: true, channel: true, status: true, validUntil: true },
+    });
+    const now = new Date();
+    const permitted = (c: Conversation) => {
+      const latest = perms.find((p) => p.leadId === c.leadId && p.channel === c.channel);
+      return latest?.status === 'GRANTED' && (!latest.validUntil || latest.validUntil > now);
+    };
+    const summaries = await this.summaries(
+      actor,
+      page.map((c) => c.id),
+    );
+    const items = page.map((c) =>
+      conversationView(c, { contactPermission: permitted(c), summary: summaries.get(c.id) }),
+    );
     return { items, next_cursor: rows.length > q.limit ? (items.at(-1)?.id ?? null) : null };
+  }
+
+  /** Três consultas para a página inteira (nunca uma por conversa). */
+  private async summaries(actor: Actor, ids: string[]): Promise<Map<string, ConversationSummary>> {
+    if (!ids.length) return new Map();
+    const org = actor.organizationId;
+    const [last, unread, handoffs] = await Promise.all([
+      // Rascunho não saiu: não é "última mensagem". left() evita trazer o texto inteiro só para a prévia.
+      this.db.$queryRaw<{ conversation_id: string; body: string; created_at: Date }[]>`
+        SELECT DISTINCT ON (conversation_id) conversation_id, left(body, 400) AS body, created_at
+        FROM messaging.messages
+        WHERE organization_id = ${org}::uuid AND conversation_id = ANY(${ids}::uuid[]) AND status <> 'DRAFT'
+        ORDER BY conversation_id, created_at DESC, id DESC`,
+      // Não lidas = recebidas depois da última vez que ESTA pessoa abriu a conversa (sem marca = todas).
+      this.db.$queryRaw<{ conversation_id: string; n: number }[]>`
+        SELECT m.conversation_id, count(*)::int AS n
+        FROM messaging.messages m
+        LEFT JOIN messaging.conversation_members r
+          ON r.conversation_id = m.conversation_id AND r.user_id = ${actor.userId}::uuid
+        WHERE m.organization_id = ${org}::uuid AND m.conversation_id = ANY(${ids}::uuid[])
+          AND m.direction = 'INBOUND' AND m.author_kind <> 'SYSTEM'
+          AND (r.last_read_at IS NULL OR m.created_at > r.last_read_at)
+        GROUP BY m.conversation_id`,
+      this.db.handoff.findMany({
+        where: { organizationId: org, conversationId: { in: ids }, state: { in: ['PENDING', 'ACCEPTED'] } },
+      }),
+    ]);
+    return new Map(
+      ids.map((id) => {
+        const m = last.find((r) => r.conversation_id === id);
+        const h = handoffs.find((r) => r.conversationId === id);
+        return [
+          id,
+          {
+            last_message_preview: m ? previewOf(m.body) : null,
+            last_message_at: m?.created_at.toISOString() ?? null,
+            unread_count: unread.find((r) => r.conversation_id === id)?.n ?? 0,
+            handoff: h ? handoffView(h) : null,
+          },
+        ];
+      }),
+    );
+  }
+
+  /** POST /v1/conversations/{id}/read — marca da pessoa da sessão; não muda a conversa nem o que a IA faz. */
+  async markRead(actor: Actor, id: string) {
+    await this.get(actor.organizationId, id);
+    const now = new Date();
+    await this.db.conversationMember.upsert({
+      where: { conversationId_userId: { conversationId: id, userId: actor.userId } },
+      create: { organizationId: actor.organizationId, conversationId: id, userId: actor.userId, lastReadAt: now },
+      update: { lastReadAt: now },
+    });
+  }
+
+  /** GET /v1/conversations/{id}/insight — última análise gravada em ai.ai_runs; nunca chama a IA. */
+  async insight(actor: Actor, id: string) {
+    await this.get(actor.organizationId, id);
+    // Reação/apagamento (SYSTEM) não é mensagem nova para avaliar: não deixa a análise "antiga".
+    const where = {
+      organizationId: actor.organizationId,
+      conversationId: id,
+      direction: 'INBOUND' as const,
+      authorKind: { not: 'SYSTEM' as const },
+    };
+    const order = [{ createdAt: 'desc' as const }, { id: 'desc' as const }];
+    const [lastInbound, analyzed] = await Promise.all([
+      this.db.message.findFirst({ where, orderBy: order, select: { id: true } }),
+      this.db.message.findFirst({
+        where: { ...where, decidedAction: { not: null } },
+        orderBy: order,
+        select: { id: true, decidedAction: true, aiRunId: true },
+      }),
+    ]);
+    const classify = analyzed?.aiRunId
+      ? await this.db.aiRun.findFirst({
+          where: { id: analyzed.aiRunId, organizationId: actor.organizationId, kind: 'CLASSIFY' },
+          select: { status: true, output: true, createdAt: true, decision: true },
+        })
+      : null;
+    // applyDecision grava `decision` só na última execução da avaliação: na classificação quando não houve
+    // rascunho; senão no SUGGEST_REPLY seguinte (o primeiro com decisão depois dela é o da mesma avaliação).
+    const suggest =
+      classify && !classify.decision
+        ? await this.db.aiRun.findFirst({
+            where: {
+              organizationId: actor.organizationId,
+              conversationId: id,
+              kind: 'SUGGEST_REPLY',
+              decision: { not: null },
+              createdAt: { gte: classify.createdAt },
+            },
+            orderBy: { createdAt: 'asc' },
+            select: { status: true, output: true },
+          })
+        : null;
+    return insightOf({ analyzed, classify, suggest, outdated: Boolean(analyzed && lastInbound?.id !== analyzed.id) });
   }
 
   async messages(actor: Actor, id: string, q: { cursor?: string; limit: number }) {
@@ -138,8 +281,9 @@ export class ConversationsService {
       take: q.limit + 1,
     });
     const items = rows.slice(0, q.limit).map(messageView);
+    const summary = (await this.summaries(actor, [id])).get(id);
     return {
-      conversation: conversationView(conv),
+      conversation: conversationView(conv, { summary }),
       items,
       next_cursor: rows.length > q.limit ? (items.at(-1)?.id ?? null) : null,
     };
@@ -185,7 +329,29 @@ export class ConversationsService {
         where: { organizationId: actor.organizationId, leadId, state: { not: 'CLOSED' } },
         orderBy: { createdAt: 'desc' },
       });
-      if (existing) {
+      const channel = this.channelFor(actor.organizationId);
+      if (existing?.channel === 'SIMULATED' && channel === 'WHATSAPP') {
+        // Conversa simulada de antes do WhatsApp conectar nunca alcançou ninguém: encerra e reabre no canal real
+        // (nunca vira "simulada" em silêncio com o WhatsApp ativo).
+        const now = new Date();
+        await tx.handoff.updateMany({
+          where: {
+            organizationId: actor.organizationId,
+            conversationId: existing.id,
+            state: { in: ['PENDING', 'ACCEPTED'] },
+          },
+          data: { state: 'CANCELLED', closedAt: now },
+        });
+        await tx.conversation.update({ where: { id: existing.id }, data: { state: 'CLOSED', closedAt: now } });
+        await this.audit.record(tx, {
+          organizationId: actor.organizationId,
+          actorUserId: actor.userId,
+          action: 'conversation.state_changed',
+          targetType: 'conversation',
+          targetId: existing.id,
+          payload: { from: existing.state, to: 'CLOSED', cause: 'REOPENED_ON_WHATSAPP' },
+        });
+      } else if (existing) {
         // Número apagado pela retenção e de novo disponível (Google renovada ou já respondido): repõe.
         const refill = !existing.contactAddress && address.contactAddress;
         const conv = refill ? await tx.conversation.update({ where: { id: existing.id }, data: address }) : existing;
@@ -197,7 +363,6 @@ export class ConversationsService {
       ) {
         throw new AppError(409, 'CONTACT_SUPPRESSED', 'Lead com opt-out/supressão: conversa não pode ser aberta.');
       }
-      const channel = this.channelFor(actor.organizationId);
       const conv = await tx.conversation.create({
         data: {
           organizationId: actor.organizationId,
@@ -466,21 +631,32 @@ export class ConversationsService {
       orderBy: { createdAt: 'desc' },
       take: 30,
     });
-    const lastIdx = recent.findIndex((m) => m.direction === 'INBOUND');
-    if (lastIdx < 0) throw new AppError(409, 'NO_INBOUND_MESSAGE', 'Não há mensagem recebida para avaliar.');
-    const inbound = recent[lastIdx]!;
+    // Rajada (várias mensagens seguidas do contato) avaliada junta, uma classificação; reação/apagamento
+    // (SYSTEM) não é mensagem para avaliar. Ver inbound-scenarios.ts.
+    const { block, older } = latestContactBlock(recent);
+    if (!block.length) throw new AppError(409, 'NO_INBOUND_MESSAGE', 'Não há mensagem recebida para avaliar.');
+    const inbound = block[0]!;
+    const bodies = block.map((m) => m.body).reverse();
+    const inboundText = bodies.join('\n').slice(-4000);
     // Opt-out determinístico antes da IA: com o engine fora o pedido ainda vira STOP + supressão (B6).
-    const optOut = detectOptOut(inbound.body).verdict;
-    // Só o necessário: até 8 mensagens terminando na recebida atual (último turno "contact").
-    const history: AiMessage[] = recent
-      .slice(lastIdx, lastIdx + HISTORY_LIMIT)
-      .filter((m) => m.authorKind !== 'SYSTEM')
-      .reverse()
-      .map((m) => ({
-        role: m.direction === 'INBOUND' ? 'contact' : m.authorKind === 'AGENT' ? 'agent' : 'human',
-        text: m.body.slice(0, 4000),
-        sent_at: (m.sentAt ?? m.createdAt).toISOString(),
-      }));
+    const optOutDetection = detectOptOutInBlock(bodies);
+    const optOut = optOutDetection.verdict;
+    // Só o necessário: até 8 mensagens terminando na rajada atual (último turno "contact").
+    const history: AiMessage[] = [
+      ...older
+        .slice(0, HISTORY_LIMIT - 1)
+        .reverse()
+        .map((m) => ({
+          role: (m.direction === 'INBOUND'
+            ? 'contact'
+            : m.authorKind === 'AGENT'
+              ? 'agent'
+              : 'human') as AiMessage['role'],
+          text: m.body.slice(0, 4000),
+          sent_at: (m.sentAt ?? m.createdAt).toISOString(),
+        })),
+      { role: 'contact', text: inboundText, sent_at: (inbound.sentAt ?? inbound.createdAt).toISOString() },
+    ];
 
     const suppressed =
       lead.status === 'OPTED_OUT' ||
@@ -506,7 +682,7 @@ export class ConversationsService {
       optOut,
       humanOnly: client ? ('POST_SALE' as const) : ambiguous ? ('AMBIGUOUS_CONTACT' as const) : null,
       conversationState: conv.state,
-      asksIfAutomated: asksIfAutomated(inbound.body),
+      asksIfAutomated: asksIfAutomated(inboundText) || asksWhoIsWriting(inboundText),
       confidenceThreshold: threshold,
       autoReplyEnabled: Boolean(settings?.autoReplyEnabled && conv.autoReplyEnabled),
       channelPolicy: await this.policy.canContact({
@@ -587,6 +763,12 @@ export class ConversationsService {
       inboundId: inbound.id,
       // STOP pelo detector (regra 1 antes do sinal da IA): o pedido veio do contato.
       suppressionSource: optOut === 'OPT_OUT' ? 'CONTACT_REQUEST' : undefined,
+      // "Como conseguiu meu número?": possível opt-out vai para humano com a resposta honesta já sugerida.
+      ...(optOutDetection.matched_rule?.startsWith('possible.who_gave_number')
+        ? {
+            summary: `Contato perguntou como conseguimos o número (possível opt-out). Resposta honesta sugerida: "${honestNumberOriginReply(Boolean(lead.importedFromRunId))}" Se ele pedir para parar, registre o opt-out.`,
+          }
+        : {}),
     });
     if (handoff === 'STATE_CHANGED')
       decision = { action: 'WAIT', rule: 2, reason: 'conversa mudou de estado durante a avaliação' };
@@ -614,6 +796,8 @@ export class ConversationsService {
       lastRunId: string | null;
       inboundId: string;
       suppressionSource?: SuppressionSource;
+      /** Resumo do handoff no lugar do automático (ex.: resposta honesta sugerida). */
+      summary?: string;
     },
   ): Promise<Handoff | 'STATE_CHANGED' | null> {
     try {
@@ -648,6 +832,7 @@ export class ConversationsService {
           reason: d.handoffReason,
           userId: null,
           classificationRunId: runs.classifyRunId,
+          ...(runs.summary ? { summary: runs.summary } : {}),
           ...(d.signal ? { signal: { signal: d.signal } } : {}),
         });
         if (d.handoffReason === 'AI_UNAVAILABLE') {

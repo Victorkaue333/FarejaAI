@@ -1,4 +1,13 @@
-import { fetchAll, parseWire, toConversation, toMessages, wire } from '@/lib/api/adapters';
+import {
+  fetchAll,
+  fetchAllPages,
+  isTruncated,
+  markTruncated,
+  parseWire,
+  toConversation,
+  toMessages,
+  wire,
+} from '@/lib/api/adapters';
 import { apiFetch, newId } from '@/lib/api/client';
 import type {
   ConversationState,
@@ -9,10 +18,10 @@ import type {
 } from '@/lib/api/contracts';
 import { isApiError } from '@/lib/api/errors';
 import { mockDelay, mockProblem } from '@/lib/api/mock';
-import { routeNotInContract } from '@/lib/api/pending';
 import type { Conversation, ConversationInsight, Message } from '@/lib/api/provisional';
 import { isMock } from '@/lib/env';
-import { getLead, leadsById } from '@/features/crm/api/crm';
+import { getLead, leadsById, transitionLead } from '@/features/crm/api/crm';
+import { listDocuments, setProposalStatus } from '@/features/documentos/api/documentos';
 import { mockLeads } from '@/features/crm/mocks/leads';
 import { decideAgentAction } from '../lib/decision';
 import {
@@ -83,17 +92,27 @@ export async function listConversations(state?: ConversationState): Promise<Conv
         .sort((a, b) => b.last_message_at.localeCompare(a.last_message_at)),
     );
   }
-  const [items, leads] = await Promise.all([
-    fetchAll('/v1/conversations', wire.conversation, 'A lista de conversas', { state }),
+  const [page, leads] = await Promise.all([
+    fetchAllPages('/v1/conversations', wire.conversation, 'A lista de conversas', { state }),
     leadsById(),
   ]);
   // Sem o lead não há nome nem status de contato; conversa órfã fica fora da lista em vez de quebrar a tela.
-  return items
-    .flatMap((c) => {
-      const lead = leads.get(c.lead_id);
-      return lead ? [toConversation(c, lead)] : [];
-    })
-    .sort((a, b) => b.last_message_at.localeCompare(a.last_message_at));
+  // Lista de leads cortada também esconde conversas: a tela avisa nos dois casos.
+  return markTruncated(
+    page.items
+      .flatMap((c) => {
+        const lead = leads.get(c.lead_id);
+        return lead ? [toConversation(c, lead)] : [];
+      })
+      .sort((a, b) => b.last_message_at.localeCompare(a.last_message_at)),
+    page.truncated || isTruncated(leads),
+  );
+}
+
+/** POST /v1/conversations/{id}/read — zera as não lidas de quem abriu a conversa. */
+export async function markConversationRead(id: string): Promise<void> {
+  if (!isMock()) return apiFetch<void>(path(id, '/read'), { method: 'POST' });
+  findConversation(id).unread_count = 0;
 }
 
 /** GET /v1/conversations/{id}/messages. */
@@ -107,10 +126,15 @@ export async function listMessages(id: string): Promise<Message[]> {
   );
 }
 
-/** Último resultado de IA + decisão do backend. Rota PENDENTE no contrato (ver provisional.ts). */
-export async function getInsight(id: string): Promise<SuggestionResult> {
-  if (!isMock())
-    return routeNotInContract('O último resultado de IA da conversa (ConversationInsight)');
+/** Análise guardada; `outdated` = chegou mensagem depois dela (o backend não devolve o rascunho antigo). */
+export type StoredInsight = SuggestionResult & { outdated?: boolean };
+
+/** GET /v1/conversations/{id}/insight — última análise gravada (null = ainda não houve). Nunca chama a IA. */
+export async function getInsight(id: string): Promise<StoredInsight | null> {
+  if (!isMock()) {
+    const r = await apiFetch<Partial<StoredInsight> | undefined>(path(id, '/insight'));
+    return r?.decision ? (r as StoredInsight) : null;
+  }
   const conv = findConversation(id);
   return mockDelay(() =>
     withDecision(conv, store.insights[id] ?? { classification: null, suggestion: null }),
@@ -131,7 +155,10 @@ function withDecision(conv: Conversation, insight: ConversationInsight): Suggest
   };
 }
 
-/** POST /v1/conversations — abre (ou retorna) a conversa do lead, canal SIMULATED. */
+/**
+ * POST /v1/conversations — abre (ou retorna) a conversa do lead. O canal é do backend: WHATSAPP quando o gateway
+ * real está ativo para a organização; SIMULATED fora disso. No mock, sempre SIMULATED.
+ */
 export async function openConversation(leadId: string): Promise<Conversation> {
   if (!isMock()) {
     const [raw, lead] = await Promise.all([
@@ -259,12 +286,20 @@ export async function acceptHandoff(id: string): Promise<HumanHandoff> {
   return structuredClone(conv.handoff);
 }
 
-/** POST /v1/conversations/{id}/automation — pausar, retomar ou devolver à IA. */
+/**
+ * POST /v1/conversations/{id}/automation — pausar, retomar ou devolver à IA. Devolver (HUMAN_ACTIVE → AI_ACTIVE)
+ * exige `reason` (auditado).
+ */
 export async function setAutomation(
   id: string,
   to: 'AI_ACTIVE' | 'AUTOMATION_PAUSED',
+  reason?: string,
 ): Promise<void> {
-  if (!isMock()) return apiFetch<void>(path(id, '/automation'), { method: 'POST', body: { to } });
+  if (!isMock())
+    return apiFetch<void>(path(id, '/automation'), {
+      method: 'POST',
+      body: reason ? { to, reason } : { to },
+    });
   await mockDelay(null, 300);
   const conv = findConversation(id);
   const allowed =
@@ -273,6 +308,13 @@ export async function setAutomation(
       : conv.state === 'AUTOMATION_PAUSED' || conv.state === 'HUMAN_ACTIVE';
   if (!allowed)
     invalidTransition(conv.state, `Mudança para ${to} não permitida pela tabela de estados`);
+  if (conv.state === 'HUMAN_ACTIVE' && to === 'AI_ACTIVE' && !reason?.trim())
+    mockProblem(
+      422,
+      'VALIDATION_FAILED',
+      'Motivo obrigatório',
+      'Motivo obrigatório para devolver à IA.',
+    );
   if (conv.state === 'HUMAN_ACTIVE' && conv.handoff) {
     conv.handoff = {
       ...conv.handoff,
@@ -281,6 +323,55 @@ export async function setAutomation(
     };
   }
   conv.state = to;
+}
+
+/** Passos da FSM até CONTACT_ALLOWED (só o modo mock; o backend faz isso na mesma transação). */
+const TO_CONTACT_ALLOWED: LeadStatus[] = ['RESEARCHED', 'QUALIFIED', 'CONTACT_ALLOWED'];
+
+/**
+ * POST /v1/leads/{leadId}/legal-basis — base legal B2B (interesse legítimo) para falar com o lead no canal, com a
+ * justificativa de quem decide (auditado). O backend registra a permissão e leva o lead até "Contato permitido" numa
+ * transação só (nunca para no meio); repetir não duplica. Nada é enviado aqui.
+ */
+export async function recordContactPermission(
+  conv: Pick<Conversation, 'id' | 'lead_id' | 'channel' | 'lead_status'>,
+  justification: string,
+): Promise<void> {
+  if (!isMock()) {
+    await apiFetch<unknown>(`/v1/leads/${conv.lead_id}/legal-basis`, {
+      method: 'POST',
+      body: { channel: conv.channel, justification: justification.trim() },
+      idempotencyKey: newId(),
+    });
+    return;
+  }
+  await mockDelay(null, 300);
+  findConversation(conv.id).contact_permission = true;
+  const from = TO_CONTACT_ALLOWED.indexOf(conv.lead_status);
+  if (conv.lead_status !== 'NEW' && from < 0) return; // já contatado ou adiante: nada a mover
+  for (const to of TO_CONTACT_ALLOWED.slice(from + 1))
+    await transitionLead(conv.lead_id, to, 'base legal registrada na conversa');
+}
+
+/**
+ * Cliente recusou (confirmado por humano, nunca automático): a proposta enviada vira "Recusada" e o backend leva
+ * o card para Perdido; sem proposta enviada, o lead vai para Perdido pelo mesmo caminho do menu "Mover" do CRM.
+ */
+export async function markClientRefused(leadId: string): Promise<'PROPOSAL' | 'LEAD'> {
+  const sent = (await listDocuments({ kind: 'proposal', status: 'SENT', lead_id: leadId })).find(
+    (d) => d.kind === 'proposal' && d.status === 'SENT' && d.lead_id === leadId,
+  );
+  if (sent) {
+    await setProposalStatus(sent.id, 'REJECTED');
+    return 'PROPOSAL';
+  }
+  await transitionLead(
+    leadId,
+    'LOST',
+    'Cliente disse na conversa que não tem interesse',
+    'NO_INTEREST',
+  );
+  return 'LEAD';
 }
 
 /** POST /v1/conversations/{id}/messages — envio humano, sempre pela política do backend (202). */

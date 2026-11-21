@@ -76,6 +76,20 @@ export class ConversationsController {
     return this.conversations.simulateInbound(actor, id, b.text, key, b.contact_name);
   }
 
+  /** Última análise gravada (FR-AI-002); `{}` quando ainda não houve análise. */
+  @Get(':conversationId/insight')
+  insight(@CurrentActor() actor: Actor, @Param('conversationId', UuidParam) id: string) {
+    return this.conversations.insight(actor, id);
+  }
+
+  /** Marca de leitura da pessoa da sessão (zera as não lidas dela); viewer também lê. */
+  @MinRole('viewer')
+  @Post(':conversationId/read')
+  @HttpCode(204)
+  async read(@CurrentActor() actor: Actor, @Param('conversationId', UuidParam) id: string) {
+    await this.conversations.markRead(actor, id);
+  }
+
   @Post(':conversationId/suggestions')
   @HttpCode(200)
   suggest(@CurrentActor() actor: Actor, @Param('conversationId', UuidParam) id: string) {

@@ -228,6 +228,7 @@ export const mockConversations: Conversation[] = seeds.map((s) => {
     last_message_at: minutesAgo(last[2]),
     unread_count: s.unread,
     lead_status: lead.status,
+    lead_phone: lead.phone,
     handoff: mockHandoffs.find((h) => h.conversation_id === conversationId(s.n)) ?? null,
   };
 });
@@ -401,6 +402,14 @@ export function classifyMock(text: string, contactName: string | null): Conversa
 
   if (/nao (me )?(envie|mande)|parar|pare de|descadastr|remov|nao quero receber/.test(t)) {
     return result('OPT_OUT', 0.95, { opt_out: true }, null);
+  }
+  if (/(nao|sem) (tenho |temos )?interesse|nao precisamos/.test(t)) {
+    return result(
+      'NOT_INTERESTED',
+      0.86,
+      {},
+      reply(`Sem problemas${greet}! Obrigado pelo retorno.`, 'WAIT', 0.7),
+    );
   }
   if (/pessoa|humano|atendente|vendedor/.test(t)) {
     return result(

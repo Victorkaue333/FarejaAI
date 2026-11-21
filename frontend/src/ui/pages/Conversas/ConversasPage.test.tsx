@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { conversationId } from '@/features/crm/mocks/leads';
@@ -65,6 +65,27 @@ describe('ConversasPage — Enviar sugestão', () => {
     await userEvent.click(button);
     expect(screen.getByLabelText('Responder como humano')).toHaveValue(
       'Perfeito, Diego! Se surgir qualquer dúvida sobre a proposta, estou por aqui.',
+    );
+  });
+});
+
+describe('ConversasPage — rascunho por conversa', () => {
+  it('cada conversa guarda o seu; trocar de conversa ou recarregar não apaga', async () => {
+    const first = renderAt(`c=${conversationId(3)}`);
+    await screen.findByText(/Perfeito, Diego!/);
+    await userEvent.type(screen.getByLabelText('Responder como humano'), 'Rascunho do Diego');
+
+    act(() => nav.go(`/conversas?c=${conversationId(4)}`));
+    await screen.findByText(/Claro, Helena! Vou chamar uma pessoa/);
+    expect(screen.getByLabelText('Responder como humano')).toHaveValue('');
+
+    act(() => nav.go(`/conversas?c=${conversationId(3)}`));
+    expect(await screen.findByLabelText('Responder como humano')).toHaveValue('Rascunho do Diego');
+
+    first.unmount(); // recarregar a página
+    renderAt(`c=${conversationId(3)}`);
+    await waitFor(() =>
+      expect(screen.getByLabelText('Responder como humano')).toHaveValue('Rascunho do Diego'),
     );
   });
 });

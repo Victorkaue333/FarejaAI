@@ -1,15 +1,20 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { isSendOutcomeUncertain } from '@/lib/api/errors';
 import type { Conversation } from '@/lib/api/provisional';
 import { isMock } from '@/lib/env';
+import { clearDrafts } from '@/lib/hooks/use-draft';
 import {
   acceptHandoff,
   getInsight,
   getMessagingStatus,
   listConversations,
   listMessages,
+  markClientRefused,
+  markConversationRead,
   openConversation,
+  recordContactPermission,
   requestHandoff,
   requestSuggestion,
   reviewSend,
@@ -34,25 +39,59 @@ export const useMessagingStatus = () =>
     staleTime: 30_000,
   });
 
-/** Lista completa: filtros por estado são aplicados na tela para manter as contagens dos chips. */
-export const useConversations = () =>
-  useQuery({ queryKey: conversasKeys.list, queryFn: () => listConversations() });
-
-export const useMessages = (id: string) =>
-  useQuery({ queryKey: conversasKeys.messages(id), queryFn: () => listMessages(id) });
-
-export const useInsight = (id: string) =>
-  useQuery({
-    queryKey: conversasKeys.insight(id),
-    queryFn: () => getInsight(id),
-    // modo api: a leitura é 501 (rota pendente); não refazer para não apagar a sugestão gerada
-    ...(isMock() ? {} : { retry: false, staleTime: Infinity }),
-  });
+/**
+ * Polling leve só no modo api (mensagem nova chega pelo backend; sem websocket). O React Query pausa com a aba
+ * em segundo plano. A lista recarrega também os leads (nome/status), por isso o intervalo maior.
+ */
+const poll = (ms: number) => (isMock() ? false : ms);
 
 /**
- * Mutação que, ao terminar, recarrega a lista e as mensagens (as respostas não trazem a conversa).
- * No modo api o insight não é recarregado: a rota de leitura não existe (501) e apagaria a última sugestão.
+ * Falha de um polling com dados na tela não vira tela de erro (desmontaria a conversa e o rascunho digitado);
+ * o próximo ciclo tenta de novo. Sem dados, o erro aparece normalmente.
  */
+export function keepData<Q extends { data?: unknown; isError: boolean }>(q: Q): Q {
+  return q.isError && q.data !== undefined ? ({ ...q, isError: false } as Q) : q;
+}
+
+/** Lista completa: filtros por estado são aplicados na tela para manter as contagens dos chips. */
+export const useConversations = () =>
+  keepData(
+    useQuery({
+      queryKey: conversasKeys.list,
+      queryFn: () => listConversations(),
+      refetchInterval: poll(15_000),
+    }),
+  );
+
+export const useMessages = (id: string) =>
+  keepData(
+    useQuery({
+      queryKey: conversasKeys.messages(id),
+      queryFn: () => listMessages(id),
+      refetchInterval: poll(10_000),
+    }),
+  );
+
+/** Última análise gravada (GET .../insight): sobrevive ao recarregar; mensagem nova a marca como antiga. */
+export const useInsight = (id: string) =>
+  keepData(
+    useQuery({
+      queryKey: conversasKeys.insight(id),
+      queryFn: () => getInsight(id),
+      refetchInterval: poll(15_000),
+    }),
+  );
+
+/** Abrir a conversa zera as não lidas de quem abriu; recarrega só a lista. */
+export function useMarkRead() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: markConversationRead,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: conversasKeys.list }),
+  });
+}
+
+/** Mutação que, ao terminar, recarrega lista, mensagens e análise (as respostas não trazem a conversa). */
 function useConversationMutation<V, R>(
   fn: (vars: V) => Promise<R>,
   onSuccess?: (data: R, vars: V) => void,
@@ -64,10 +103,7 @@ function useConversationMutation<V, R>(
     onSettled: () => {
       // envio e mensagem recebida podem mudar o LeadStatus (CONTACTED/REPLIED) no backend
       void queryClient.invalidateQueries({ queryKey: ['crm'] });
-      return queryClient.invalidateQueries({
-        queryKey: conversasKeys.all,
-        predicate: (q) => isMock() || q.queryKey[1] !== 'insight',
-      });
+      return queryClient.invalidateQueries({ queryKey: conversasKeys.all });
     },
   });
 }
@@ -89,12 +125,36 @@ export const useAssumeConversation = () =>
   });
 
 export const useSetAutomation = () =>
-  useConversationMutation((v: { id: string; to: 'AI_ACTIVE' | 'AUTOMATION_PAUSED' }) =>
-    setAutomation(v.id, v.to),
+  useConversationMutation(
+    (v: { id: string; to: 'AI_ACTIVE' | 'AUTOMATION_PAUSED'; reason?: string }) =>
+      setAutomation(v.id, v.to, v.reason),
   );
 
+export const useRecordContactPermission = () =>
+  useConversationMutation(
+    (v: {
+      conv: Pick<Conversation, 'id' | 'lead_id' | 'channel' | 'lead_phone' | 'lead_status'>;
+      justification: string;
+    }) => recordContactPermission(v.conv, v.justification),
+    // Aqui e não na tela: o formulário some com o sucesso (permissão registrada) antes do callback do mutate.
+    (_data, v) => clearDrafts(`:base-legal:${v.conv.id}`),
+  );
+
+/**
+ * Envio confirmado (ou de resultado incerto, sem "tentar de novo") apaga o rascunho guardado da conversa aqui,
+ * e não só na tela: se a pessoa trocou de conversa antes da resposta, ele não volta para ser reenviado.
+ */
 export const useSendHumanMessage = () =>
-  useConversationMutation((v: { id: string; text: string }) => sendHumanMessage(v.id, v.text));
+  useConversationMutation(async (v: { id: string; text: string }) => {
+    try {
+      const sent = await sendHumanMessage(v.id, v.text);
+      clearDrafts(`:conversa:${v.id}`);
+      return sent;
+    } catch (e) {
+      if (isSendOutcomeUncertain(e)) clearDrafts(`:conversa:${v.id}`);
+      throw e;
+    }
+  });
 
 export const useReviewSend = () =>
   useConversationMutation((v: { messageId: string; outcome: SendReviewOutcome }) =>
@@ -106,3 +166,11 @@ export const useSimulateInbound = () =>
 
 export const useOpenConversation = () =>
   useConversationMutation((leadId: string) => openConversation(leadId));
+
+/** Cliente recusou: proposta → Recusada (ou lead → Perdido). Recarrega CRM, conversas e documentos. */
+export function useMarkClientRefused() {
+  const queryClient = useQueryClient();
+  return useConversationMutation(markClientRefused, () => {
+    void queryClient.invalidateQueries({ queryKey: ['documentos'] });
+  });
+}

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ChevronDown, ListFilter, Search } from 'lucide-react';
 import { IdentityHint } from '@/components/app/identity-hint';
 import { InitialsAvatar } from '@/components/app/initials-avatar';
-import { EmptyState } from '@/components/app/states';
+import { EmptyState, TruncatedNote } from '@/components/app/states';
 import { ConversationStateBadge } from '@/components/app/status-badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -150,6 +150,7 @@ export function ConversationList({
           </DropdownMenu>
         </div>
       </div>
+      <TruncatedNote list={conversations} className="px-3 py-1" />
 
       {visible.length === 0 ? (
         <EmptyState

@@ -11,7 +11,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
-import { useLeads, useOpportunities } from '@/features/crm/hooks/use-crm';
+import { useLeadTimeline, useLeads, useOpportunities } from '@/features/crm/hooks/use-crm';
 import type { Conversation } from '@/lib/api/provisional';
 import { formatBRL, formatDateTime } from '@/lib/format';
 
@@ -47,6 +47,8 @@ export function CommercialHistory({
 /** Montado só com o painel aberto, para não buscar o CRM à toa. */
 function HistoryBody({ leadId }: { leadId: string }) {
   const leads = useLeads();
+  // Atividades vêm da linha do tempo do lead (a lista de oportunidades não traz o histórico).
+  const activities = useLeadTimeline(leadId).data?.items ?? [];
   const opportunities = useOpportunities();
   return (
     <QueryState query={leads}>
@@ -106,17 +108,17 @@ function HistoryBody({ leadId }: { leadId: string }) {
                           </p>
                         </div>
                         <h4 className="text-sm font-semibold">Atividades</h4>
-                        {opp.activities.length === 0 ? (
+                        {activities.length === 0 ? (
                           <p className="text-sm text-muted-foreground">
                             Nenhuma atividade registrada.
                           </p>
                         ) : (
                           <ol className="flex flex-col gap-2 border-l border-border pl-4">
-                            {opp.activities.map((a) => (
+                            {activities.map((a) => (
                               <li key={a.id} className="text-sm">
                                 <p>{a.summary}</p>
                                 <p className="text-xs text-muted-foreground">
-                                  {a.author_name} ·{' '}
+                                  {a.author_name ?? 'Automático'} ·{' '}
                                   <time dateTime={a.created_at}>
                                     {formatDateTime(a.created_at)}
                                   </time>
