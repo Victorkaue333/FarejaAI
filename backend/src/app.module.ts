@@ -6,6 +6,7 @@ import { InfraModule } from './infra/infra.module';
 import { QueueModule } from './infra/queue/queue.module';
 import { AgentConfigModule } from './modules/agent-config/agent-config.module';
 import { AiClientModule, AiGatewayModule } from './modules/ai-gateway/ai.module';
+import { AlertsModule } from './modules/alerts/alerts.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -14,6 +15,7 @@ import { ComplianceModule } from './modules/compliance/compliance.module';
 import { ConversationsModule } from './modules/conversations/conversations.module';
 import { CrmModule } from './modules/crm/crm.module';
 import { DocumentsModule } from './modules/documents/documents.module';
+import { FollowupsModule } from './modules/followups/followups.module';
 import { HealthModule } from './modules/health/health.module';
 import { KnowledgeModule } from './modules/knowledge/knowledge.module';
 import { LeadImportModule } from './modules/lead-import/lead-import.module';
@@ -47,6 +49,8 @@ import { StudioModule } from './modules/studio/studio.module';
     DocumentsModule,
     ConversationsModule,
     CampaignsModule,
+    FollowupsModule,
+    AlertsModule,
     AiGatewayModule,
     KnowledgeModule,
     CommercialCatalogModule,

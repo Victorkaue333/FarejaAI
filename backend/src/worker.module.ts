@@ -14,6 +14,7 @@ import {
 } from './infra/queue/queue.module';
 import { CampaignsModule } from './modules/campaigns/campaigns.module';
 import { CampaignsService } from './modules/campaigns/campaigns.service';
+import { FollowupsModule, FollowupsService } from './modules/followups/followups.module';
 import { GatewayEvent } from './modules/conversations/whatsapp/gateway-contract';
 import { SendReconciliationService } from './modules/conversations/whatsapp/send-reconciliation';
 import { WhatsAppEventsService, WhatsAppModule } from './modules/conversations/whatsapp/whatsapp.module';
@@ -26,6 +27,7 @@ const RETENTION_INTERVAL_MS = 10 * 60_000;
 const SEND_RECONCILE_INTERVAL_MS = 60_000;
 const OUTBOX_BATCH = 100;
 const CAMPAIGN_TICK_MS = 20_000;
+const FOLLOWUP_MAINTAIN_MS = 5 * 60_000;
 
 /**
  * Publicador da outbox (FR-EVT-001): lê core.domain_events com published_at nulo (FOR UPDATE SKIP LOCKED,
@@ -184,6 +186,35 @@ export class CampaignSenderMaintenance implements OnApplicationBootstrap, OnAppl
   }
 }
 
+/** Follow-up (FR-CAMP-004): envio no ritmo da campanha; geração e cancelamentos a cada 5 min. */
+@Injectable()
+export class FollowupMaintenance implements OnApplicationBootstrap, OnApplicationShutdown {
+  private timers: NodeJS.Timeout[] = [];
+  private running = { send: false, maintain: false };
+
+  constructor(private readonly followups: FollowupsService) {}
+
+  onApplicationBootstrap() {
+    const every = (ms: number, task: 'send' | 'maintain', fn: () => Promise<unknown>) =>
+      this.timers.push(
+        setInterval(() => {
+          if (this.running[task]) return;
+          this.running[task] = true;
+          void fn()
+            .catch((err: Error) =>
+              logger.event('warn', 'maintenance_failed', { task: `followup_${task}`, error: err.message }),
+            )
+            .finally(() => (this.running[task] = false));
+        }, ms),
+      );
+    every(CAMPAIGN_TICK_MS, 'send', () => this.followups.tick());
+    every(FOLLOWUP_MAINTAIN_MS, 'maintain', () => this.followups.maintain());
+  }
+  onApplicationShutdown() {
+    this.timers.forEach(clearInterval);
+  }
+}
+
 /** Fila genérica: despacha pelo nome do job para o handler registrado (JobRegistry). */
 @Processor(JOBS_QUEUE)
 export class JobsProcessor extends WorkerHost {
@@ -232,6 +263,7 @@ export class WhatsAppEventsProcessor extends WorkerHost {
     WhatsAppModule,
     ProspectingModule,
     CampaignsModule,
+    FollowupsModule,
     BullModule.registerQueue({ name: WHATSAPP_EVENTS_QUEUE }),
   ],
   providers: [
@@ -239,6 +271,7 @@ export class WhatsAppEventsProcessor extends WorkerHost {
     ProspectingMaintenance,
     SendReconciliationMaintenance,
     CampaignSenderMaintenance,
+    FollowupMaintenance,
     JobsProcessor,
     DomainEventsProcessor,
     WhatsAppEventsProcessor,
