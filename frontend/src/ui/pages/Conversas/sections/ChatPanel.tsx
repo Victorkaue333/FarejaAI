@@ -518,20 +518,18 @@ function LegalBasisForm({ conversation: conv }: { conversation: Conversation }) 
   const [text, setText] = useDraft(`base-legal:${conv.id}`, '');
   const [error, setError] = useState<string | null>(null);
   const ok = text.trim().length >= 30;
+  const submit = () => {
+    setError(null);
+    record.mutate(
+      { conv, justification: text },
+      { onSuccess: () => setText(''), onError: (err) => setError(describeError(err)) },
+    );
+  };
   return (
     <details className="rounded-lg border border-border bg-card p-2 text-sm">
       <summary className="cursor-pointer font-medium">Registrar base legal para contato</summary>
-      <form
-        className="mt-2 flex flex-col gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setError(null);
-          record.mutate(
-            { conv, justification: text },
-            { onSuccess: () => setText(''), onError: (err) => setError(describeError(err)) },
-          );
-        }}
-      >
+      {/* div, não form: fica dentro do formulário de resposta (form dentro de form quebra a hidratação). */}
+      <div className="mt-2 flex flex-col gap-2">
         <label htmlFor={`base-legal-${conv.id}`} className="text-xs text-muted-foreground">
           Interesse legítimo B2B: por que faz sentido falar com esta empresa? (mínimo 30 caracteres;
           fica registrado com o seu nome e o lead passa a “Contato permitido”). Na primeira
@@ -546,7 +544,7 @@ function LegalBasisForm({ conversation: conv }: { conversation: Conversation }) 
           placeholder="Ex.: clínica sem site, com telefone comercial público; oferta de site para o negócio"
         />
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="submit" size="sm" disabled={!ok || record.isPending}>
+          <Button type="button" size="sm" disabled={!ok || record.isPending} onClick={submit}>
             Registrar base legal
           </Button>
           <Link
@@ -561,7 +559,7 @@ function LegalBasisForm({ conversation: conv }: { conversation: Conversation }) 
             {error}
           </p>
         )}
-      </form>
+      </div>
     </details>
   );
 }
