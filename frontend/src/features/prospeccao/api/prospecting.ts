@@ -60,7 +60,8 @@ function checkScraperQuota(request: ProspectingSearchRequest) {
   if (future(q.blocked_until)) mockProblem(503, 'SCRAPER_BLOCKED', 'Coleta bloqueada');
   if (q.busy) mockProblem(409, 'SCRAPER_BUSY', 'Já há uma busca em andamento');
   if (q.searches_left_today <= 0) mockProblem(429, 'SCRAPER_DAILY_LIMIT', 'Limite diário');
-  if (future(q.next_allowed_at)) mockProblem(429, 'SCRAPER_INTERVAL', 'Intervalo mínimo');
+  if (future(q.next_allowed_at) && !request.skip_interval)
+    mockProblem(429, 'SCRAPER_INTERVAL', 'Intervalo mínimo');
 }
 
 /** GET /v1/prospecting/searches — última execução para abrir a página com resultados. */

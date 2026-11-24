@@ -24,6 +24,8 @@ const SearchRequest = z.strictObject({
   mode: z.enum(['city', 'neighborhoods']).optional(),
   enrich_contacts: z.boolean().optional(),
   read_reviews: z.boolean().optional(),
+  // Só maps_scraper: admin+ pula o intervalo mínimo entre buscas (cota diária, 1 por vez e bloqueio continuam).
+  skip_interval: z.boolean().optional(),
 });
 const ConfirmBody = z.object({ estimate_id: z.uuid() });
 const CandidatesQuery = CursorQuery.extend({ view: z.enum(['new', 'previous', 'uncertain']).default('new') });

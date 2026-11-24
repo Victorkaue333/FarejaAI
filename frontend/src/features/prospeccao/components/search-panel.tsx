@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Calculator, ChevronDown, Play, RotateCcw, Search } from 'lucide-react';
@@ -24,11 +24,13 @@ import type {
   ProspectingSource,
   ProspectingSourceInfo,
 } from '@/lib/api/contracts';
+import { useSession } from '@/features/auth/hooks/use-session';
 import { isMock } from '@/lib/env';
 import { formatDateTime, formatNumber } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { newId, useEstimate, useRunSearch } from '../hooks/use-prospecting';
 import {
+  onlyIntervalBlock,
   quotaBlockReason,
   quotaSummary,
   SCRAPER_TERMS_NOTICE,
@@ -124,6 +126,21 @@ function EstimateSummary({ estimate }: { estimate: ProspectingEstimate }) {
  * seguida; fonte paga (Places API) mostra a estimativa e só executa com confirmação explícita.
  * Cota, intervalo, 1 por vez e bloqueio após captcha são decididos no backend; aqui só aparecem.
  */
+/** Re-renderiza a cada segundo enquanto `until` estiver no futuro (contador do intervalo). */
+function useTickUntil(until: string | null | undefined) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!until) return;
+    const end = new Date(until).getTime();
+    if (end <= Date.now()) return;
+    const t = setInterval(() => {
+      setTick((n) => n + 1);
+      if (Date.now() >= end) clearInterval(t);
+    }, 1_000);
+    return () => clearInterval(t);
+  }, [until]);
+}
+
 export function SearchPanel({
   onRunStarted,
   simulated = false,
@@ -140,7 +157,14 @@ export function SearchPanel({
   const scraper = sourceInfo?.source === 'maps_scraper';
   // A fonte é relida depois de cada execução; a cota da estimativa pode estar velha.
   const quota = sourceInfo?.scraper_quota ?? estimate.data?.scraper_quota ?? null;
+  // Contador do intervalo: re-renderiza a cada segundo até a próxima busca liberar.
+  useTickUntil(scraper ? quota?.next_allowed_at : null);
   const quotaBlocked = scraper && quota ? quotaBlockReason(quota) : null;
+  const role = useSession().data?.role;
+  // Pular o intervalo: só owner/admin e só quando nada além dele segura a busca (o servidor confere de novo).
+  const canSkip =
+    scraper && !!quota && onlyIntervalBlock(quota) && (role === 'owner' || role === 'admin');
+  const [skipArmed, setSkipArmed] = useState(false);
   const [scraperOpts, setScraperOpts] = useState<ScraperOptionsValue>(DEFAULT_SCRAPER_OPTIONS);
   const advanced = useSyncExternalStore(subscribeAdvanced, readAdvanced, () => false);
   const runSearch = useRunSearch();
@@ -175,35 +199,39 @@ export function SearchPanel({
       { onSuccess: (run) => onRunStarted(run, e.request) },
     );
 
-  const onSubmit = handleSubmit(
-    (values) => {
-      runSearch.reset();
-      const key = newId();
-      setRunKey(key);
-      estimate.mutate(
-        {
-          segment: values.segment,
-          city: values.city,
-          radius_m: values.radius_km * 1000,
-          max_calls: values.max_calls,
-          // Só maps_scraper; as outras fontes não recebem os campos.
-          ...(scraper ? scraperOpts : {}),
-        },
-        {
-          onSuccess: (e) => {
-            if (isFreeSource(e)) startRun(e, key);
+  const submit = (skipInterval: boolean) =>
+    handleSubmit(
+      (values) => {
+        runSearch.reset();
+        const key = newId();
+        setRunKey(key);
+        estimate.mutate(
+          {
+            segment: values.segment,
+            city: values.city,
+            radius_m: values.radius_km * 1000,
+            max_calls: values.max_calls,
+            // Só maps_scraper; as outras fontes não recebem os campos.
+            ...(scraper ? scraperOpts : {}),
+            ...(skipInterval ? { skip_interval: true } : {}),
           },
-        },
-      );
-    },
-    // Erro num campo recolhido: abre a seção e, se for o primeiro erro, leva o foco até ele
-    // (o foco automático do formulário não alcança campo escondido).
-    (errs) => {
-      if (!errs.radius_km && !errs.max_calls) return;
-      setAdvanced(true);
-      if (errs.max_calls && !errs.segment && !errs.city) setTimeout(() => setFocus('max_calls'));
-    },
-  );
+          {
+            onSuccess: (e) => {
+              setSkipArmed(false);
+              if (isFreeSource(e)) startRun(e, key);
+            },
+          },
+        );
+      },
+      // Erro num campo recolhido: abre a seção e, se for o primeiro erro, leva o foco até ele
+      // (o foco automático do formulário não alcança campo escondido).
+      (errs) => {
+        if (!errs.radius_km && !errs.max_calls) return;
+        setAdvanced(true);
+        if (errs.max_calls && !errs.segment && !errs.city) setTimeout(() => setFocus('max_calls'));
+      },
+    );
+  const onSubmit = submit(false);
 
   const onConfirm = () => {
     if (estimate.data && runKey) startRun(estimate.data, runKey);
@@ -361,6 +389,38 @@ export function SearchPanel({
             {quotaBlocked}
           </p>
         )}
+        {canSkip &&
+          (skipArmed ? (
+            <div
+              role="group"
+              aria-label="Buscar antes do intervalo"
+              className="flex flex-col gap-2 rounded-md border border-border-strong p-3 text-xs"
+            >
+              <p>
+                O intervalo diminui a chance de o Google bloquear a coleta. Buscar agora mesmo
+                assim? Fica registrado na auditoria, e o limite diário continua valendo.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" onClick={submit(true)} disabled={busy}>
+                  <ActionIcon icon={Search} busy={busy} />
+                  Buscar agora
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => setSkipArmed(false)}>
+                  Cancelar
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="self-start"
+              onClick={() => setSkipArmed(true)}
+            >
+              Buscar mesmo assim
+            </Button>
+          ))}
         {scraper && <p className="text-xs text-muted-foreground">{SCRAPER_TERMS_NOTICE}</p>}
       </form>
 

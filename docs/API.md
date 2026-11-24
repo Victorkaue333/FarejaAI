@@ -152,6 +152,8 @@ Content-Type: application/json
 
 ### `health` — `/v1/health`
 
+Com a fonte `maps_scraper` (FR-PROS-008), a estimativa confere a cota antes de criar o `estimate_id`, e a confirmação confere de novo: pausa após bloqueio do Google (`503`), uma coleta por vez (`409`), teto diário e intervalo mínimo entre buscas (`429`). Desde 2026-11-24, `skip_interval: true` deixa owner/admin buscar antes do fim do intervalo (outros papéis recebem `403`). O resto da cota continua valendo, e a confirmação registra `interval_skipped` na auditoria.
+
 Rota pública, sem sessão, usada pelo healthcheck do container. Responde `200` com `status` (`ok`, `degraded` ou `down`) e um mapa `checks` com `up`/`down` para banco, Redis e AI Engine. O AI Engine tem um `GET /health` equivalente, sem prefixo `/v1`, acessível apenas na rede interna.
 
 ### `users` — `/v1/users`

@@ -16,7 +16,8 @@
         "max_calls": { "type": "integer", "minimum": 1, "maximum": 21, "description": "Teto de chamadas searchText (grade de 7 pontos × 3 páginas no máximo). Ignorado em maps_scraper (1 job por busca)." },
         "mode": { "type": "string", "enum": ["city", "neighborhoods"], "default": "city", "description": "Só maps_scraper: cidade inteira ou bairro a bairro (desligado por padrão no servidor: 422 NEIGHBORHOOD_MODE_DISABLED). Aditivo (2026-11-19)." },
         "enrich_contacts": { "type": "boolean", "default": false, "description": "Só maps_scraper: visita o site de cada empresa atrás de e-mails e redes. Aditivo (2026-11-19)." },
-        "read_reviews": { "type": "boolean", "default": false, "description": "Só maps_scraper: lê até 5 avaliações por empresa. Aditivo (2026-11-19)." }
+        "read_reviews": { "type": "boolean", "default": false, "description": "Só maps_scraper: lê até 5 avaliações por empresa. Aditivo (2026-11-19)." },
+        "skip_interval": { "type": "boolean", "default": false, "description": "Só maps_scraper, owner/admin (403 FORBIDDEN para os demais): pula o intervalo mínimo entre buscas. Bloqueio do Google, 1 por vez e teto diário continuam valendo; a confirmação audita interval_skipped. Não volta em `request`. Aditivo (2026-11-24)." }
       }
     },
     "estimate": {

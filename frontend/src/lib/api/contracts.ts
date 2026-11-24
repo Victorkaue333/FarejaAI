@@ -63,6 +63,8 @@ export interface ProspectingSearchRequest {
   enrich_contacts?: boolean;
   /** Só maps_scraper: lê até 5 avaliações por empresa (mais lento). Padrão: false. */
   read_reviews?: boolean;
+  /** Só maps_scraper, owner/admin: pula o intervalo mínimo entre buscas (auditado no servidor). */
+  skip_interval?: boolean;
 }
 
 /** Contenção de volume da coleta maps_scraper (GET /v1/prospecting/source e estimativa). */

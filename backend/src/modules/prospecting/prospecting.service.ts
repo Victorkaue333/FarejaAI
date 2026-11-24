@@ -2,7 +2,7 @@ import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
 import type { Company, ExclusionReason, Lead, MatchConfidence, MatchMethod, Prisma, SearchRun } from '@fareja/database';
 import { z } from 'zod';
 
-import { AppError, conflict, notFound, unprocessable } from '../../common/errors';
+import { AppError, conflict, forbidden, notFound, unprocessable } from '../../common/errors';
 import { logger } from '../../common/logger';
 import { APP_CONFIG, type AppConfig } from '../../config/env';
 import { simulatedWebsiteReachable } from '../../infra/google-places/fake-places.client';
@@ -29,7 +29,7 @@ import {
 import { isOsmPlace, OSM_FIELDS, OSM_REVALIDATE_MS, OSM_SKU } from '../../infra/osm/osm-places.client';
 import { JobRegistry, JobsService } from '../../infra/queue/queue.module';
 import { AuditService } from '../audit/audit.module';
-import type { Actor } from '../auth/auth.decorators';
+import { type Actor, ROLE_RANK } from '../auth/auth.decorators';
 import { LeadsService } from '../leads/leads.service';
 import { estimateCost, planCalls, type Reservation, runGridSearch } from './grid-search';
 import {
@@ -103,6 +103,8 @@ export interface SearchRequest {
   mode?: 'city' | 'neighborhoods';
   enrich_contacts?: boolean;
   read_reviews?: boolean;
+  /** Só maps_scraper: admin+ pula o intervalo mínimo (gravado em options.skip_interval e auditado). */
+  skip_interval?: boolean;
 }
 
 /** maps_scraper: opções gravadas em search_runs.options. */
@@ -403,8 +405,11 @@ export class ProspectingService implements OnModuleInit {
     };
   }
 
-  /** Recusa a busca pela cota (ordem: bloqueio, 1 por vez, teto diário, intervalo). */
-  private assertScraperAllowed(q: ScraperQuota) {
+  /**
+   * Recusa a busca pela cota (ordem: bloqueio, 1 por vez, teto diário, intervalo). `skipInterval` (admin+, pedido
+   * explícito) pula só o intervalo; bloqueio do Google, 1 por vez e teto diário valem sempre.
+   */
+  private assertScraperAllowed(q: ScraperQuota, skipInterval = false) {
     if (q.blocked_until)
       throw new AppError(
         503,
@@ -418,7 +423,7 @@ export class ProspectingService implements OnModuleInit {
         'SCRAPER_DAILY_LIMIT',
         `Limite de ${q.searches_per_day} buscas por dia no Google Maps atingido.`,
       );
-    if (q.next_allowed_at)
+    if (q.next_allowed_at && !skipInterval)
       throw new AppError(
         429,
         'SCRAPER_INTERVAL',
@@ -527,7 +532,10 @@ export class ProspectingService implements OnModuleInit {
         'NEIGHBORHOOD_MODE_DISABLED',
         'Modo bairro a bairro desligado no servidor (MAPS_SCRAPER_NEIGHBORHOOD_MODE).',
       );
-    this.assertScraperAllowed(quota);
+    const skipInterval = req.skip_interval === true;
+    if (skipInterval && ROLE_RANK[actor.role] < ROLE_RANK.admin)
+      throw forbidden('Só administradores podem buscar antes do intervalo mínimo.');
+    this.assertScraperAllowed(quota, skipInterval);
     const options: ScraperOptions = scraperOptionsOf(req);
     const run = await this.db.searchRun.create({
       data: {
@@ -543,7 +551,8 @@ export class ProspectingService implements OnModuleInit {
         estimatedCostAmount: 0,
         estimatedCostCurrency: 'BRL',
         priceTableVersion: SCRAPER_PRICE_VERSION,
-        options: options as unknown as Prisma.InputJsonValue,
+        // skip_interval fica fora de ScraperOptions: não aparece na execução devolvida pela API.
+        options: { ...options, ...(skipInterval ? { skip_interval: true } : {}) } as unknown as Prisma.InputJsonValue,
         estimateExpiresAt: new Date(Date.now() + ESTIMATE_TTL_MS),
       },
     });
@@ -574,11 +583,12 @@ export class ProspectingService implements OnModuleInit {
       if (this.exhausted(l, await this.usedToday(this.db, actor.organizationId), SEARCH_SKU))
         throw new AppError(429, 'BUDGET_EXCEEDED', 'Teto diário (chamadas ou orçamento) da Places atingido.');
     }
+    const intervalSkipped = (run.options as { skip_interval?: unknown } | null)?.skip_interval === true;
     const confirmed = await this.db.$transaction(async (tx) => {
       if (this.scraper) {
         // Lock global: duas confirmações simultâneas nunca passam juntas pela cota (1 por vez, intervalo).
         await lock(tx, 'maps_scraper:quota');
-        this.assertScraperAllowed(await this.scraperQuota(tx, actor.organizationId));
+        this.assertScraperAllowed(await this.scraperQuota(tx, actor.organizationId), intervalSkipped);
       }
       const { count } = await tx.searchRun.updateMany({
         where: { id: run.id, status: null },
@@ -596,6 +606,7 @@ export class ProspectingService implements OnModuleInit {
           sku: run.sku,
           simulated: this.places.simulated,
           source: this.places.source,
+          ...(intervalSkipped ? { interval_skipped: true } : {}),
         },
       });
       return tx.searchRun.findUniqueOrThrow({ where: { id: run.id } });

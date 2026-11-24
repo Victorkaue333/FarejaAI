@@ -151,9 +151,23 @@ export function quotaBlockReason(q: ScraperQuota): string | null {
   if (q.busy) return 'Já há uma busca na fila ou rodando. Aguarde terminar (1 por vez).';
   if (q.searches_left_today <= 0)
     return `Limite diário atingido (${q.searches_per_day} buscas). Tente amanhã.`;
-  if (isFuture(q.next_allowed_at))
-    return `Intervalo mínimo de ${q.min_interval_minutes} min entre buscas: a próxima pode às ${formatTime(q.next_allowed_at)}.`;
+  if (isFuture(q.next_allowed_at)) {
+    const left = intervalCountdown(q);
+    return `Intervalo mínimo de ${q.min_interval_minutes} min entre buscas: a próxima pode às ${formatTime(q.next_allowed_at)}${left ? ` (faltam ${left})` : ''}.`;
+  }
   return null;
+}
+
+/** Só o intervalo segura a busca (sem bloqueio, fila livre, cota do dia sobrando): owner/admin podem pular. */
+export const onlyIntervalBlock = (q: ScraperQuota) =>
+  !isFuture(q.blocked_until) && !q.busy && q.searches_left_today > 0 && isFuture(q.next_allowed_at);
+
+/** Tempo até `next_allowed_at` em "m:ss"; null quando já passou. */
+export function intervalCountdown(q: ScraperQuota, now = Date.now()): string | null {
+  if (!q.next_allowed_at) return null;
+  const s = Math.ceil((new Date(q.next_allowed_at).getTime() - now) / 1000);
+  if (s <= 0) return null;
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 /** Cota em uma linha: "3 de 5 buscas restantes hoje · próxima às 11:30". */

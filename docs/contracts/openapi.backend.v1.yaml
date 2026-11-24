@@ -216,7 +216,8 @@ paths:
       description: >-
         Em maps_scraper (FR-PROS-008) confere a cota antes de criar a estimativa (de novo na confirmação, sob lock):
         503 SCRAPER_BLOCKED (pausa após captcha), 409 SCRAPER_BUSY (1 por vez), 429 SCRAPER_DAILY_LIMIT,
-        429 SCRAPER_INTERVAL e 422 NEIGHBORHOOD_MODE_DISABLED.
+        429 SCRAPER_INTERVAL e 422 NEIGHBORHOOD_MODE_DISABLED. Com `skip_interval: true` (owner/admin; 403 FORBIDDEN
+        para os demais) o intervalo mínimo é pulado e a confirmação registra `interval_skipped` na auditoria.
       requestBody:
         required: true
         content:
@@ -230,6 +231,7 @@ paths:
             application/json:
               schema:
                 $ref: './schemas/ProspectingSearch.schema.json#/$defs/estimate'
+        '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/Problem' }

@@ -218,6 +218,15 @@ describe('prospecção com maps_scraper (serviço falso)', () => {
     // Intervalo mínimo (global).
     const soon = await sales.post('/v1/prospecting/estimates', req);
     expect([soon.status, soon.body.code]).toEqual([429, 'SCRAPER_INTERVAL']);
+    // Pular o intervalo: só admin+, gravado na estimativa (para a confirmação e a auditoria) e fora da resposta.
+    const salesSkip = await sales.post('/v1/prospecting/estimates', { ...req, skip_interval: true });
+    expect([salesSkip.status, salesSkip.body.code]).toEqual([403, 'FORBIDDEN']);
+    const admin = await login(server, o.users.admin.email);
+    const skip = await admin.post('/v1/prospecting/estimates', { ...req, skip_interval: true });
+    expect(skip.status).toBe(200);
+    expect(skip.body.request).not.toHaveProperty('skip_interval');
+    const skipRun = await db.searchRun.findUniqueOrThrow({ where: { id: skip.body.estimate_id } });
+    expect(skipRun.options).toMatchObject({ skip_interval: true });
     await db.$executeRaw`UPDATE prospecting.search_runs SET confirmed_at = now() - interval '10 minutes' WHERE id = ${run.body.id}::uuid`;
 
     // Segunda busca: Google mostra captcha → para, guarda o que veio, bloqueia novas buscas.
