@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "pnpm --dir frontend dev",
+    "dev:all": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-all.ps1",
     "dev:backend": "pnpm --dir backend dev",
     "dev:worker": "pnpm --dir backend build && node --env-file=.env backend/dist/worker.js",
     "dev:ai": "uv --directory ai_engine run uvicorn fareja_ai.main:app --reload --port 8000",
