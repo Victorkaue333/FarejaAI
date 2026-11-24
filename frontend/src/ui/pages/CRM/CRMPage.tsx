@@ -419,13 +419,14 @@ function CRMContent() {
               />
             </div>
           </div>
-          <div className="flex flex-col gap-1">
+          {/* Celular: Status e Tag dividem a linha; a partir de sm voltam à largura fixa */}
+          <div className="flex min-w-36 flex-1 flex-col gap-1 sm:flex-none">
             <Label htmlFor="crm-status">Status do lead</Label>
             <Select
               value={status ?? ALL}
               onValueChange={(v) => setFilters({ status: v === ALL ? null : (v as LeadStatus) })}
             >
-              <SelectTrigger id="crm-status" className="w-44">
+              <SelectTrigger id="crm-status" className="w-full sm:w-44">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -459,13 +460,13 @@ function CRMContent() {
               </Select>
             </div>
           )}
-          <div className="flex flex-col gap-1">
+          <div className="flex min-w-36 flex-1 flex-col gap-1 sm:flex-none">
             <Label htmlFor="crm-tag">Tag</Label>
             <Select
               value={tag ?? ALL}
               onValueChange={(v) => setFilters({ tag: v === ALL ? null : v })}
             >
-              <SelectTrigger id="crm-tag" className="w-40">
+              <SelectTrigger id="crm-tag" className="w-full sm:w-40">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

@@ -102,7 +102,8 @@ export function FunnelChart({
                 <p className="flex items-center gap-1.5 pl-2 text-xs leading-5 text-muted-foreground sm:pl-[9.5rem]">
                   <ArrowDown className="size-3.5 shrink-0" aria-hidden="true" />
                   {!step || step.rate === null ? (
-                    'Nenhuma entrada nesta etapa no período'
+                    // Repetida em várias etapas vazias, a frase escondia a única com dado: fica só para leitor de tela.
+                    <span className="sr-only">Nenhuma entrada nesta etapa no período</span>
                   ) : (
                     <span>
                       <span className="tabular font-medium text-foreground">

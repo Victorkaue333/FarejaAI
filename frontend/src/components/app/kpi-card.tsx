@@ -36,8 +36,8 @@ export function KpiCard({
   const Arrow = up ? ArrowUpRight : ArrowDownRight;
   const body = (
     <>
-      {/* flex-wrap: em cartão estreito o escopo desce para a linha de baixo em vez de sobrepor */}
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+      {/* Escopo sempre abaixo do rótulo: ao lado ele só cabia em parte dos cartões e desalinhava a fileira */}
+      <div className="flex flex-col gap-0.5">
         <p className="flex min-w-0 items-center gap-1 text-sm font-medium">
           {label}
           {href && (
@@ -47,11 +47,10 @@ export function KpiCard({
             />
           )}
         </p>
-        {scope && (
-          <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">{scope}</span>
-        )}
+        {scope && <span className="text-xs text-muted-foreground">{scope}</span>}
       </div>
-      <div className="flex flex-wrap items-baseline gap-x-2">
+      {/* mt-auto: na fileira de cartões de mesma altura, os números ficam na mesma linha */}
+      <div className="mt-auto flex flex-wrap items-baseline gap-x-2">
         <span className="tabular font-heading text-xl font-medium sm:text-2xl">{value}</span>
         {delta !== undefined && delta !== null && (
           <span className="tabular inline-flex items-center text-sm font-medium">

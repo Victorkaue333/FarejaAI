@@ -326,7 +326,7 @@ function RegressionScenarios() {
         empty={
           <EmptyState
             title="Nenhum cenário cadastrado"
-            description="Executar cenários cria os críticos padrão (opt-out, pedido de humano e intenção de compra)."
+            description="Executar cenários cria os cenários críticos padrão (opt-out, pedido de humano e intenção de compra)."
           />
         }
       >

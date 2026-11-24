@@ -117,7 +117,11 @@ export function Kanban({
                       >
                         <InitialsAvatar name={lead.company_name} className="size-8" />
                         <span className="min-w-0">
-                          <span className="block text-sm font-medium break-words hover:underline">
+                          {/* Até 2 linhas: nome longo (ex.: sem identificação) não estica o cartão; o texto inteiro fica na dica */}
+                          <span
+                            title={lead.company_name}
+                            className="line-clamp-2 text-sm font-medium break-words hover:underline"
+                          >
                             {lead.company_name}
                           </span>
                           <IdentityHint

@@ -17,7 +17,7 @@ import {
 
 const ALL = 'all';
 const item =
-  'h-8 px-2.5 text-xs whitespace-nowrap data-[state=on]:bg-primary data-[state=on]:text-primary-foreground';
+  'h-8 px-2 sm:px-2.5 text-xs whitespace-nowrap data-[state=on]:bg-primary data-[state=on]:text-primary-foreground';
 
 /**
  * Seletor de período (Hoje, 7 dias, 30 dias, personalizado). Com `allowAll`, oferece "Qualquer data"

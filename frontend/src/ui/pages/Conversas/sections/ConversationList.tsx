@@ -99,7 +99,7 @@ export function ConversationList({
             type="search"
             value={term}
             onChange={(e) => setTerm(e.target.value)}
-            placeholder="Pesquisar ou começar uma nova conversa"
+            placeholder="Buscar ou iniciar conversa"
             className="h-10 rounded-full border-transparent bg-subtle pl-11 shadow-none"
           />
         </div>

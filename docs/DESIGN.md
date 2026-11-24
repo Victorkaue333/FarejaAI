@@ -1,6 +1,6 @@
 # DESIGN.md — Fareja.AI
 
-> Direção visual e de interação do app Fareja.AI: dashboard claro, denso e limpo, com tema escuro completo, construído sobre a marca aprovada (ADR-10). Os tokens e componentes descritos aqui são **propostos**; ainda não existe código em `frontend/src/`.
+> Direção visual e de interação do app Fareja.AI: dashboard claro, denso e limpo, com tema escuro completo, construído sobre a marca aprovada (ADR-10). Desde a Fase 1.2 os tokens e componentes estão implementados em [`frontend/src/`](../frontend/src/); onde o código e este documento divergem, a divergência fica registrada na seção 16. Contexto de produto (usuários, princípios, compromissos de marca) em [PRODUCT.md](../PRODUCT.md).
 
 > Versão anterior arquivada em [docs/archive/pre-fase-1.1/docs/DESIGN.md](archive/pre-fase-1.1/docs/DESIGN.md).
 
@@ -9,7 +9,7 @@
 ## 1. Princípios
 
 1. **Dados primeiro, marca como acento.** Tabelas, mapa e conversas ocupam o espaço; as cores da marca marcam ação, foco e estado.
-2. **Nenhum hex em componente.** Toda cor sai de um token semântico definido em `frontend/src/styles/tokens.css`.
+2. **Nenhum hex em componente.** Toda cor sai de um token semântico definido em [`frontend/src/styles/tokens.css`](../frontend/src/styles/tokens.css).
 3. **Estado nunca só por cor.** Status de lead e de conversa sempre têm rótulo em texto e, quando couber, ícone.
 4. **A IA aparece como sugestão.** Toda saída da IA é visualmente distinta de uma mensagem enviada e exige ação humana explícita para virar envio.
 5. **Movimento só quando explica.** Animação curta e contextual, sempre desligável por `prefers-reduced-motion`.
@@ -18,17 +18,17 @@
 
 | Fonte | Conteúdo | Estado |
 |---|---|---|
-| Branding aprovado da Fareja.AI | paleta, logotipos e fontes Sora e Inter | aprovado; os arquivos de logotipo já estão em `frontend/public/` |
+| Branding aprovado da Fareja.AI | paleta, logotipos e fontes Sora e Inter | aprovado; os arquivos de logotipo já estão em [`frontend/public/`](../frontend/public/) |
 | [DECISIONS.md](DECISIONS.md), ADR-10 | Design System derivado da marca, com shadcn/ui e Tailwind | aceito para planejamento |
-| Este documento | tokens semânticos, padrões de componente e regras de uso | proposta |
-| `frontend/src/styles/tokens.css` | implementação dos tokens | planejado, ainda não existe |
+| Este documento | tokens semânticos, padrões de componente e regras de uso | descreve o implementado; revisado em 2026-11-24 |
+| [`frontend/src/styles/tokens.css`](../frontend/src/styles/tokens.css) | implementação dos tokens | implementado e testado por [`frontend/src/styles/tokens.test.ts`](../frontend/src/styles/tokens.test.ts) |
 | [plano-fundacao §2 e §3.1](spec/plano-fundacao.md) | versões de Next.js, Tailwind, shadcn, Motion e biblioteca de mapa | proposta |
 
 Em caso de conflito, a marca aprovada prevalece sobre este documento, e este documento prevalece sobre qualquer componente.
 
 ## 3. Cor
 
-A paleta da marca tem seis cores; o app precisa ainda de neutros e de uma cor de erro, que não fazem parte da paleta aprovada e estão marcados como proposta abaixo. Os contrastes foram **calculados pela fórmula de luminância relativa do WCAG 2.x** em 2026-11-18. A verificação em componentes renderizados (axe e inspeção visual nos dois temas) está **PENDENTE** até existir a primeira tela.
+A paleta da marca tem seis cores; o app precisa ainda de neutros e de uma cor de erro, que não fazem parte da paleta aprovada e estão marcados como proposta abaixo. Os contrastes foram **calculados pela fórmula de luminância relativa do WCAG 2.x** em 2026-11-18. As telas foram inspecionadas visualmente nos dois temas em 2026-11-24 ([revisão](reports/revisao-design-2026-11-24.md)); a verificação com axe em componentes renderizados segue **PENDENTE**.
 
 Limites usados: 4,5:1 para texto normal, 3:1 para texto grande (a partir de 24 px, ou 18,66 px em negrito) e 3:1 para bordas de componentes e indicador de foco.
 
@@ -45,7 +45,7 @@ Limites usados: 4,5:1 para texto normal, 3:1 para texto grande (a partir de 24 p
 
 ### Superfície, borda e texto
 
-Implementado em `frontend/src/styles/tokens.css` (2026-11-18, UI-01) e verificado por `frontend/src/styles/tokens.test.ts` nos dois temas. Tema claro: branco, limpo e minimalista. Tema escuro: fundo `#212328` (obrigatório) e degraus neutros pouco mais claros para dar elevação. Regra: cartão de indicador (KPI) usa a superfície neutra `bg-card`, com a cor da marca só no ícone ou no indicador. `frontend/src/components/app/kpi-card.tsx` já segue a regra: desde 2026-11-19 o cartão é só rótulo, número, variação e escopo, sem ícone (as props `icon` e `tone` são aceitas e ignoradas).
+Implementado em [`frontend/src/styles/tokens.css`](../frontend/src/styles/tokens.css) (2026-11-18, UI-01) e verificado por [`frontend/src/styles/tokens.test.ts`](../frontend/src/styles/tokens.test.ts) nos dois temas. Tema claro: branco, limpo e minimalista. Tema escuro: fundo `#212328` (obrigatório) e degraus neutros pouco mais claros para dar elevação. Regra: cartão de indicador (KPI) usa a superfície neutra `bg-card`, com a cor da marca só no ícone ou no indicador. [`frontend/src/components/app/kpi-card.tsx`](../frontend/src/components/app/kpi-card.tsx) já segue a regra: desde 2026-11-19 o cartão é só rótulo, número, variação e escopo, sem ícone (as props `icon` e `tone` são aceitas e ignoradas).
 
 | Token (`tokens.css` → utilidade) | Tema claro | Tema escuro | Contraste calculado (claro / escuro) |
 |---|---|---|---|
@@ -67,7 +67,7 @@ Implementado em `frontend/src/styles/tokens.css` (2026-11-18, UI-01) e verificad
 | `--sidebar-active` / `--sidebar-active-foreground` | `#264653` / `#FAF3E0` | igual | ≥ 4,5:1 (teste) |
 | `--skeleton` / `--skeleton-highlight` → `bg-skeleton`, `animate-skeleton` | `#E4E7EC` / `#F1F3F6` | `#383B42` / `#43474F` | base 1,24:1 sobre o cartão nos dois temas (visível parado, com `prefers-reduced-motion`); pulso até o realce |
 
-Os aliases do shadcn/ui (`--background`, `--foreground`, `--card`, `--popover`, `--muted`, `--accent`, `--destructive`, `--input`, `--ring`…) apontam para esses tokens e são expostos ao Tailwind 4 pelo bloco `@theme inline`. O `viewport.themeColor` usa `frontend/src/styles/theme-color.ts`, que o teste mantém igual a `--bg`.
+Os aliases do shadcn/ui (`--background`, `--foreground`, `--card`, `--popover`, `--muted`, `--accent`, `--destructive`, `--input`, `--ring`…) apontam para esses tokens e são expostos ao Tailwind 4 pelo bloco `@theme inline`. O `viewport.themeColor` usa [`frontend/src/styles/theme-color.ts`](../frontend/src/styles/theme-color.ts), que o teste mantém igual a `--bg`.
 
 Texto branco sobre turquesa (3,32:1) não atinge AA para texto normal; o rótulo de botão primário usa azul-carbono.
 
@@ -135,12 +135,12 @@ As duas fontes são carregadas por `next/font`, com subconjunto latino e fallbac
 
 ## 6. Componentes
 
-Componentes de produto previstos, montados sobre primitivos do shadcn/ui:
+Componentes de produto, montados sobre primitivos do shadcn/ui. Os nomes abaixo são os papéis do desenho; no código, os componentes compartilhados ficam em [`frontend/src/components/app/`](../frontend/src/components/app/) (`AppShell`, `Sidebar`, `Header`, `KpiCard`, `StatusBadge`, `ScoreBadge`, `SectionCard`, `DataTable`, gráficos em `charts/`) e os de tela em `frontend/src/ui/pages/<Tela>/sections/` e `frontend/src/features/<feature>/components/`.
 
 | Componente | Telas | Observação |
 |---|---|---|
 | `AppShell`, `Sidebar`, `Header` | todas | navegação por módulo, troca de tema, notificações |
-| `KpiCard` | SCR-002, SCR-060 | número, variação e período; sem dado fictício |
+| `KpiCard` | SCR-002, SCR-060 | rótulo, escopo ("agora" ou o período) sempre abaixo do rótulo, número preso ao pé do cartão para alinhar a fileira; sem dado fictício |
 | `SearchForm`, `CostEstimate` | SCR-010 | estimativa visível antes do botão de executar |
 | `ProspectMap`, `CandidateList`, `CompanyPanel` | SCR-011, SCR-012 | ver seção 12 |
 | `LeadTable`, `LeadDrawer`, `ScoreBreakdown` | SCR-020, SCR-021 | score sempre com detalhamento das regras |
@@ -151,11 +151,11 @@ Componentes de produto previstos, montados sobre primitivos do shadcn/ui:
 
 ### Design system (tokens em `frontend/src/styles/tokens.css`)
 
-Não há pacote de UI compartilhado: o Design System vive dentro de `frontend/`. `tokens.css` declara as variáveis da seção 3 em `:root` (tema claro) e em `.dark` (tema escuro). O Tailwind 4 consome essas variáveis pelo bloco `@theme`, e as variáveis que o shadcn espera (`--background`, `--foreground`, `--primary`, `--ring` e as demais) são aliases dos tokens semânticos, nunca valores próprios. Qualquer cor nova entra primeiro em `tokens.css` e neste documento.
+Não há pacote de UI compartilhado: o Design System vive dentro de [`frontend/`](../frontend/). `tokens.css` declara as variáveis da seção 3 em `:root` (tema claro) e em `.dark` (tema escuro). O Tailwind 4 consome essas variáveis pelo bloco `@theme`, e as variáveis que o shadcn espera (`--background`, `--foreground`, `--primary`, `--ring` e as demais) são aliases dos tokens semânticos, nunca valores próprios. Qualquer cor nova entra primeiro em `tokens.css` e neste documento.
 
 ### Componentes do app (`frontend/src/components/ui`)
 
-Os primitivos do shadcn/ui (botão, campo, seleção, diálogo, gaveta, tabela, abas, dica, selo) são copiados para `frontend/src/components/ui` pela CLI e ajustados aos tokens. Componentes de produto, como os da seção 6, ficam em `frontend/src/features/<feature>/components` e só importam primitivos dessa pasta; nenhum componente de feature estiliza cor diretamente.
+Os primitivos do shadcn/ui (botão, campo, seleção, diálogo, gaveta, abas, dica, selo, alternância) ficam em [`frontend/src/components/ui`](../frontend/src/components/ui) e são ajustados aos tokens. Componentes de produto ficam em [`frontend/src/components/app`](../frontend/src/components/app), `frontend/src/features/<feature>/components` e `frontend/src/ui/pages/<Tela>/sections`, e só importam primitivos dessa pasta; nenhum componente de feature estiliza cor diretamente.
 
 ### Superfícies (`SURFACE`)
 
@@ -169,7 +169,7 @@ Os primitivos do shadcn/ui (botão, campo, seleção, diálogo, gaveta, tabela, 
 
 ### Utilitário `cn` e composição de classes
 
-O padrão do shadcn/ui gera a função `cn`, que combina `clsx` com `tailwind-merge` para resolver conflitos de classes Tailwind; variantes de componente (tamanho, intenção, estado) são declaradas com `class-variance-authority`. A localização exata do arquivo e as versões dessas bibliotecas serão confirmadas na instalação do shadcn, pois não constam do plano da fundação. Regras de uso: classes condicionais sempre passam por `cn`, e variantes nunca recebem hex ou valor arbitrário.
+A função `cn` ([`frontend/src/lib/utils.ts`](../frontend/src/lib/utils.ts)) combina `clsx` 2.1 com `tailwind-merge` 3.7 para resolver conflitos de classes Tailwind; variantes de componente (tamanho, intenção, estado) são declaradas com `class-variance-authority` 0.7. Regras de uso: classes condicionais sempre passam por `cn`, e variantes nunca recebem hex ou valor arbitrário.
 
 ## 7. Layout e responsividade
 
@@ -183,19 +183,19 @@ Os três pontos de verificação são 320, 768 e 1280 px (NFR-001). Nenhuma pág
 
 ## 8. i18n na interface
 
-A interface é em português do Brasil (NFR-004). Datas, números e valores em reais são formatados com `Intl` na localidade `pt-BR`; nada de formatação manual de moeda. Os textos ficam em arquivos de mensagens por feature desde o início, para permitir outro idioma sem reescrever componentes. Os valores dos enums dos contratos nunca aparecem crus na tela: cada um tem rótulo traduzido, como os da seção 3. A escolha da biblioteca de i18n está **PENDENTE**, pois não consta do plano da fundação.
+A interface é em português do Brasil (NFR-004). Datas, números e valores em reais são formatados com `Intl` na localidade `pt-BR`; nada de formatação manual de moeda. Os valores dos enums dos contratos nunca aparecem crus na tela: cada um tem rótulo traduzido em [`frontend/src/lib/labels.ts`](../frontend/src/lib/labels.ts), como os da seção 3. Não há biblioteca de i18n: os demais textos estão escritos direto nos componentes (divergência registrada na seção 16).
 
 ## 9. Ícone e emoji
 
-Ícones de traço uniforme, em 16 px nas tabelas e 20 px na navegação, com a cor do texto ao lado. O shadcn/ui usa lucide-react por padrão; a adoção deve ser confirmada na instalação. Ícone que acompanha texto recebe `aria-hidden="true"`; botão só com ícone recebe `aria-label` e dica. Emoji não é usado na interface do produto, inclusive em selos e notificações.
+Ícones de traço uniforme, em 16 px nas tabelas e 20 px na navegação, com a cor do texto ao lado. Biblioteca: lucide-react. Ícone que acompanha texto recebe `aria-hidden="true"`; botão só com ícone recebe `aria-label` e dica. Emoji não é usado na interface do produto, inclusive em selos e notificações.
 
 ## 10. Tema claro/escuro
 
 - **Preferência:** `light | dark | system`, salva em `localStorage` (`fareja-theme`, leitura e escrita em `try/catch`); sem escolha, segue `prefers-color-scheme`.
-- **Sem clarão:** `themeInitScript` (`frontend/src/components/app/theme-script.ts`, módulo sem `'use client'`) roda no `<head>` antes da pintura e aplica no `<html>` a classe `dark`, `data-theme` e `color-scheme`. O `<html>` tem `suppressHydrationWarning` e os hooks usam `useSyncExternalStore` com valor de servidor fixo, sem aviso de hidratação.
+- **Sem clarão:** `themeInitScript` ([`frontend/src/components/app/theme-script.ts`](../frontend/src/components/app/theme-script.ts), módulo sem `'use client'`) roda no `<head>` antes da pintura e aplica no `<html>` a classe `dark`, `data-theme` e `color-scheme`. O `<html>` tem `suppressHydrationWarning` e os hooks usam `useSyncExternalStore` com valor de servidor fixo, sem aviso de hidratação.
 - **Sincronia com o sistema:** com preferência `system`, o script do `<head>` e os hooks escutam a mudança de `prefers-color-scheme` e reaplicam o tema sem recarregar.
-- **API** (`frontend/src/components/app/theme.tsx`): `useThemePreference()`, `useResolvedTheme()`, `setThemePreference()`, `applyTheme()` e `ThemeMenu` (menu Claro/Escuro/Seguir o sistema).
-- **`ThemeToggle`** (`frontend/src/components/app/theme-toggle.tsx`): botão de ícone sol/lua com 36 px fixos, rótulo que diz o tema de destino ("Ativar tema escuro"), dica pelo `Tooltip` e operável por teclado. O estado vai no rótulo, por isso não há `aria-pressed`. O posicionamento no cabeçalho fica com o dono do shell.
+- **API** ([`frontend/src/components/app/theme.tsx`](../frontend/src/components/app/theme.tsx)): `useThemePreference()`, `useResolvedTheme()`, `setThemePreference()`, `applyTheme()` e `ThemeMenu` (menu Claro/Escuro/Seguir o sistema).
+- **`ThemeToggle`** ([`frontend/src/components/app/theme-toggle.tsx`](../frontend/src/components/app/theme-toggle.tsx)): botão de ícone sol/lua com 36 px fixos, rótulo que diz o tema de destino ("Ativar tema escuro"), dica pelo `Tooltip` e operável por teclado. O estado vai no rótulo, por isso não há `aria-pressed`. O posicionamento no cabeçalho fica com o dono do shell.
 - Cada tela é revisada nos dois temas antes de ser considerada pronta.
 
 ## 11. Acessibilidade
@@ -209,16 +209,16 @@ A interface é em português do Brasil (NFR-004). Datas, números e valores em r
 
 ## 12. Prospecção e mapa
 
-- **Biblioteca:** `@vis.gl/react-google-maps` com `@googlemaps/markerclusterer`, carregados por importação dinâmica apenas na rota de prospecção.
+- **Biblioteca:** duas, por fonte de dados. Padrão: Leaflet + `react-leaflet` com mapa base OpenStreetMap e atribuição visível ([`frontend/src/features/prospeccao/components/osm-map.tsx`](../frontend/src/features/prospeccao/components/osm-map.tsx), FR-PROS-007). Com chave do Google configurada: `@vis.gl/react-google-maps` com `@googlemaps/markerclusterer` (`prospect-map.tsx`). Ambas carregadas por importação dinâmica apenas na rota de prospecção.
 - **Configuração:** chave do navegador e Map ID vêm de `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` e `NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID`; o estilo do mapa é definido no Map ID, não em código.
-- **Exibição:** resultados da Places só aparecem sobre o mapa Google, com a atribuição exigida visível (FR-PROS-004).
+- **Exibição:** resultados da Places API só aparecem sobre o mapa Google, com a atribuição exigida visível (FR-PROS-004). Resultados do motor local de busca no Google Maps aparecem sobre o mapa OSM com o aviso "dados do Google Maps (coleta não oficial)" na faixa do topo e no mapa.
 - **Marcadores:** cor por faixa de score usando os tokens de status, com número ou ícone dentro do marcador para não depender de cor; selecionado ganha anel `--color-focus-ring`.
 - **Painel lateral:** proveniência (fonte, data de coleta, expiração), presença digital sob demanda e botão de importar; o botão de Place Details mostra o custo estimado antes da chamada.
 - **Estimativa:** o formulário de busca mostra chamadas previstas e custo antes de habilitar a execução; teto atingido aparece como erro explicado, não como botão desabilitado sem motivo.
 
 ## 13. Marca e assets
 
-Os logotipos aprovados já estão em `frontend/public/` e não devem ser recriados, redesenhados ou recoloridos.
+Os logotipos aprovados já estão em [`frontend/public/`](../frontend/public/) e não devem ser recriados, redesenhados ou recoloridos.
 
 | Arquivo | Uso |
 |---|---|
@@ -244,7 +244,7 @@ Não há aplicação de administração separada. As configurações são rotas 
 - Indicar estado de lead ou de conversa apenas pela cor.
 - Mostrar a sugestão da IA com a mesma aparência de mensagem enviada, ou enviar com um único clique sem revisão quando a política exige aprovação.
 - Exibir dados da Places fora do mapa Google ou sem atribuição.
-- Recriar, distorcer ou recolorir os logotipos de `frontend/public/`.
+- Recriar, distorcer ou recolorir os logotipos de [`frontend/public/`](../frontend/public/).
 - Usar emoji na interface do produto.
 - Adicionar efeito de React Bits ou Transitions.dev sem justificativa registrada.
 - Esconder o custo de uma busca ou de um Place Details antes da execução.
@@ -261,3 +261,6 @@ Não há aplicação de administração separada. As configurações são rotas 
 - **Cores do logotipo:** na inspeção visual, o laranja e o amarelo do símbolo parecem mais saturados que `#F4A261` e `#E9C46A`; a diferença não foi medida e não autoriza alterar os arquivos aprovados.
 - **Campos sem contorno em Conversas:** a busca e o campo de mensagem seguem o visual de mensageiro, sem borda (só preenchimento, ícone e texto de exemplo). Isso não cumpre o 3:1 de contorno de componente desta seção; o foco continua visível. Se a revisão de acessibilidade exigir, volta `border-input`.
 - **UI Lab:** a versão anterior deste documento citava um laboratório de componentes, que não consta do plano da fundação; a forma de revisar componentes isolados está PENDENTE.
+- **Mapa sobre OSM com dados do Google Maps:** a seção 15 proíbe exibir dados da Places fora do mapa Google. O motor local (coleta não oficial no Google Maps) exibe seus resultados sobre o mapa OSM. A regra foi escrita para a Places API; se vale também para a coleta não oficial é decisão pendente do Victor.
+- **i18n:** a seção 8 previa arquivos de mensagens por feature; o código tem só os rótulos de enum em `labels.ts` e o resto do texto direto nos componentes.
+- **Barra lateral do item ativo:** o item ativo da navegação usa uma barra vertical à esquerda. Fica como está (identidade atual), registrado para uma próxima revisão visual.

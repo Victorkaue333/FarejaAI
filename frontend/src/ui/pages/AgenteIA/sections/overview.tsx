@@ -120,7 +120,8 @@ export function AiStatusCards({ onNavigate }: { onNavigate: (tab: AgenteTab) => 
                 <TestConnection />
               </StatusCard>
               <StatusCard title="Modelo atual">
-                <p className="font-mono text-base font-medium break-all">
+                {/* Mono só para o identificador do modelo; a ausência é texto comum */}
+                <p className={cn('text-base font-medium break-all', data.model && 'font-mono')}>
                   {data.model ?? 'Não informado'}
                 </p>
                 <p className="text-sm text-muted-foreground">Configurado em OLLAMA_MODEL.</p>
@@ -158,7 +159,9 @@ export function AiStatusCards({ onNavigate }: { onNavigate: (tab: AgenteTab) => 
                 )}
               </StatusCard>
               <StatusCard title="Embedding">
-                <p className="font-mono text-base font-medium break-all">
+                <p
+                  className={cn('text-base font-medium break-all', data.embed_model && 'font-mono')}
+                >
                   {data.embed_model ?? 'Não informado'}
                 </p>
                 {data.index && (
