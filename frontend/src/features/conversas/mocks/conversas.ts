@@ -230,6 +230,8 @@ export const mockConversations: Conversation[] = seeds.map((s) => {
     lead_status: lead.status,
     lead_phone: lead.phone,
     handoff: mockHandoffs.find((h) => h.conversation_id === conversationId(s.n)) ?? null,
+    is_favorite: false,
+    is_archived: false,
   };
 });
 

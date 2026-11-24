@@ -2,7 +2,7 @@ import { API_URL } from '@/lib/env';
 import type { ProblemDetails } from './contracts';
 import { ApiError } from './errors';
 
-type Method = 'GET' | 'POST' | 'PATCH' | 'PUT';
+type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
 export interface RequestOptions {
   method?: Method;

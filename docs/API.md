@@ -90,6 +90,8 @@ A chamada backend → AI Engine usa `Authorization: Bearer ${AI_INTERNAL_TOKEN}`
 | GET | `/v1/conversations` | FR-MSG-001 | — |
 | GET | `/v1/conversations/{conversationId}/messages` | FR-MSG-001 | — |
 | POST | `/v1/conversations/{conversationId}/read` | FR-MSG-001 | — |
+| PATCH | `/v1/conversations/{conversationId}/preferences` | FR-MSG-005 | — |
+| DELETE | `/v1/conversations/{conversationId}/messages/{messageId}` | FR-MSG-005 | — |
 | GET | `/v1/conversations/{conversationId}/insight` | FR-AI-002 | — |
 | POST | `/v1/conversations/{conversationId}/messages` | FR-MSG-004 | sim |
 | POST | `/v1/messages/{messageId}/send-review` | FR-MSG-004 | — |
@@ -150,9 +152,9 @@ Content-Type: application/json
 
 `estimated_cost` é `null` enquanto a organização não configurar a tabela de preços da Places (FR-ADMIN-001); o contrato não fixa preços e o SKU deve ser confirmado na tabela oficial vigente. Entradas fora dos limites do schema (`radius_m` entre 500 e 50000, `max_calls` entre 1 e 21) retornam `422`.
 
-### `health` — `/v1/health`
-
 Com a fonte `maps_scraper` (FR-PROS-008), a estimativa confere a cota antes de criar o `estimate_id`, e a confirmação confere de novo: pausa após bloqueio do Google (`503`), uma coleta por vez (`409`), teto diário e intervalo mínimo entre buscas (`429`). Desde 2026-11-24, `skip_interval: true` deixa owner/admin buscar antes do fim do intervalo (outros papéis recebem `403`). O resto da cota continua valendo, e a confirmação registra `interval_skipped` na auditoria.
+
+### `health` — `/v1/health`
 
 Rota pública, sem sessão, usada pelo healthcheck do container. Responde `200` com `status` (`ok`, `degraded` ou `down`) e um mapa `checks` com `up`/`down` para banco, Redis e AI Engine. O AI Engine tem um `GET /health` equivalente, sem prefixo `/v1`, acessível apenas na rede interna.
 
@@ -254,6 +256,8 @@ O `422` da criação devolve o motivo de cada lead inelegível. Agendar uma camp
 | `GET /v1/conversations` | `200` | filtro `state` (`ConversationState`) e `cursor`; cada item traz `last_message_preview` (até 80 caracteres), `last_message_at`, `unread_count` (da pessoa da sessão) e `handoff` aberto ou null |
 | `GET /v1/conversations/{conversationId}/messages` | `200` | paginado por cursor; `conversation` traz o mesmo resumo da lista |
 | `POST /v1/conversations/{conversationId}/read` | `204`, `404` | marca como lida pela pessoa da sessão (viewer+); não muda a conversa |
+| `PATCH /v1/conversations/{conversationId}/preferences` | `200`, `404`, `422` | `favorite` e/ou `archived` da pessoa da sessão (viewer+); devolve o resumo com `is_favorite`/`is_archived`. Arquivada volta à lista sozinha quando chega mensagem ou há handoff pendente |
+| `DELETE /v1/conversations/{conversationId}/messages/{messageId}` | `204`, `404` | "apagar para mim" (viewer+): esconde só da pessoa; a mensagem fica no banco e nada vai ao WhatsApp. Auditado (`message.hidden`) |
 | `GET /v1/conversations/{conversationId}/insight` | `200`, `404` | última análise gravada (forma de `POST .../suggestions`), `{}` sem análise; `outdated=true` sem rascunho quando chegou mensagem depois; nunca chama a IA |
 | `POST /v1/conversations/{conversationId}/messages` | `202`, `409`, `422`, `502`, `503` | envio humano, sempre pela política do backend; idempotente. 503 = não enviado (pode tentar de novo); 502 `SEND_OUTCOME_UNKNOWN` e 409 `SEND_OUTCOME_PENDING` = não reenvie (Fase 1.4) |
 | `POST /v1/messages/{messageId}/send-review` | `200`, `403`, `404`, `409`, `422` | revisão humana de envio não confirmado (`OUTCOME_UNKNOWN`); nunca envia |

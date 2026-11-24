@@ -114,6 +114,9 @@ export const wire = {
     last_message_preview: opt(text),
     last_message_at: opt(text),
     unread_count: z.number().nullish(),
+    /** FR-MSG-005 (2026-11-24); ausentes em backend antigo = não favorita, não arquivada. */
+    is_favorite: z.boolean().nullish(),
+    is_archived: z.boolean().nullish(),
     // motivo desconhecido não derruba a lista: só some o aviso de handoff
     handoff: handoffWire.nullish().catch(null),
     created_at: text,
@@ -309,6 +312,8 @@ export const toConversation = (w: Wire<'conversation'>, lead: Lead): Conversatio
   unread_count: w.unread_count ?? 0,
   lead_status: lead.status,
   handoff: w.handoff ?? null,
+  is_favorite: w.is_favorite ?? false,
+  is_archived: w.is_archived ?? false,
 });
 
 const AUTHOR = { CONTACT: 'CONTACT', AGENT: 'AI', HUMAN: 'HUMAN', SYSTEM: 'SYSTEM' } as const;

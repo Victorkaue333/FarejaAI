@@ -8,6 +8,22 @@ export function previewOf(body: string): string {
   return line.length > PREVIEW_MAX ? `${line.slice(0, PREVIEW_MAX - 1).trimEnd()}…` : line;
 }
 
+/**
+ * Arquivada para a pessoa (FR-MSG-005): marca dela e nada novo depois. Mensagem recebida após arquivar ou
+ * handoff pendente tira da pasta, para uma conversa que precisa de alguém nunca ficar escondida.
+ */
+export function isArchivedFor(p: { archivedAt: Date | null; lastInboundAt: Date | null; handoffPending: boolean }) {
+  if (!p.archivedAt || p.handoffPending) return false;
+  return !p.lastInboundAt || p.lastInboundAt <= p.archivedAt;
+}
+
+/**
+ * Mensagens que não podem sumir da tela: envio sem confirmação (a revisão dela é o único jeito de destravar a
+ * conversa), rascunho e envio ainda na fila.
+ */
+export const UNHIDEABLE_STATUSES = ['OUTCOME_UNKNOWN', 'DRAFT', 'QUEUED'] as const;
+export const canHideMessage = (status: string) => !(UNHIDEABLE_STATUSES as readonly string[]).includes(status);
+
 type Run = Pick<AiRun, 'status' | 'output'>;
 
 /**

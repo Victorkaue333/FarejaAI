@@ -2,7 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import type { PrismaClient } from '@fareja/database';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { bootApp, fakeServer, flushRedis, healthyAi, key, login, seedLead, seedOrg } from './helpers';
+import { bootApp, fakeServer, flushRedis, healthyAi, key, login, seedLead, seedOrg, WEB_ORIGIN } from './helpers';
 
 // Lista de Conversas com prévia, não lidas e handoff aberto; última análise persistida (FR-MSG-001, FR-AI-002).
 let app: INestApplication;
@@ -48,6 +48,66 @@ const item = async (c: Awaited<ReturnType<typeof login>>, id: string) =>
     string,
     any
   >;
+
+describe('favoritas, arquivadas e apagar para mim (FR-MSG-005)', () => {
+  const hide = (c: Awaited<ReturnType<typeof login>>, id: string, msg: string) =>
+    c.agent.delete(`/v1/conversations/${id}/messages/${msg}`).set('Origin', WEB_ORIGIN);
+
+  it('favorita e arquivada são da pessoa; recebida depois de arquivar traz de volta', async () => {
+    const conv = await openConversation();
+    await inbound(conv.id, 'Oi');
+
+    const fav = await sales.patch(`/v1/conversations/${conv.id}/preferences`, { favorite: true, archived: true });
+    expect(fav.status).toBe(200);
+    expect(fav.body).toMatchObject({ is_favorite: true, is_archived: true });
+    expect(await item(sales, conv.id)).toMatchObject({ is_favorite: true, is_archived: true });
+    expect(await item(viewer, conv.id)).toMatchObject({ is_favorite: false, is_archived: false });
+
+    await inbound(conv.id, 'Ainda tem interesse?');
+    expect((await item(sales, conv.id)).is_archived).toBe(false);
+    expect((await item(sales, conv.id)).is_favorite).toBe(true);
+
+    expect((await sales.patch(`/v1/conversations/${conv.id}/preferences`, {})).status).toBe(422);
+    expect((await viewer.patch(`/v1/conversations/${conv.id}/preferences`, { favorite: true })).status).toBe(200);
+  });
+
+  it('handoff pendente nunca fica escondido em Arquivadas', async () => {
+    const conv = await openConversation();
+    await inbound(conv.id, 'Quero falar com alguém');
+    await sales.post(`/v1/conversations/${conv.id}/handoff`, { summary: 'Pediu humano' }, key());
+    await sales.patch(`/v1/conversations/${conv.id}/preferences`, { archived: true });
+    expect((await item(sales, conv.id)).is_archived).toBe(false);
+  });
+
+  it('apagar para mim esconde só de quem apagou, guarda a mensagem e audita', async () => {
+    const conv = await openConversation();
+    await inbound(conv.id, 'Mensagem para apagar');
+    const list = await sales.get(`/v1/conversations/${conv.id}/messages`);
+    const msg = (list.body.items as { id: string; body: string }[]).find((m) => m.body === 'Mensagem para apagar')!;
+
+    expect((await hide(sales, conv.id, msg.id)).status).toBe(204);
+    expect((await hide(sales, conv.id, msg.id)).status).toBe(204); // repetir é inofensivo
+    const mine = (await sales.get(`/v1/conversations/${conv.id}/messages`)).body.items as { id: string }[];
+    expect(mine.map((m) => m.id)).not.toContain(msg.id);
+    const theirs = (await viewer.get(`/v1/conversations/${conv.id}/messages`)).body.items as { id: string }[];
+    expect(theirs.map((m) => m.id)).toContain(msg.id);
+
+    expect(await db.message.findUnique({ where: { id: msg.id } })).not.toBeNull();
+    const audits = await db.auditLog.count({ where: { action: 'message.hidden', targetId: msg.id } });
+    expect(audits).toBe(1);
+
+    expect((await hide(sales, conv.id, '00000000-0000-4000-8000-000000000000')).status).toBe(404);
+
+    // Envio sem confirmação não some: a revisão dele é o que destrava a conversa.
+    await inbound(conv.id, 'Outra');
+    const other = (
+      (await sales.get(`/v1/conversations/${conv.id}/messages`)).body.items as { id: string; body: string }[]
+    ).find((m) => m.body === 'Outra')!;
+    await db.message.update({ where: { id: other.id }, data: { status: 'OUTCOME_UNKNOWN' } });
+    const refused = await hide(sales, conv.id, other.id);
+    expect([refused.status, refused.body.code]).toEqual([409, 'MESSAGE_NOT_HIDEABLE']);
+  });
+});
 
 describe('GET /v1/conversations — prévia, não lidas e handoff', () => {
   it('prévia curta da última mensagem; não lidas por pessoa; POST /read zera só para quem leu', async () => {

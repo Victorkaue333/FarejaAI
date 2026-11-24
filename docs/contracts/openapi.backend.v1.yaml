@@ -1517,6 +1517,9 @@ paths:
         (recebidas depois da última leitura da pessoa da sessão; ver POST .../read) e `handoff` (HumanHandoff
         aberto, PENDING/ACCEPTED, ou null). Ordem: `updated_at` desc (muda a cada mensagem e transição; a
         marca de leitura não a altera).
+        Aditivo (2026-11-24, FR-MSG-005): lista e detalhe trazem `is_favorite` e `is_archived` da pessoa da
+        sessão. `is_archived` vira false sozinho quando chega mensagem depois de arquivar ou há handoff
+        PENDING. A prévia ignora mensagens que a pessoa apagou para si.
       parameters:
         - { name: state, in: query, schema: { $ref: './schemas/ConversationState.schema.json' } }
         - $ref: '#/components/parameters/Cursor'
@@ -1604,6 +1607,58 @@ paths:
         - $ref: '#/components/parameters/ConversationId'
       responses:
         '204': { description: Marcada como lida }
+        '404': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{conversationId}/preferences:
+    patch:
+      tags: [conversations]
+      operationId: setConversationPreferences
+      summary: Favorita e arquivada da pessoa da sessão; viewer+ (FR-MSG-005)
+      description: >-
+        Grava messaging.conversation_members.favorited_at/archived_at da pessoa. Só organiza a lista dela: não
+        muda a conversa, o estado, a IA nem a lista dos colegas. Devolve o resumo da conversa para a pessoa.
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                favorite: { type: boolean }
+                archived: { type: boolean }
+      responses:
+        '200':
+          description: Resumo da conversa para a pessoa
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [is_favorite, is_archived, unread_count]
+                properties:
+                  is_favorite: { type: boolean }
+                  is_archived: { type: boolean }
+                  unread_count: { type: integer }
+                  last_message_preview: { type: [string, 'null'] }
+                  last_message_at: { type: [string, 'null'], format: date-time }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{conversationId}/messages/{messageId}:
+    delete:
+      tags: [conversations]
+      operationId: hideMessageForMe
+      summary: Apagar mensagem só para a pessoa da sessão; viewer+ (FR-MSG-005)
+      description: >-
+        Esconde a mensagem da pessoa (messaging.message_hides). A mensagem não é removida: histórico, opt-out,
+        motor de decisão e auditoria continuam lendo. Nada é enviado ao canal (o contato continua vendo).
+        Auditado como `message.hidden`; repetir é inofensivo.
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - { name: messageId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Escondida para a pessoa }
         '404': { $ref: '#/components/responses/Problem' }
   /v1/conversations/{conversationId}/simulated-inbound:
     post:

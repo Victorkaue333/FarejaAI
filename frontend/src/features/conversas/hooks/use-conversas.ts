@@ -21,6 +21,8 @@ import {
   type SendReviewOutcome,
   sendHumanMessage,
   setAutomation,
+  setConversationPreferences,
+  hideMessageForMe,
   simulateInbound,
 } from '../api/conversas';
 
@@ -88,6 +90,30 @@ export function useMarkRead() {
   return useMutation({
     mutationFn: markConversationRead,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: conversasKeys.list }),
+  });
+}
+
+/** Favoritar/arquivar (da pessoa): só a lista muda. */
+export function useConversationPreferences() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; favorite?: boolean; archived?: boolean }) =>
+      setConversationPreferences(v.id, { favorite: v.favorite, archived: v.archived }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: conversasKeys.list }),
+  });
+}
+
+/** "Apagar para mim": recarrega as mensagens da conversa e a prévia da lista. */
+export function useHideMessage() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { conversationId: string; messageId: string }) =>
+      hideMessageForMe(v.conversationId, v.messageId),
+    onSuccess: (_r, v) =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: conversasKeys.messages(v.conversationId) }),
+        queryClient.invalidateQueries({ queryKey: conversasKeys.list }),
+      ]),
   });
 }
 

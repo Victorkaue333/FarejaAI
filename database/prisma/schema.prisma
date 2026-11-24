@@ -509,6 +509,7 @@ model Organization {
   campaignLeads       CampaignLead[]
   conversations       Conversation[]
   conversationMembers ConversationMember[]
+  messageHides        MessageHide[]
   messages            Message[]
   notifications       Notification[]
   handoffs            Handoff[]
@@ -565,6 +566,7 @@ model User {
   campaignLeadsApproved   CampaignLead[]       @relation("CampaignLeadApprovedBy")
   assignedConversations   Conversation[]
   conversationMemberships ConversationMember[]
+  messageHides            MessageHide[]
   messages                Message[]
   notifications           Notification[]
   handoffsTriggered       Handoff[]            @relation("HandoffTriggeredBy")
@@ -1211,42 +1213,42 @@ model Proposal {
 
 /// Não agenda sem aprovação (CHECK: status além de DRAFT/CANCELLED exige approved_at).
 model Campaign {
-  id                 String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  organizationId     String         @map("organization_id") @db.Uuid
-  name               String
-  channel            Channel
-  playbookDocumentId String?        @map("playbook_document_id") @db.Uuid
-  status             CampaignStatus @default(DRAFT)
-  createdByUserId    String?        @map("created_by_user_id") @db.Uuid
-  approvedByUserId   String?        @map("approved_by_user_id") @db.Uuid
-  approvedAt         DateTime?      @map("approved_at") @db.Timestamptz(6)
-  scheduledAt        DateTime?      @map("scheduled_at") @db.Timestamptz(6)
+  id                        String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId            String         @map("organization_id") @db.Uuid
+  name                      String
+  channel                   Channel
+  playbookDocumentId        String?        @map("playbook_document_id") @db.Uuid
+  status                    CampaignStatus @default(DRAFT)
+  createdByUserId           String?        @map("created_by_user_id") @db.Uuid
+  approvedByUserId          String?        @map("approved_by_user_id") @db.Uuid
+  approvedAt                DateTime?      @map("approved_at") @db.Timestamptz(6)
+  scheduledAt               DateTime?      @map("scheduled_at") @db.Timestamptz(6)
   /// Janela de envio em minutos do dia, no fuso da organização.
-  windowStartMinute  Int?           @map("window_start_minute")
-  windowEndMinute    Int?           @map("window_end_minute")
-  rateLimitPerHour   Int?           @map("rate_limit_per_hour")
+  windowStartMinute         Int?           @map("window_start_minute")
+  windowEndMinute           Int?           @map("window_end_minute")
+  rateLimitPerHour          Int?           @map("rate_limit_per_hour")
   /// Filtros da seleção diária: niches, city, statuses, website ('ANY'|'NO_WEBSITE'|'SOCIAL_ONLY'|'NO_SITE_OR_SOCIAL'), min_score.
-  filters            Json           @default("{}")
-  perNicheLimit      Int            @default(5) @map("per_niche_limit")
-  dailyCap           Int            @default(20) @map("daily_cap")
+  filters                   Json           @default("{}")
+  perNicheLimit             Int            @default(5) @map("per_niche_limit")
+  dailyCap                  Int            @default(20) @map("daily_cap")
   /// [{start,end}] em minutos do dia no fuso da organização; o teto do dia é dividido entre as janelas.
-  sendWindows        Json           @default("[{\"start\":540,\"end\":720},{\"start\":840,\"end\":1080}]") @map("send_windows")
-  minIntervalSeconds Int            @default(180) @map("min_interval_seconds")
+  sendWindows               Json           @default("[{\"start\":540,\"end\":720},{\"start\":840,\"end\":1080}]") @map("send_windows")
+  minIntervalSeconds        Int            @default(180) @map("min_interval_seconds")
   /// AUTO = worker envia; MANUAL = o dono copia o texto e marca como enviado.
-  sendMode           String         @default("AUTO") @map("send_mode")
-  recontactDays      Int            @default(30) @map("recontact_days")
-  maxDailyFailures   Int            @default(3) @map("max_daily_failures")
+  sendMode                  String         @default("AUTO") @map("send_mode")
+  recontactDays             Int            @default(30) @map("recontact_days")
+  maxDailyFailures          Int            @default(3) @map("max_daily_failures")
   /// Justificativa do interesse legítimo B2B registrada pelo dono na aprovação.
-  legalBasisNote     String?        @map("legal_basis_note")
+  legalBasisNote            String?        @map("legal_basis_note")
   /// Pausada (manual ou automática) enquanto não nulo.
-  pausedAt           DateTime?      @map("paused_at") @db.Timestamptz(6)
-  pauseReason        String?        @map("pause_reason")
+  pausedAt                  DateTime?      @map("paused_at") @db.Timestamptz(6)
+  pauseReason               String?        @map("pause_reason")
   /// Última retomada: falhas contam a partir daqui (ou da meia-noite local, o que for mais recente).
-  resumedAt          DateTime?      @map("resumed_at") @db.Timestamptz(6)
+  resumedAt                 DateTime?      @map("resumed_at") @db.Timestamptz(6)
   /// Follow-up após N dias úteis sem resposta (0 = desligado); módulo followups.
-  followupAfterBusinessDays Int     @default(2) @map("followup_after_business_days")
-  createdAt          DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  followupAfterBusinessDays Int            @default(2) @map("followup_after_business_days")
+  createdAt                 DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   organization     Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   playbookDocument KnowledgeDocument? @relation(fields: [playbookDocumentId], references: [id], onDelete: Restrict)
@@ -1284,12 +1286,12 @@ model CampaignLead {
   createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  campaign     Campaign     @relation(fields: [organizationId, campaignId], references: [organizationId, id], onDelete: Restrict)
-  lead         Lead         @relation(fields: [organizationId, leadId], references: [organizationId, id], onDelete: Restrict)
-  aiRun        AiRun?       @relation(fields: [aiRunId], references: [id], onDelete: Restrict)
-  approvedBy   User?        @relation("CampaignLeadApprovedBy", fields: [approvedByUserId], references: [id], onDelete: Restrict)
-  message      Message?     @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  campaign     Campaign          @relation(fields: [organizationId, campaignId], references: [organizationId, id], onDelete: Restrict)
+  lead         Lead              @relation(fields: [organizationId, leadId], references: [organizationId, id], onDelete: Restrict)
+  aiRun        AiRun?            @relation(fields: [aiRunId], references: [id], onDelete: Restrict)
+  approvedBy   User?             @relation("CampaignLeadApprovedBy", fields: [approvedByUserId], references: [id], onDelete: Restrict)
+  message      Message?          @relation(fields: [messageId], references: [id], onDelete: Restrict)
   followup     CampaignFollowup?
 
   @@unique([campaignId, leadId])
@@ -1356,6 +1358,10 @@ model ConversationMember {
   joinedAt       DateTime               @default(now()) @map("joined_at") @db.Timestamptz(6)
   /// Última vez que a pessoa abriu a conversa; recebidas depois disso contam como não lidas (FR-MSG-001).
   lastReadAt     DateTime?              @map("last_read_at") @db.Timestamptz(6)
+  /// Favorita da pessoa (FR-MSG-005); null = não favorita.
+  favoritedAt    DateTime?              @map("favorited_at") @db.Timestamptz(6)
+  /// Arquivada pela pessoa (FR-MSG-005). Mensagem recebida depois ou handoff pendente tira da pasta.
+  archivedAt     DateTime?              @map("archived_at") @db.Timestamptz(6)
   createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -1396,10 +1402,29 @@ model Message {
   aiRun          AiRun?          @relation("MessageAiRun", fields: [aiRunId], references: [id], onDelete: Restrict)
   deliveryEvents DeliveryEvent[]
   campaignLeads  CampaignLead[]
+  hides          MessageHide[]
 
   @@unique([organizationId, channel, externalMessageId])
   @@index([conversationId, createdAt])
   @@map("messages")
+  @@schema("messaging")
+}
+
+/// "Apagar para mim" (FR-MSG-005): esconde a mensagem só da pessoa; a mensagem nunca é removida.
+model MessageHide {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  messageId      String   @map("message_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  hiddenAt       DateTime @default(now()) @map("hidden_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  message      Message      @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([messageId, userId])
+  @@index([userId])
+  @@map("message_hides")
   @@schema("messaging")
 }
 

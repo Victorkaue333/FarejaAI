@@ -69,6 +69,7 @@ As permissões são aplicadas no backend e isoladas por organização (FR-ACCESS
 | FR-MSG-002 | Ingestão idempotente de mensagens recebidas | Deve |
 | FR-MSG-003 | Handoff humano atômico; IA não responde após handoff | Deve |
 | FR-MSG-004 | Envio somente pelo backend após política (estado, autorização, supressão, aprovação) | Deve |
+| FR-MSG-005 | Organizar a própria inbox: favoritas, arquivadas e apagar mensagem só para si | Deve |
 | FR-NOTIF-001 | Notificação in-app de handoff, Ollama indisponível e falha de fila | Deve |
 | FR-NOTIF-002 | Notificação por e-mail e push | Pós-MVP |
 | FR-COMP-001 | Registrar permissão de contato com evidência e base legal | Deve |

@@ -44,6 +44,7 @@ import { guardrailLabel } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 import { ChannelStatus } from './ChannelStatus';
 import { CommercialHistory } from './CommercialHistory';
+import { canHideMessage, MessageMenu } from './MessageMenu';
 
 export interface Draft {
   conversationId: string;
@@ -242,7 +243,7 @@ function Timeline({ conversation: conv }: { conversation: Conversation }) {
                   )}
                   <div
                     className={cn(
-                      'relative flex max-w-[85%] flex-col gap-0.5 rounded-lg px-2.5 pt-1.5 pb-1 text-sm shadow-xs sm:max-w-[65%]',
+                      'group/msg relative flex max-w-[85%] flex-col gap-0.5 rounded-lg px-2.5 pt-1.5 pb-1 text-sm shadow-xs sm:max-w-[65%]',
                       system
                         ? 'self-center border border-dashed border-border-strong bg-card text-muted-foreground'
                         : inbound
@@ -254,6 +255,9 @@ function Timeline({ conversation: conv }: { conversation: Conversation }) {
                             ),
                     )}
                   >
+                    {canHideMessage(m.status) && (
+                      <MessageMenu conversationId={conv.id} messageId={m.id} />
+                    )}
                     {/* Saída mostra quem escreveu (IA ou equipe); a entrada é sempre do contato. */}
                     <span className="flex flex-wrap items-center gap-2 text-xs font-medium">
                       {m.author === 'AI' && <Bot className="size-3.5" aria-hidden="true" />}

@@ -132,7 +132,8 @@ Catálogo completo das entidades canônicas. Em relação às versões anteriore
 | crm | `lead_qualifications` | diagnóstico de qualificação | FR-LEAD-002 | MVP |
 | crm | `proposals` | proposta com valor humano | FR-CRM-003 | MVP |
 | messaging | `conversations` | conversa e `ConversationState` | FR-MSG-001, FR-MSG-003 | MVP |
-| messaging | `conversation_members` | participantes internos da conversa; `last_read_at` = última leitura da pessoa (não lidas da lista, migration `20261121100300_conversation_reads`) | FR-MSG-001 | MVP |
+| messaging | `conversation_members` | participantes internos da conversa; `last_read_at` = última leitura da pessoa (não lidas da lista, migration `20261121100300_conversation_reads`); `favorited_at`/`archived_at` = favorita e arquivada da pessoa (migration `20261124100000_conversation_member_flags`) | FR-MSG-001, FR-MSG-005 | MVP |
+| messaging | `message_hides` | "apagar para mim": esconde a mensagem só da pessoa; a mensagem nunca é removida (migration `20261124100000_conversation_member_flags`) | FR-MSG-005 | MVP |
 | messaging | `messages` | mensagens enviadas e recebidas | FR-MSG-002, FR-MSG-004 | MVP |
 | messaging | `notifications` | alertas in-app | FR-NOTIF-001 | MVP |
 | messaging | `push_subscriptions` | inscrições de push | FR-NOTIF-002 | Pós-MVP |

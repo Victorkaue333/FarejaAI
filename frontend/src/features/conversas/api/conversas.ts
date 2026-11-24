@@ -115,6 +115,27 @@ export async function markConversationRead(id: string): Promise<void> {
   findConversation(id).unread_count = 0;
 }
 
+/** PATCH /v1/conversations/{id}/preferences — favorita/arquivada da pessoa da sessão (FR-MSG-005). */
+export async function setConversationPreferences(
+  id: string,
+  prefs: { favorite?: boolean; archived?: boolean },
+): Promise<void> {
+  if (!isMock()) {
+    await apiFetch(path(id, '/preferences'), { method: 'PATCH', body: prefs });
+    return;
+  }
+  const conv = findConversation(id);
+  if (prefs.favorite !== undefined) conv.is_favorite = prefs.favorite;
+  if (prefs.archived !== undefined) conv.is_archived = prefs.archived;
+}
+
+/** DELETE /v1/conversations/{id}/messages/{messageId} — "apagar para mim": some só desta pessoa. */
+export async function hideMessageForMe(id: string, messageId: string): Promise<void> {
+  if (!isMock()) return apiFetch<void>(path(id, `/messages/${messageId}`), { method: 'DELETE' });
+  findConversation(id);
+  store.messages[id] = (store.messages[id] ?? []).filter((m) => m.id !== messageId);
+}
+
 /** GET /v1/conversations/{id}/messages. */
 export async function listMessages(id: string): Promise<Message[]> {
   if (isMock()) {
@@ -199,6 +220,8 @@ export async function openConversation(leadId: string): Promise<Conversation> {
     unread_count: 0,
     lead_status: lead.status,
     handoff: null,
+    is_favorite: false,
+    is_archived: false,
   };
   store.conversations.push(conv);
   store.messages[conv.id] = [];

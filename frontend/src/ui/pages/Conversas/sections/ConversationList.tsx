@@ -1,7 +1,17 @@
 'use client';
 
 import { useState } from 'react';
-import { ChevronDown, ListFilter, Search } from 'lucide-react';
+import {
+  Archive,
+  ArchiveRestore,
+  ArrowLeft,
+  ChevronDown,
+  ListFilter,
+  MoreVertical,
+  Search,
+  Star,
+  StarOff,
+} from 'lucide-react';
 import { IdentityHint } from '@/components/app/identity-hint';
 import { InitialsAvatar } from '@/components/app/initials-avatar';
 import { EmptyState, TruncatedNote } from '@/components/app/states';
@@ -10,12 +20,14 @@ import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import { useConversationPreferences } from '@/features/conversas/hooks/use-conversas';
 import { matchesStateFilter, type StateFilter } from '@/features/conversas/lib/state-filter';
 import type { ConversationState } from '@/lib/api/contracts';
 import type { Conversation } from '@/lib/api/provisional';
@@ -38,6 +50,13 @@ const PRIMARY: { key: StateFilter; label: string }[] = [
 ];
 const SECONDARY: ConversationState[] = ['AI_ACTIVE', 'HUMAN_ACTIVE', 'AUTOMATION_PAUSED', 'CLOSED'];
 
+/** Filtros rápidos da pessoa (FR-MSG-005): ficam na tela, fora da URL (`?state=` segue do Dashboard). */
+type Quick = 'unread' | 'favorites';
+const QUICK: { key: Quick; label: string; test: (c: Conversation) => boolean }[] = [
+  { key: 'unread', label: 'Não lidas', test: (c) => c.unread_count > 0 },
+  { key: 'favorites', label: 'Favoritas', test: (c) => c.is_favorite },
+];
+
 export function ConversationList({
   conversations,
   filter,
@@ -54,12 +73,19 @@ export function ConversationList({
   className?: string;
 }) {
   const [term, setTerm] = useState('');
+  const [quick, setQuick] = useState<Quick | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const prefs = useConversationPreferences();
   const needle = term.trim().toLowerCase();
-  const count = (f: StateFilter) =>
-    conversations.filter((c) => matchesStateFilter(c.state, f)).length;
-  const visible = conversations.filter(
+  // Arquivadas ficam na pasta própria; o resto da lista nunca as mostra.
+  const archivedCount = conversations.filter((c) => c.is_archived).length;
+  const shelf = conversations.filter((c) => c.is_archived === showArchived);
+  const quickTest = QUICK.find((q) => q.key === quick)?.test;
+  const count = (f: StateFilter) => shelf.filter((c) => matchesStateFilter(c.state, f)).length;
+  const visible = shelf.filter(
     (c) =>
       matchesStateFilter(c.state, filter) &&
+      (!quickTest || quickTest(c)) &&
       (!needle ||
         [c.company_name, c.contact_name ?? '', c.last_message_preview].some((s) =>
           s.toLowerCase().includes(needle),
@@ -82,10 +108,27 @@ export function ConversationList({
       className={cn('min-h-0 min-w-0 flex-col bg-background', className)}
     >
       <div className="flex shrink-0 flex-col gap-3 px-3 pt-3 pb-2">
-        <h2 id="conversas-lista-titulo" className="px-1 text-xl font-bold">
-          Conversas{' '}
-          <span className="font-normal text-muted-foreground">({conversations.length})</span>
-        </h2>
+        {showArchived ? (
+          <div className="flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Voltar para as conversas"
+              onClick={() => setShowArchived(false)}
+            >
+              <ArrowLeft aria-hidden="true" />
+            </Button>
+            <h2 id="conversas-lista-titulo" className="text-xl font-bold">
+              Arquivadas{' '}
+              <span className="font-normal text-muted-foreground">({archivedCount})</span>
+            </h2>
+          </div>
+        ) : (
+          <h2 id="conversas-lista-titulo" className="px-1 text-xl font-bold">
+            Conversas{' '}
+            <span className="font-normal text-muted-foreground">({conversations.length})</span>
+          </h2>
+        )}
         <div className="relative">
           <Search
             className="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted-foreground"
@@ -108,12 +151,43 @@ export function ConversationList({
           aria-label="Filtrar por estado da conversa"
           className="flex flex-wrap items-center gap-2"
         >
-          {PRIMARY.map((f) => (
+          {PRIMARY.slice(0, 1).map((f) => (
+            <button
+              key={f.key}
+              type="button"
+              aria-pressed={filter === f.key && !quick}
+              onClick={() => {
+                setQuick(null);
+                onFilterChange(f.key);
+              }}
+              className={chip(filter === f.key && !quick)}
+            >
+              {f.label} ({count(f.key)})
+            </button>
+          ))}
+          {QUICK.map((q) => (
+            <button
+              key={q.key}
+              type="button"
+              aria-pressed={quick === q.key}
+              onClick={() => {
+                setQuick(quick === q.key ? null : q.key);
+                onFilterChange('all');
+              }}
+              className={chip(quick === q.key)}
+            >
+              {q.label} ({shelf.filter(q.test).length})
+            </button>
+          ))}
+          {PRIMARY.slice(1).map((f) => (
             <button
               key={f.key}
               type="button"
               aria-pressed={filter === f.key}
-              onClick={() => onFilterChange(f.key)}
+              onClick={() => {
+                setQuick(null);
+                onFilterChange(f.key);
+              }}
               className={chip(filter === f.key)}
             >
               {f.label} ({count(f.key)})
@@ -138,7 +212,10 @@ export function ConversationList({
               <DropdownMenuLabel>Outros estados</DropdownMenuLabel>
               <DropdownMenuRadioGroup
                 value={filter}
-                onValueChange={(v) => onFilterChange(v as StateFilter)}
+                onValueChange={(v) => {
+                  setQuick(null);
+                  onFilterChange(v as StateFilter);
+                }}
               >
                 {SECONDARY.map((s) => (
                   <DropdownMenuRadioItem key={s} value={s}>
@@ -151,14 +228,36 @@ export function ConversationList({
         </div>
       </div>
       <TruncatedNote list={conversations} className="px-3 py-1" />
+      {!showArchived && archivedCount > 0 && (
+        <button
+          type="button"
+          onClick={() => setShowArchived(true)}
+          className="flex shrink-0 items-center gap-6 px-7 py-3 text-left text-sm font-medium transition-colors hover:bg-accent"
+        >
+          <Archive className="size-5 text-muted-foreground" aria-hidden="true" />
+          <span className="flex-1">Arquivadas</span>
+          <span className="tabular text-xs text-muted-foreground">{archivedCount}</span>
+        </button>
+      )}
 
       {visible.length === 0 ? (
         <EmptyState
-          title="Nenhuma conversa encontrada"
-          description="Ajuste a busca ou o filtro de estado."
+          title={showArchived ? 'Nenhuma conversa arquivada' : 'Nenhuma conversa encontrada'}
+          description={
+            showArchived
+              ? 'Conversas arquivadas voltam para a lista quando chega mensagem nova.'
+              : 'Ajuste a busca ou o filtro.'
+          }
           action={
-            filter !== 'all' && (
-              <Button variant="outline" size="sm" onClick={() => onFilterChange('all')}>
+            (filter !== 'all' || quick) && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setQuick(null);
+                  onFilterChange('all');
+                }}
+              >
                 Ver todas
               </Button>
             )
@@ -170,7 +269,7 @@ export function ConversationList({
             const selected = c.id === selectedId;
             const unread = c.unread_count > 0;
             return (
-              <li key={c.id}>
+              <li key={c.id} className="group relative">
                 {/* Linha de mensageiro: avatar fora do divisor, que corre só sob o texto */}
                 <button
                   type="button"
@@ -194,6 +293,12 @@ export function ConversationList({
                       >
                         {c.company_name}
                       </span>
+                      {c.is_favorite && (
+                        <Star
+                          className="size-3.5 shrink-0 fill-current text-muted-foreground"
+                          aria-label="Favorita"
+                        />
+                      )}
                       <time
                         dateTime={c.last_message_at}
                         className={cn(
@@ -225,6 +330,37 @@ export function ConversationList({
                     </span>
                   </span>
                 </button>
+                {/* Irmão do botão da linha (botão dentro de botão é inválido); some até passar o mouse ou focar. */}
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Ações da conversa com ${c.company_name}`}
+                      className="absolute right-1 bottom-2 size-7 bg-background/80 data-[state=open]:opacity-100 sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100"
+                    >
+                      <MoreVertical aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="conversas-theme w-52">
+                    <DropdownMenuItem
+                      onSelect={() => prefs.mutate({ id: c.id, favorite: !c.is_favorite })}
+                    >
+                      {c.is_favorite ? <StarOff aria-hidden="true" /> : <Star aria-hidden="true" />}
+                      {c.is_favorite ? 'Remover das favoritas' : 'Favoritar'}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => prefs.mutate({ id: c.id, archived: !c.is_archived })}
+                    >
+                      {c.is_archived ? (
+                        <ArchiveRestore aria-hidden="true" />
+                      ) : (
+                        <Archive aria-hidden="true" />
+                      )}
+                      {c.is_archived ? 'Desarquivar' : 'Arquivar'}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </li>
             );
           })}

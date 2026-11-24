@@ -46,8 +46,9 @@ function renderAt(query: string) {
   );
 }
 
+// Uma linha por conversa (cada linha tem o botão da conversa e o menu de ações).
 const rows = async () =>
-  within(await screen.findByRole('list', { name: 'Lista de conversas' })).getAllByRole('button');
+  within(await screen.findByRole('list', { name: 'Lista de conversas' })).getAllByRole('listitem');
 
 describe('ConversasPage — Enviar sugestão', () => {
   it('fica desabilitado com explicação quando a conversa aguarda humano (HUMAN_PENDING)', async () => {
@@ -194,7 +195,7 @@ describe('ConversasPage — celular: lista → conversa', () => {
     expect(view()).toBe('list');
     expect(screen.queryByRole('heading', { level: 2, name: /^(?!Conversas)/ })).toBeNull();
 
-    await userEvent.click(first!);
+    await userEvent.click(within(first!).getAllByRole('button')[0]!);
     expect(view()).toBe('chat');
     expect(nav.state.search.get('c')).toBeTruthy();
 
@@ -202,5 +203,27 @@ describe('ConversasPage — celular: lista → conversa', () => {
     expect(view()).toBe('list');
     expect(nav.state.search.has('c')).toBe(false);
     expect(nav.state.search.get('state')).toBe('open');
+  });
+});
+
+describe('ConversasPage — favoritas e arquivadas (FR-MSG-005)', () => {
+  it('favoritar aparece em Favoritas; arquivar tira da lista e leva para Arquivadas', async () => {
+    renderAt('');
+    const first = (await rows())[0]!;
+    const name = within(first).getAllByRole('button')[0]!.textContent ?? '';
+    const menu = () => within(first).getByRole('button', { name: /Ações da conversa/ });
+
+    await userEvent.click(menu());
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Favoritar' }));
+    await userEvent.click(await screen.findByRole('button', { name: /^Favoritas \(1\)/ }));
+    expect(await rows()).toHaveLength(1);
+
+    await userEvent.click(
+      within((await rows())[0]!).getByRole('button', { name: /Ações da conversa/ }),
+    );
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Arquivar' }));
+    await userEvent.click(await screen.findByRole('button', { name: /^Arquivadas/ }));
+    expect(await screen.findByRole('heading', { name: /Arquivadas \(1\)/ })).toBeInTheDocument();
+    expect((await rows())[0]).toHaveTextContent(name.slice(0, 10));
   });
 });

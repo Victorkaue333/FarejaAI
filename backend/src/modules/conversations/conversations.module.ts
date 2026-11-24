@@ -1,4 +1,18 @@
-import { Body, Controller, Get, Header, Headers, HttpCode, Module, Param, Post, Query, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Header,
+  Headers,
+  HttpCode,
+  Module,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Res,
+} from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
 
@@ -19,6 +33,10 @@ const TextBody = z.object({ text: z.string().trim().min(1).max(2000) });
 /** Só dev/teste: `contact_name` opcional simula o nome do contato no canal (sanitizado no serviço). */
 const SimulatedInboundBody = TextBody.extend({ contact_name: z.string().max(256).optional() });
 const HandoffBody = z.object({ summary: z.string().trim().max(1000).optional() });
+/** Organização da lista da pessoa (FR-MSG-005); ao menos um campo. */
+const PreferencesBody = z
+  .strictObject({ favorite: z.boolean().optional(), archived: z.boolean().optional() })
+  .refine((b) => b.favorite !== undefined || b.archived !== undefined, { message: 'Informe favorite ou archived.' });
 const AutomationBody = z.object({
   to: z.enum(['AI_ACTIVE', 'AUTOMATION_PAUSED']),
   reason: z.string().trim().max(500).optional(),
@@ -88,6 +106,29 @@ export class ConversationsController {
   @HttpCode(204)
   async read(@CurrentActor() actor: Actor, @Param('conversationId', UuidParam) id: string) {
     await this.conversations.markRead(actor, id);
+  }
+
+  /** Favorita/arquivada da pessoa da sessão; viewer também organiza a própria lista. */
+  @MinRole('viewer')
+  @Patch(':conversationId/preferences')
+  preferences(
+    @CurrentActor() actor: Actor,
+    @Param('conversationId', UuidParam) id: string,
+    @Body(zp(PreferencesBody)) b: z.infer<typeof PreferencesBody>,
+  ) {
+    return this.conversations.setPreferences(actor, id, b);
+  }
+
+  /** "Apagar para mim": esconde só da pessoa da sessão; a mensagem fica no banco e nada vai ao canal. */
+  @MinRole('viewer')
+  @Delete(':conversationId/messages/:messageId')
+  @HttpCode(204)
+  async hide(
+    @CurrentActor() actor: Actor,
+    @Param('conversationId', UuidParam) id: string,
+    @Param('messageId', UuidParam) messageId: string,
+  ) {
+    await this.conversations.hideMessage(actor, id, messageId);
   }
 
   @Post(':conversationId/suggestions')

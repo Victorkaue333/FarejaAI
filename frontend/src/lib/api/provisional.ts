@@ -101,6 +101,9 @@ export interface Conversation {
   unread_count: number;
   lead_status: LeadStatus;
   handoff: HumanHandoff | null;
+  /** Da pessoa da sessão (FR-MSG-005). Arquivada volta sozinha com mensagem nova ou handoff pendente. */
+  is_favorite: boolean;
+  is_archived: boolean;
 }
 
 /** Item de GET /v1/conversations/{id}/messages */

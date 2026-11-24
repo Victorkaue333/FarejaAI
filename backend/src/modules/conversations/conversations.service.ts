@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import type { Conversation, ConversationState, Handoff, Message, Prisma, SuppressionSource } from '@fareja/database';
 
-import { AppError, notFound } from '../../common/errors';
+import { AppError, conflict, notFound } from '../../common/errors';
 import { currentRequestId, logger } from '../../common/logger';
 import { APP_CONFIG, type AppConfig } from '../../config/env';
 import { PRISMA, type Db, type Tx } from '../../infra/infra.module';
@@ -21,7 +21,7 @@ import { NotificationsService } from '../notifications/notifications.module';
 import type { MessagingChannel } from './channel/messaging-channel';
 import { SimulatedChannel } from './channel/messaging-channel';
 import { canTransitionConversation } from './conversation-state.fsm';
-import { insightOf, previewOf } from './conversation-read';
+import { canHideMessage, insightOf, isArchivedFor, previewOf } from './conversation-read';
 import {
   aiCatalogOf,
   aiCommercialTermsOf,
@@ -50,6 +50,9 @@ type ConversationSummary = {
   last_message_at: string | null;
   unread_count: number;
   handoff: ReturnType<typeof handoffView> | null;
+  /** Da pessoa da sessão (FR-MSG-005). */
+  is_favorite: boolean;
+  is_archived: boolean;
 };
 
 export const conversationView = (
@@ -165,27 +168,31 @@ export class ConversationsService {
       const latest = perms.find((p) => p.leadId === c.leadId && p.channel === c.channel);
       return latest?.status === 'GRANTED' && (!latest.validUntil || latest.validUntil > now);
     };
-    const summaries = await this.summaries(
-      actor,
-      page.map((c) => c.id),
-    );
+    const summaries = await this.summaries(actor, page);
     const items = page.map((c) =>
       conversationView(c, { contactPermission: permitted(c), summary: summaries.get(c.id) }),
     );
     return { items, next_cursor: rows.length > q.limit ? (items.at(-1)?.id ?? null) : null };
   }
 
-  /** Três consultas para a página inteira (nunca uma por conversa). */
-  private async summaries(actor: Actor, ids: string[]): Promise<Map<string, ConversationSummary>> {
-    if (!ids.length) return new Map();
+  /** Quatro consultas para a página inteira (nunca uma por conversa). */
+  private async summaries(
+    actor: Actor,
+    convs: Pick<Conversation, 'id' | 'lastInboundAt'>[],
+  ): Promise<Map<string, ConversationSummary>> {
+    if (!convs.length) return new Map();
+    const ids = convs.map((c) => c.id);
     const org = actor.organizationId;
-    const [last, unread, handoffs] = await Promise.all([
-      // Rascunho não saiu: não é "última mensagem". left() evita trazer o texto inteiro só para a prévia.
+    const [last, unread, handoffs, mine] = await Promise.all([
+      // Rascunho não saiu: não é "última mensagem"; apagada pela pessoa também não. left() evita trazer o
+      // texto inteiro só para a prévia.
       this.db.$queryRaw<{ conversation_id: string; body: string; created_at: Date }[]>`
-        SELECT DISTINCT ON (conversation_id) conversation_id, left(body, 400) AS body, created_at
-        FROM messaging.messages
-        WHERE organization_id = ${org}::uuid AND conversation_id = ANY(${ids}::uuid[]) AND status <> 'DRAFT'
-        ORDER BY conversation_id, created_at DESC, id DESC`,
+        SELECT DISTINCT ON (m.conversation_id) m.conversation_id, left(m.body, 400) AS body, m.created_at
+        FROM messaging.messages m
+        WHERE m.organization_id = ${org}::uuid AND m.conversation_id = ANY(${ids}::uuid[]) AND m.status <> 'DRAFT'
+          AND NOT EXISTS (SELECT 1 FROM messaging.message_hides h
+                          WHERE h.message_id = m.id AND h.user_id = ${actor.userId}::uuid)
+        ORDER BY m.conversation_id, m.created_at DESC, m.id DESC`,
       // Não lidas = recebidas depois da última vez que ESTA pessoa abriu a conversa (sem marca = todas).
       this.db.$queryRaw<{ conversation_id: string; n: number }[]>`
         SELECT m.conversation_id, count(*)::int AS n
@@ -199,22 +206,85 @@ export class ConversationsService {
       this.db.handoff.findMany({
         where: { organizationId: org, conversationId: { in: ids }, state: { in: ['PENDING', 'ACCEPTED'] } },
       }),
+      this.db.conversationMember.findMany({
+        where: { organizationId: org, userId: actor.userId, conversationId: { in: ids } },
+        select: { conversationId: true, favoritedAt: true, archivedAt: true },
+      }),
     ]);
     return new Map(
-      ids.map((id) => {
-        const m = last.find((r) => r.conversation_id === id);
-        const h = handoffs.find((r) => r.conversationId === id);
+      convs.map((c) => {
+        const m = last.find((r) => r.conversation_id === c.id);
+        const h = handoffs.find((r) => r.conversationId === c.id);
+        const me = mine.find((r) => r.conversationId === c.id);
         return [
-          id,
+          c.id,
           {
             last_message_preview: m ? previewOf(m.body) : null,
             last_message_at: m?.created_at.toISOString() ?? null,
-            unread_count: unread.find((r) => r.conversation_id === id)?.n ?? 0,
+            unread_count: unread.find((r) => r.conversation_id === c.id)?.n ?? 0,
             handoff: h ? handoffView(h) : null,
+            is_favorite: Boolean(me?.favoritedAt),
+            is_archived: isArchivedFor({
+              archivedAt: me?.archivedAt ?? null,
+              lastInboundAt: c.lastInboundAt,
+              handoffPending: h?.state === 'PENDING',
+            }),
           },
         ];
       }),
     );
+  }
+
+  /**
+   * PATCH /v1/conversations/{id}/preferences — favorita e arquivada da pessoa da sessão (FR-MSG-005). Só
+   * organiza a lista dela: não muda a conversa, o estado, a IA nem o que os colegas veem.
+   */
+  async setPreferences(actor: Actor, id: string, p: { favorite?: boolean; archived?: boolean }) {
+    const conv = await this.get(actor.organizationId, id);
+    const now = new Date();
+    const data = {
+      ...(p.favorite === undefined ? {} : { favoritedAt: p.favorite ? now : null }),
+      ...(p.archived === undefined ? {} : { archivedAt: p.archived ? now : null }),
+    };
+    await this.db.conversationMember.upsert({
+      where: { conversationId_userId: { conversationId: id, userId: actor.userId } },
+      create: { organizationId: actor.organizationId, conversationId: id, userId: actor.userId, ...data },
+      update: data,
+    });
+    return (await this.summaries(actor, [conv])).get(id)!;
+  }
+
+  /**
+   * DELETE /v1/conversations/{id}/messages/{messageId} — "apagar para mim" (FR-MSG-005): some só da tela da
+   * pessoa. A mensagem fica no banco (histórico, opt-out, motor de decisão e auditoria leem); nada vai ao canal.
+   */
+  async hideMessage(actor: Actor, id: string, messageId: string) {
+    await this.get(actor.organizationId, id);
+    const msg = await this.db.message.findFirst({
+      where: { id: messageId, organizationId: actor.organizationId, conversationId: id },
+      select: { id: true, status: true },
+    });
+    if (!msg) throw notFound('Mensagem');
+    if (!canHideMessage(msg.status))
+      throw conflict(
+        'MESSAGE_NOT_HIDEABLE',
+        'Envio sem confirmação, rascunho ou na fila não pode ser apagado da tela.',
+      );
+    await this.db.$transaction(async (tx) => {
+      const { count } = await tx.messageHide.createMany({
+        data: [{ organizationId: actor.organizationId, messageId, userId: actor.userId }],
+        skipDuplicates: true,
+      });
+      if (!count) return;
+      await this.audit.record(tx, {
+        organizationId: actor.organizationId,
+        actorUserId: actor.userId,
+        action: 'message.hidden',
+        targetType: 'message',
+        targetId: messageId,
+        payload: { conversation_id: id, scope: 'self' },
+      });
+    });
   }
 
   /** POST /v1/conversations/{id}/read — marca da pessoa da sessão; não muda a conversa nem o que a IA faz. */
@@ -275,13 +345,14 @@ export class ConversationsService {
   async messages(actor: Actor, id: string, q: { cursor?: string; limit: number }) {
     const conv = await this.get(actor.organizationId, id);
     const rows = await this.db.message.findMany({
-      where: { organizationId: actor.organizationId, conversationId: id },
+      // Apagadas pela pessoa ("apagar para mim") não voltam para ela.
+      where: { organizationId: actor.organizationId, conversationId: id, hides: { none: { userId: actor.userId } } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
       take: q.limit + 1,
     });
     const items = rows.slice(0, q.limit).map(messageView);
-    const summary = (await this.summaries(actor, [id])).get(id);
+    const summary = (await this.summaries(actor, [conv])).get(id);
     return {
       conversation: conversationView(conv, { summary }),
       items,
